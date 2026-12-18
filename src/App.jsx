@@ -10,6 +10,7 @@ import NotFound from "./components/NotFound";
 import VisitorSignIn from "./components/VisitorSignIn";
 import { Toaster } from "react-hot-toast";
 import Navbar from "./components/Navbar";
+import ConnectivityBanner from "./components/ConnectivityBanner";
 
 // Defined outside App so React never sees a new component type on re-renders,
 // preventing unmount/remount of child routes when App re-renders.
@@ -27,6 +28,7 @@ function App() {
   return (
     <>
       <Toaster position="top-right" />
+      <ConnectivityBanner />
       <Routes>
         <Route path="/" element={<AuthPortal />} />
         <Route path="/login" element={<AuthPortal />} />

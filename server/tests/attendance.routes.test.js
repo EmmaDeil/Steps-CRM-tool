@@ -51,6 +51,10 @@ test('self check-in records location, enforces an open shift and allows overnigh
     return checkIn;
   });
   t.mock.method(AuditLog, 'create', async ([log]) => { logs.push(log); return [log]; });
+  t.mock.method(CheckIn, 'findOne', () => {
+    const query = { session: () => query, lean: async () => (checkIn?.open ? checkIn : null) };
+    return query;
+  });
 
   const app = express();
   app.use(express.json());
@@ -74,6 +78,12 @@ test('self check-in records location, enforces an open shift and allows overnigh
   assert.deepEqual(logs[0].attendanceLocation, { status: 'unavailable' });
   assert.equal(logs[0].metadata.employeeId, String(employee._id));
   assert.equal((await post('', {})).status, 409);
+  const hoursAgo = hours => new Date(Date.now() - hours * 3600000).toISOString();
+  assert.equal((await post('', { clientTimestamp: new Date(Date.now() + 3600000).toISOString() })).status, 400);
+  assert.equal((await post('', { clientTimestamp: hoursAgo(25) })).status, 400);
+  assert.equal((await post('', { clientTimestamp: 'not a date' })).status, 400);
+  assert.equal((await post('', { clientRequestId: 'bad id!' })).status, 400);
+  assert.equal((await post('/checkout', { clientTimestamp: hoursAgo(2) })).status, 400);
   checkIn.date = '2020-01-01';
   assert.equal((await post('/checkout', {})).status, 200);
   assert.equal(logs[1].action, 'Attendance Check-out');

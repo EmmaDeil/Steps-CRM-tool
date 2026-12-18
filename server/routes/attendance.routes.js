@@ -6,7 +6,7 @@ const LeaveRequest = require('../models/LeaveRequest');
 const CheckIn = require('../models/AttendanceCheckIn');
 const AuditLog = require('../models/AuditLog');
 const Settings = require('../models/SystemSettings');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, teamStatus } = require('../utils/attendance');
+const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus } = require('../utils/attendance');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -90,31 +90,45 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
   let location;
+  let requestId;
+  let clientTime;
+  const now = new Date();
   try {
     location = validateLocation(req.body.location);
+    requestId = validateRequestId(req.body.clientRequestId);
+    if (req.body.clientTimestamp !== undefined) clientTime = validateClientTime(req.body.clientTimestamp, now);
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }
   let session;
   try {
+    if (requestId) {
+      const existing = await CheckIn.findOne({ user: req.user._id, clientRequestId: requestId }).lean();
+      if (existing) return res.json({ message: 'Check-in was already recorded', record: existing });
+    }
     session = await mongoose.startSession();
     let record;
     await session.withTransaction(async () => {
       const employee = await employeeFor(req.user, session);
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
       const currentSchedule = await schedule();
-      const now = new Date();
-      const date = localTime(now, currentSchedule.timezone).date;
+      const checkInTime = clientTime || now;
+      const date = localTime(checkInTime, currentSchedule.timezone).date;
       const result = await CheckIn.create([{
         employee: employee._id, user: req.user._id, date, timezone: currentSchedule.timezone,
-        status: isLate(now, currentSchedule) ? 'late' : 'present', checkInTime: now,
+        status: isLate(checkInTime, currentSchedule) ? 'late' : 'present', checkInTime,
+        ...(clientTime && { offline: true, recordedAt: now }),
+        ...(requestId && { clientRequestId: requestId }),
       }], { session });
       record = result[0];
       await AuditLog.create([{
         actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
         action: 'Attendance Check-in', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
-        description: `Check-in for ${employee.firstName} ${employee.lastName}`,
-        metadata: { employeeId: String(employee._id), checkInId: String(record._id) },
+        description: `${clientTime ? 'Offline check-in synced' : 'Check-in'} for ${employee.firstName} ${employee.lastName}`,
+        metadata: {
+          employeeId: String(employee._id), checkInId: String(record._id),
+          ...(clientTime && { offline: true, claimedTime: clientTime.toISOString(), recordedAt: now.toISOString() }),
+        },
         attendanceLocation: location,
       }], { session });
     });
@@ -128,15 +142,27 @@ router.post('/', async (req, res) => {
 
 router.post('/checkout', async (req, res) => {
   let session;
+  const now = new Date();
   try {
     session = await mongoose.startSession();
     let record;
     await session.withTransaction(async () => {
       const employee = await employeeFor(req.user, session, true);
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
+      let checkOutTime = now;
+      const offline = req.body?.clientTimestamp !== undefined;
+      if (offline) {
+        const open = await CheckIn.findOne({ employee: employee._id, open: true }).session(session).lean();
+        try {
+          checkOutTime = validateClientTime(req.body.clientTimestamp, now, open?.checkInTime);
+        } catch (validationError) {
+          validationError.status = 400;
+          throw validationError;
+        }
+      }
       record = await CheckIn.findOneAndUpdate(
         { employee: employee._id, open: true },
-        { $set: { open: false, checkOutTime: new Date() } },
+        { $set: { open: false, checkOutTime, ...(offline && { checkOutOffline: true, checkOutRecordedAt: now }) } },
         { new: true, session }
       );
       if (!record) {
@@ -147,8 +173,11 @@ router.post('/checkout', async (req, res) => {
       await AuditLog.create([{
         actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
         action: 'Attendance Check-out', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
-        description: `Check-out for ${employee.firstName} ${employee.lastName}`,
-        metadata: { employeeId: String(employee._id), checkInId: String(record._id) },
+        description: `${offline ? 'Offline check-out synced' : 'Check-out'} for ${employee.firstName} ${employee.lastName}`,
+        metadata: {
+          employeeId: String(employee._id), checkInId: String(record._id),
+          ...(offline && { offline: true, claimedTime: checkOutTime.toISOString(), recordedAt: now.toISOString() }),
+        },
       }], { session });
     });
     res.json({ message: 'Checked out successfully', record });

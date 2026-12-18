@@ -1,7 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../context/useAuth";
 import toast from "react-hot-toast";
+import api from "../../services/api";
+import { onRestored } from "../../services/connectivity";
 
 const Signup = ({ onSwitchMode, isEmbedded = false }) => {
   const navigate = useNavigate();
@@ -60,55 +62,45 @@ const Signup = ({ onSwitchMode, isEmbedded = false }) => {
     minLength: 8,
   });
 
-  useEffect(() => {
-    let mounted = true;
-    const fetchDepartments = async () => {
-      try {
-        setDepartmentsLoading(true);
-        // apiService returns response body thanks to interceptor
-        const res = await (
-          await import("../../services/api")
-        ).default.get("/api/departments");
-        if (mounted && res?.departments) setDepartments(res.departments);
-      } catch (err) {
-        console.error("Failed to fetch departments:", err);
-      } finally {
-        if (mounted) setDepartmentsLoading(false);
-      }
-    };
+  const [loadFailed, setLoadFailed] = useState(false);
 
-    const fetchJobTitles = async () => {
-      try {
-        setJobTitlesLoading(true);
-        const res = await (
-          await import("../../services/api")
-        ).default.get("/api/job-titles");
-        if (mounted && res?.jobTitles) setJobTitles(res.jobTitles);
-      } catch (err) {
-        console.error("Failed to fetch job titles:", err);
-      } finally {
-        if (mounted) setJobTitlesLoading(false);
-      }
-    };
-
-    const fetchPasswordPolicy = async () => {
-      try {
-        const res = await (
-          await import("../../services/api")
-        ).default.get("/api/auth/password-policy");
-        if (mounted && res) setPasswordPolicy(res);
-      } catch (err) {
-        console.error("Failed to fetch password policy:", err);
-      }
-    };
-
-    fetchDepartments();
-    fetchJobTitles();
-    fetchPasswordPolicy();
-    return () => {
-      mounted = false;
-    };
+  const loadFormData = useCallback(async () => {
+    setDepartmentsLoading(true);
+    setJobTitlesLoading(true);
+    const [departmentsResult, jobTitlesResult, policyResult] = await Promise.allSettled([
+      api.get("/api/departments"),
+      api.get("/api/job-titles"),
+      api.get("/api/auth/password-policy"),
+    ]);
+    if (departmentsResult.status === "fulfilled" && departmentsResult.value?.departments) {
+      setDepartments(departmentsResult.value.departments);
+    }
+    if (jobTitlesResult.status === "fulfilled" && jobTitlesResult.value?.jobTitles) {
+      setJobTitles(jobTitlesResult.value.jobTitles);
+    }
+    if (policyResult.status === "fulfilled" && policyResult.value) {
+      setPasswordPolicy(policyResult.value);
+    }
+    setLoadFailed(
+      [departmentsResult, jobTitlesResult, policyResult].some((result) => result.status === "rejected"),
+    );
+    setDepartmentsLoading(false);
+    setJobTitlesLoading(false);
   }, []);
+
+  useEffect(() => {
+    loadFormData();
+    return onRestored(loadFormData);
+  }, [loadFormData]);
+
+  const loadFailedNotice = loadFailed && (
+    <div role="alert" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+      Couldn't load departments, job titles or password rules from the server.{" "}
+      <button type="button" onClick={loadFormData} className="font-semibold underline">
+        Try again
+      </button>
+    </div>
+  );
 
   // Validate and return sanitized payload or null on failure. Sets inline errors on failure.
   const validateForm = () => {
@@ -256,6 +248,7 @@ const Signup = ({ onSwitchMode, isEmbedded = false }) => {
           </p>
         </div>
 
+        {loadFailedNotice}
         <form onSubmit={handleSubmit} className="space-y-3 auth-stagger">
           <div className="grid grid-cols-2 gap-2">
             <div>
@@ -540,6 +533,7 @@ const Signup = ({ onSwitchMode, isEmbedded = false }) => {
 
           {/* Signup Form */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
+            {loadFailedNotice}
             <form onSubmit={handleSubmit} className="space-y-5">
               {/* Name Fields */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -141,7 +141,6 @@ preventiveMaintenanceScheduleSchema.pre("save", async function (next) {
   next();
 });
 
-preventiveMaintenanceScheduleSchema.index({ scheduleNumber: 1 });
 preventiveMaintenanceScheduleSchema.index({ asset: 1 });
 preventiveMaintenanceScheduleSchema.index({ nextDueDate: 1 });
 preventiveMaintenanceScheduleSchema.index({ isActive: 1 });

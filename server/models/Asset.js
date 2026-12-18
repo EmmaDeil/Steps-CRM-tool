@@ -132,7 +132,6 @@ assetSchema.pre("save", async function (next) {
   next();
 });
 
-assetSchema.index({ assetTag: 1 });
 assetSchema.index({ category: 1 });
 assetSchema.index({ status: 1 });
 assetSchema.index({ isActive: 1 });

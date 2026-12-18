@@ -43,7 +43,7 @@ const InventoryItemModel = require('./models/InventoryItem');
 const NotificationModel = require('./models/Notification');
 const PreventiveMaintenanceScheduleModel = require('./models/PreventiveMaintenanceSchedule');
 const { generateTicketForSchedule } = require('./routes/maintenancePreventive.routes');
-const { validatePassword, getPasswordPolicy } = require('./utils/passwordValidator');
+const { validatePassword } = require('./utils/passwordValidator');
 
 // Static lists used to seed the DB when empty
 const DEFAULT_ROLES = [
@@ -389,7 +389,7 @@ async function start() {
         await ModuleModel.findOneAndUpdate(
           { id: module.id },
           module,
-          { upsert: true, new: true }
+          { upsert: true, returnDocument: 'after' }
         );
       }
       // Remove any stale modules not in the current seed list
@@ -401,7 +401,7 @@ async function start() {
 
   // API endpoints using centralized server API helpers
   const api = require('./api');
-  const { authMiddleware, generateToken } = require('./middleware/auth');
+  const { authMiddleware, generateToken, requireRole } = require('./middleware/auth');
   const crypto = require('crypto');
 
   const hasAdminPrivileges = (user) =>
@@ -446,6 +446,8 @@ async function start() {
   });
 
   // ==================== AUTHENTICATION ROUTES ====================
+
+  app.use('/api/auth', require('./routes/passwordPolicy.routes'));
 
   // Signup
   app.post('/api/auth/signup', async (req, res) => {
@@ -8317,7 +8319,7 @@ async function start() {
 
       // Find old logs to archive
       const archiveFilter = { timestamp: { $lt: cutoffDate }, action: { $ne: 'Attendance Check-in' } };
-      const logsToArchive = await AuditLogModel.find(archiveFilter);
+      const logsToArchive = await AuditLogModel.find(archiveFilter).select('+attendanceLocation');
 
       if (logsToArchive.length === 0) {
         console.log('📦 Auto-archive: No logs to archive');
@@ -8329,7 +8331,12 @@ async function start() {
 
       // Archive logs
       const archivedLogs = logsToArchive.map(log => ({
-        actor: log.actor,
+        actor: {
+          userId: log.actor?.userId || 'unknown',
+          userName: log.actor?.userName || 'Unknown',
+          userEmail: log.actor?.userEmail || 'unknown',
+          initials: log.actor?.initials,
+        },
         action: log.action,
         actionColor: log.actionColor,
         ipAddress: log.ipAddress,
@@ -8337,6 +8344,7 @@ async function start() {
         description: log.description,
         status: log.status,
         metadata: log.metadata,
+        attendanceLocation: log.attendanceLocation,
         timestamp: log.timestamp,
         originalId: log._id,
         archiveBatch: batchId,

@@ -82,4 +82,23 @@ function workingDaysBetween(fromDate, toDate) {
   return count;
 }
 
-module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, teamStatus, workingDaysBetween };
+const MAX_OFFLINE_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_CLOCK_SKEW_MS = 2 * 60 * 1000;
+
+// Device-supplied times are accepted only for queued offline actions and only within a bounded window.
+function validateClientTime(value, now, notBefore) {
+  const time = new Date(value);
+  if (typeof value !== 'string' || Number.isNaN(time.getTime())) throw new Error('Invalid offline timestamp');
+  if (time.getTime() > now.getTime() + MAX_CLOCK_SKEW_MS) throw new Error('Offline timestamp is in the future. Check the device clock.');
+  if (time.getTime() < now.getTime() - MAX_OFFLINE_AGE_MS) throw new Error('Offline action is older than 24 hours and was not accepted. Contact an administrator.');
+  if (notBefore && time < notBefore) throw new Error('Offline check-out is earlier than the check-in.');
+  return time;
+}
+
+function validateRequestId(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(value)) throw new Error('Invalid request id');
+  return value;
+}
+
+module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, workingDaysBetween };

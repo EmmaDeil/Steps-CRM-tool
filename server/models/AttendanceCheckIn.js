@@ -9,9 +9,17 @@ const schema = new mongoose.Schema({
   checkInTime: { type: Date, required: true },
   checkOutTime: { type: Date, default: null },
   open: { type: Boolean, default: true },
+  // Offline actions use a device-claimed time; the server receipt time is kept so admins can review them.
+  offline: { type: Boolean, default: false },
+  recordedAt: { type: Date },
+  checkOutOffline: { type: Boolean, default: false },
+  checkOutRecordedAt: { type: Date },
+  clientRequestId: { type: String },
 }, { timestamps: true, collection: 'attendance_checkins' });
 
 schema.index({ employee: 1, date: 1 }, { unique: true });
 schema.index({ employee: 1, open: 1 }, { unique: true, partialFilterExpression: { open: true } });
+
+schema.index({ user: 1, clientRequestId: 1 }, { unique: true, partialFilterExpression: { clientRequestId: { $type: 'string' } } });
 
 module.exports = mongoose.model('AttendanceCheckIn', schema);

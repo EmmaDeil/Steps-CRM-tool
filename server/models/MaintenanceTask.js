@@ -119,7 +119,6 @@ maintenanceTaskSchema.pre("save", async function (next) {
   next();
 });
 
-maintenanceTaskSchema.index({ taskNumber: 1 });
 maintenanceTaskSchema.index({ status: 1 });
 maintenanceTaskSchema.index({ priority: 1 });
 maintenanceTaskSchema.index({ assignedTo: 1 });

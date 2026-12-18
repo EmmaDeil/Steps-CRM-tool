@@ -1,0 +1,27 @@
+✓ Connected to MongoDB
+Updated modules to match seed data
+📅 Auto-archive scheduled to run daily at 2:00 AM (next run: 12/19/2026, 2:00:00 AM)
+📅 Inventory expiry alerts scheduled daily at 8:00 AM (next run: 12/19/2026, 8:00:00 AM)
+📅 Preventive maintenance job scheduled daily at 7:00 AM (next run: 12/19/2026, 7:00:00 AM)
+Ping backend listening on http://localhost:4000
+WebSocket server ready for real-time updates
+🛠️ Preventive maintenance job: no schedules due
+📦 Inventory expiry job: no expiring items found
+📦 Auto-archive: No logs to archive
+[0mGET /api/health [32m200[0m 13.773 ms - 185[0m
+[0mGET /api/auth/verify [33m401[0m 17.403 ms - 60[0m
+[0mGET /api/auth/verify [33m401[0m 0.356 ms - 60[0m
+[0mGET /api/auth/password-policy [32m200[0m 367.197 ms - 122[0m
+[0mGET /api/job-titles [36m304[0m 203.374 ms - -[0m
+[0mGET /api/departments [36m304[0m 201.448 ms - -[0m
+[0mGET /api/auth/password-policy [36m304[0m 108.895 ms - -[0m
+[0mGET /api/job-titles [36m304[0m 109.130 ms - -[0m
+[0mGET /api/departments [36m304[0m 107.561 ms - -[0m
+[0mGET /api/auth/verify [33m401[0m 0.637 ms - 60[0m
+[0mGET /api/auth/verify [33m401[0m 0.325 ms - 60[0m
+[0mGET /api/job-titles [36m304[0m 108.972 ms - -[0m
+[0mGET /api/departments [36m304[0m 114.834 ms - -[0m
+[0mGET /api/auth/password-policy [36m304[0m 116.394 ms - -[0m
+[0mGET /api/job-titles [36m304[0m 106.387 ms - -[0m
+[0mGET /api/departments [36m304[0m 107.177 ms - -[0m
+[0mGET /api/auth/password-policy [36m304[0m 109.466 ms - -[0m

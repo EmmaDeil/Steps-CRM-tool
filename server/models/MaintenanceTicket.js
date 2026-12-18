@@ -194,7 +194,6 @@ maintenanceTicketSchema.pre("save", async function (next) {
 });
 
 // Add indexes for better query performance
-maintenanceTicketSchema.index({ ticketNumber: 1 });
 maintenanceTicketSchema.index({ status: 1 });
 maintenanceTicketSchema.index({ priority: 1 });
 maintenanceTicketSchema.index({ assignedTo: 1 });

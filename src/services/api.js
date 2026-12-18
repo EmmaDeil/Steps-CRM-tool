@@ -1,10 +1,12 @@
 // Centralized API service for Ping
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
+import { API_BASE_URL } from './apiConfig';
+import { isOnline, reportRequestFailure, reportRequestSuccess } from './connectivity';
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.DEV ? 'http://localhost:4000' : '');
+const MAX_GET_RETRIES = 2;
+const RETRY_DELAYS_MS = [800, 2000];
+const TRANSIENT_STATUSES = [502, 503, 504];
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -15,16 +17,41 @@ const api = axios.create({
   },
 });
 
+// Only idempotent GETs are retried, and not while the browser reports no network.
+function shouldRetry(error) {
+  const config = error.config;
+  if (!config || config.method !== 'get' || config.noRetry) return false;
+  if ((config.__retryCount || 0) >= MAX_GET_RETRIES) return false;
+  if (navigator.onLine === false) return false;
+  if (error.response) return TRANSIENT_STATUSES.includes(error.response.status);
+  return true;
+}
+
 // Response interceptor - Return response body and handle errors
 api.interceptors.response.use(
-  (response) => response.data,
-  (error) => {
+  (response) => {
+    reportRequestSuccess();
+    return response.data;
+  },
+  async (error) => {
+    if (error.response) reportRequestSuccess();
+    else reportRequestFailure();
+
+    if (shouldRetry(error)) {
+      const config = error.config;
+      config.__retryCount = (config.__retryCount || 0) + 1;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[config.__retryCount - 1]));
+      return api.request(config);
+    }
+
     // Handle different error types
     if (error.response?.status === 401) {
       const isLoginOrSignup = error.config?.url?.includes('/auth/login') ||
         error.config?.url?.includes('/auth/signup');
+      const isAnonymousAuthCheck = error.config?.url === '/api/auth/verify' &&
+        error.response?.data?.error === 'No authentication token provided';
 
-      if (!isLoginOrSignup) {
+      if (!isLoginOrSignup && !isAnonymousAuthCheck) {
         // Only show session error for authenticated routes
         toast.error('Your session has expired or is invalid. Please login again.', {
           duration: 5000,
@@ -40,13 +67,13 @@ api.interceptors.response.use(
     } else if (error.response?.status === 429) {
       toast.error('Too many requests. Please wait a moment before trying again.');
     } else if (error.response?.status >= 500) {
-      toast.error('Server error. Please try again later.');
+      toast.error('Server error. Please try again later.', { id: 'server-error' });
     } else if (error.code === 'ECONNABORTED') {
-      toast.error('Request timeout. Please check your connection.');
+      // The connectivity banner already explains outages
+      if (isOnline()) toast.error('Request timeout. Please check your connection.', { id: 'request-timeout' });
     } else if (!error.response) {
-      // Network error
+      // Network error: surfaced by the connectivity banner instead of per-request toasts
       console.error('Network error:', error.message);
-      // Don't show toast for network errors - app might be offline
     }
 
     // Attach server error body to the thrown error for downstream handlers
@@ -77,7 +104,7 @@ export const apiService = {
   attendance: {
     getAll: () => api.get('/api/attendance'),
     create: (data) => api.post('/api/attendance', data),
-    checkOut: () => api.post('/api/attendance/checkout'),
+    checkOut: (data) => api.post('/api/attendance/checkout', data),
   },
 
   accounting: {
