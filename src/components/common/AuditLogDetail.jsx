@@ -351,6 +351,13 @@ const AuditLogDetail = ({ log, onClose }) => {
             </div>
           )}
 
+          {log.attendanceLocation && (
+            <div className="border border-gray-200 rounded-xl p-6 bg-gray-50">
+              <h3 className="text-sm font-semibold text-gray-600 mb-3">Check-in location (self-reported)</h3>
+              <pre className="text-sm overflow-x-auto">{JSON.stringify(log.attendanceLocation, null, 2)}</pre>
+            </div>
+          )}
+
           {/* Metadata Section */}
           {log.metadata && Object.keys(log.metadata).length > 0 && (
             <div className="border border-gray-200 rounded-xl overflow-hidden">

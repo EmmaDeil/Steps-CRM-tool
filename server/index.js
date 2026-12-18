@@ -136,6 +136,15 @@ const http = require('http');
 
 const app = express();
 const httpServer = http.createServer(app);
+const isServerlessRuntime = process.env.VERCEL === '1' || process.env.VERCEL === 'true';
+let startupPromise = null;
+const authCookieOptions = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+  path: '/',
+};
 
 // Security Middleware
 app.use(helmet()); // Secure HTTP headers
@@ -146,9 +155,7 @@ app.use(cookieParser());
 const allowedOrigins = [
   process.env.FRONTEND_URL,
   process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
-  'http://localhost:5173',
-  'http://localhost:5174',
-  'http://localhost:3000',
+  process.env.NODE_ENV !== 'production' ? 'http://localhost:5173' : null,
 ].filter(Boolean);
 
 if (allowedOrigins.length === 0 && !isServerlessRuntime) {
@@ -712,6 +719,7 @@ async function start() {
             permissions: user.permissions || {},
             isEmailVerified: user.isEmailVerified || false,
           };
+          res.cookie('authToken', token, authCookieOptions);
           return res.json({
             success: true,
             mfaSetupRequired: true,
@@ -1447,23 +1455,21 @@ async function start() {
 
   app.get('/api/analytics/reports', async (req, res) => {
     try {
-      // 1. Attendance Data Aggregation (Weekly mock bins relying on real counts if possible)
-      // Since the app uses a proxy for attendance or small local lists, we will build a responsive
-      // mock array that uses real DB scales if available, otherwise defaulting to standard percentiles.
-      let attendanceRecords = [];
-      try {
-        attendanceRecords = await AttendanceModel.find().lean();
-      } catch(e) {}
-      
-      const totalAttendance = attendanceRecords.length || 100;
-      const presentBase = Math.floor(totalAttendance * 0.85);
-      
-      const attendanceData = [
-        { name: "Week 1", present: presentBase + 5, absent: 5, late: 5 },
-        { name: "Week 2", present: presentBase + 2, absent: 8, late: 12 },
-        { name: "Week 3", present: presentBase + 8, absent: 2, late: 3 },
-        { name: "Week 4", present: presentBase, absent: 10, late: 15 },
-      ];
+      const { DEFAULT_SCHEDULE, localTime } = require('./utils/attendance');
+      const attendanceSettings = await require('./models/SystemSettings').findOne().lean();
+      const timezone = attendanceSettings?.attendanceSchedule?.timezone || DEFAULT_SCHEDULE.timezone;
+      const today = localTime(new Date(), timezone).date;
+      const firstDay = new Date(Date.parse(`${today}T00:00:00Z`) - 27 * 86400000).toISOString().slice(0, 10);
+      const attendanceRecords = await require('./models/AttendanceCheckIn').find({
+        date: { $gte: firstDay, $lte: today },
+      }).lean();
+      const attendanceData = Array.from({ length: 4 }, (_, index) => ({
+        name: `Week ${index + 1}`, present: 0, late: 0,
+      }));
+      attendanceRecords.forEach(record => {
+        const offset = Math.floor((Date.parse(`${record.date}T00:00:00Z`) - Date.parse(`${firstDay}T00:00:00Z`)) / 86400000);
+        if (offset >= 0 && offset < 28) attendanceData[Math.floor(offset / 7)][record.status]++;
+      });
 
       // 2. Approvals Aggregation (Leave, Travel, Purchase Orders)
       let leaves = [], travels = [], purchases = [];
@@ -2224,79 +2230,7 @@ async function start() {
   });
 
   const SystemSettingsModel = require('./models/SystemSettings');
-  const axios = require('axios');
-  
-  let localAttendanceRecords = [];
-
-  app.post('/api/attendance', async (req, res) => {
-    try {
-      const { name, employeeId, status } = req.body;
-      const newRecord = {
-        name: name || 'Demo User',
-        employeeId: employeeId || 'EMP-1337',
-        status: status || 'present',
-        checkInTime: new Date()
-      };
-      // Keep only most recent 50 records to prevent memory leak
-      localAttendanceRecords.unshift(newRecord);
-      if (localAttendanceRecords.length > 50) localAttendanceRecords.pop();
-
-      res.status(201).json({ message: 'Attendance marked', record: newRecord });
-    } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: 'Failed to mark attendance' });
-    }
-  });
-
-  app.get('/api/attendance', async (req, res) => {
-    try {
-      const settings = await SystemSettingsModel.findOne();
-      const apiKey = settings?.attendanceApiKey;
-
-      if (apiKey) {
-        const endpoints = [
-          'https://attendance-app-swart-iota.vercel.app/api/attendance',
-          'https://attendance-app-swart-iota.vercel.app/api/hr/employees',
-          'https://attendance-app-swart-iota.vercel.app/attendance',
-          'https://attendance-app-swart-iota.vercel.app/'
-        ];
-
-        for (const url of endpoints) {
-          try {
-            const response = await axios.get(url, {
-              headers: { 'x-api-key': apiKey },
-              timeout: 5000 // 5 seconds timeout
-            });
-            if (response.data) {
-              return res.json(response.data);
-            }
-          } catch (err) {
-            // Ignore errors for individual endpoints, move to next
-            console.log(`Endpoint ${url} failed: ${err.message}`);
-          }
-        }
-        
-        console.error('All external attendance endpoints failed.');
-      }
-    } catch (error) {
-      console.error('Error in external attendance proxy:', error.message);
-    }
-    
-    // Remote fetch failed or no API key. Fall back to local volatile session records.
-    const presentCount = localAttendanceRecords.filter(r => r.status === 'present' || r.status === 'on-time').length;
-    const leaveCount = localAttendanceRecords.filter(r => r.status === 'leave' || r.status === 'on-leave').length;
-    const absentCount = localAttendanceRecords.filter(r => r.status === 'absent').length;
-    const lateCount = localAttendanceRecords.filter(r => r.status === 'late').length;
-
-    res.json({ 
-      records: localAttendanceRecords, 
-      totalEmployees: localAttendanceRecords.length,
-      presentCount,
-      leaveCount,
-      absentCount,
-      lateCount
-    });
-  });
+  app.use('/api/attendance', require('./routes/attendance.routes'));
 
   // Material Requests endpoints
   app.get('/api/material-requests', async (req, res) => {
@@ -4381,6 +4315,7 @@ async function start() {
         permissions: user.permissions || {},
       };
 
+      res.cookie('authToken', token, authCookieOptions);
       res.json({
         success: true,
         message: usedBackupCode ? 'Verified with backup code' : 'MFA verified',

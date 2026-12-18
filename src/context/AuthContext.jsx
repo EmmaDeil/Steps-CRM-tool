@@ -23,16 +23,9 @@ export const AuthProvider = ({ children }) => {
     }
   });
   const [loading, setLoading] = useState(true);
-<<<<<<< HEAD
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [sessionConfig, setSessionConfig] = useState(SESSION_CONFIG);
-=======
-  const [isAuthenticated, setIsAuthenticated] = useState(
-    !!localStorage.getItem("authToken"),
-  );
-  const [_sessionConfig, setSessionConfig] = useState(SESSION_CONFIG);
+  const [, setSessionConfig] = useState(SESSION_CONFIG);
   const lastActivityWriteRef = useRef(0);
->>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
 
   // Update last activity timestamp
   const updateActivity = useCallback(() => {
@@ -145,9 +138,6 @@ export const AuthProvider = ({ children }) => {
         password,
       });
       if (response && response.success) {
-<<<<<<< HEAD
-        // Authentication uses an HTTP-only secure cookie set by the server
-=======
         // Check if MFA verification is needed
         if (response.mfaRequired) {
           return {
@@ -159,7 +149,6 @@ export const AuthProvider = ({ children }) => {
 
         // Check if MFA setup is required by org policy
         if (response.mfaSetupRequired) {
-          localStorage.setItem("authToken", response.data.token);
           localStorage.setItem("authUser", JSON.stringify(response.data.user));
           localStorage.setItem("rememberMe", rememberMe.toString());
           setUser(response.data.user);
@@ -169,9 +158,6 @@ export const AuthProvider = ({ children }) => {
           return { success: true, mfaSetupRequired: true };
         }
 
-        // Normal login — store token
-        localStorage.setItem("authToken", response.data.token);
->>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
         localStorage.setItem("authUser", JSON.stringify(response.data.user));
         localStorage.setItem("rememberMe", rememberMe.toString());
 
@@ -180,7 +166,7 @@ export const AuthProvider = ({ children }) => {
         setSessionConfig((prev) => ({ ...prev, rememberMe }));
         updateActivity();
 
-        return { success: true };
+        return { success: true, mustChangePassword: response.mustChangePassword };
       }
       return { success: false, error: response?.error || "Login failed" };
     } catch (error) {
@@ -200,7 +186,6 @@ export const AuthProvider = ({ children }) => {
         code,
       });
       if (response && response.success) {
-        localStorage.setItem("authToken", response.data.token);
         localStorage.setItem("authUser", JSON.stringify(response.data.user));
         localStorage.setItem("rememberMe", rememberMe.toString());
         setUser(response.data.user);

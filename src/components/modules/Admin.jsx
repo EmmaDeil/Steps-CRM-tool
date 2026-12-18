@@ -932,7 +932,6 @@ const Admin = () => {
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 border-b border-gray-200">
                     <tr>
-<<<<<<< HEAD
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Timestamp</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Actor</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Action</th>
@@ -940,26 +939,6 @@ const Admin = () => {
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Check-in location</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Status</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">IP</th>
-=======
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Timestamp
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Actor
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Action
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Description
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Status
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        IP
-                      </th>
->>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
@@ -993,16 +972,11 @@ const Admin = () => {
                             {log.action}
                           </span>
                         </td>
-<<<<<<< HEAD
                         <td className="px-4 py-3 text-gray-700 max-w-xs truncate">{log.description}</td>
                         <td className="px-4 py-3 text-gray-700 text-xs">
                           {log.attendanceLocation?.status === 'available'
                             ? `${log.attendanceLocation.latitude}, ${log.attendanceLocation.longitude} (±${log.attendanceLocation.accuracy} m)`
                             : log.attendanceLocation?.status === 'unavailable' ? 'Unavailable' : '—'}
-=======
-                        <td className="px-4 py-3 text-gray-700 max-w-xs truncate">
-                          {log.description}
->>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
                         </td>
                         <td className="px-4 py-3">
                           <span

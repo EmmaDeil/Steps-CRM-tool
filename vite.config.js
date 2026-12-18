@@ -5,7 +5,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
-    // port: 1002,
+    port: 5173,
+    strictPort: true,
     // host: '0.0.0.0',
     hmr: {
       overlay: false,  // errors show in console only, not as an overlay

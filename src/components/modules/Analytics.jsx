@@ -102,6 +102,7 @@ const Analytics = () => {
     facilityData: [],
     financialData: [],
     attendanceData: [],
+    attendanceStats: {},
     approvalData: [],
     customData: [],
     moduleDetails: {},
@@ -120,6 +121,7 @@ const Analytics = () => {
             facilityData: payload.facilityData || [],
             financialData: payload.financialData || [],
             attendanceData: payload.attendanceData || [],
+            attendanceStats: payload.attendanceStats || {},
             approvalData: payload.approvalData || [],
             customData: payload.customData || [],
             moduleDetails: payload.moduleDetails || {},
@@ -266,42 +268,10 @@ const Analytics = () => {
         };
       case "Attendance Report":
         return {
-<<<<<<< HEAD
           title1: "Check-ins", val1: datasets.attendanceStats?.checkIns ?? 0, icon1: "fa-user-check", color1: "green", growth1: "Last 28 days",
           title2: "On Time", val2: datasets.attendanceStats?.onTime ?? 0, icon2: "fa-user-check", color2: "blue", status2: "Last 28 days",
           title3: "Late Arrivals", val3: datasets.attendanceStats?.late ?? 0, icon3: "fa-clock", color3: "orange", status3: "Last 28 days",
           title4: "Historical Absences", val4: "N/A", icon4: "fa-users", color4: "blue", status4: "Not recorded historically",
-=======
-          title1: "Avg Attendance",
-          val1: datasets.stats?.avgAttendance || "0%",
-          icon1: "fa-user-check",
-          color1: "green",
-          growth1:
-            datasets.stats?.avgAttendance &&
-            datasets.stats.avgAttendance !== "0%"
-              ? "Tracking"
-              : "No data",
-          title2: "Total Absences",
-          val2: datasets.stats?.totalAbsences || 0,
-          icon2: "fa-user-xmark",
-          color2: "red",
-          status2:
-            (datasets.stats?.totalAbsences || 0) > 10
-              ? "Needs attention"
-              : "Normal",
-          title3: "Late Arrivals",
-          val3: datasets.stats?.lateArrivals || 0,
-          icon3: "fa-clock",
-          color3: "orange",
-          growth3:
-            (datasets.stats?.lateArrivals || 0) > 0 ? "Tracking" : "No data",
-          title4: "Total Employees",
-          val4: datasets.stats?.totalEmployees || 0,
-          icon4: "fa-users",
-          color4: "blue",
-          status4:
-            datasets.stats?.totalEmployees > 0 ? "Fully Staffed" : "No data",
->>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
         };
       case "Approval Statistics":
         return {
@@ -455,14 +425,6 @@ const Analytics = () => {
     return icons[status] || "fa-circle";
   };
 
-<<<<<<< HEAD
-  const handleGenerateReport = () => {
-    if (reportType === "Attendance Report") {
-      toast.error("Attendance charts show the last 28 days; custom filters are not yet supported.");
-      return;
-    }
-    toast.success("Generating report...");
-=======
   const handleDeleteReport = async (reportId) => {
     try {
       const response = await apiService.delete(`/api/reports/${reportId}`);
@@ -475,7 +437,6 @@ const Analytics = () => {
       console.error("Error deleting report:", error);
       toast.error("Failed to delete report");
     }
->>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
   };
 
   const handleResetFilters = () => {
@@ -932,49 +893,6 @@ const Analytics = () => {
                 </div>
               </div>
             ) : (
-<<<<<<< HEAD
-              <ResponsiveContainer width="100%" height="100%">
-                {reportType === "Facility Usage Report" ? (
-                  <AreaChart data={datasets.facilityData} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="colorUsage" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#8884d8" stopOpacity={0.8}/>
-                        <stop offset="95%" stopColor="#8884d8" stopOpacity={0}/>
-                      </linearGradient>
-                      <linearGradient id="colorMaint" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#82ca9d" stopOpacity={0.8}/>
-                        <stop offset="95%" stopColor="#82ca9d" stopOpacity={0}/>
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="name" />
-                    <YAxis />
-                    <Tooltip />
-                    <Legend />
-                    <Area type="monotone" dataKey="usage" stroke="#8884d8" fillOpacity={1} fill="url(#colorUsage)" name="Usage (%)" />
-                    <Area type="monotone" dataKey="maintenance" stroke="#82ca9d" fillOpacity={1} fill="url(#colorMaint)" name="Maintenance (hrs)" />
-                  </AreaChart>
-                ) : reportType === "Financial Report" ? (
-                  <LineChart data={datasets.financialData} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="name" />
-                    <YAxis />
-                    <Tooltip />
-                    <Legend />
-                    <Line type="monotone" dataKey="revenue" stroke="#10b981" strokeWidth={3} activeDot={{ r: 8 }} name="Revenue ($)" />
-                    <Line type="monotone" dataKey="expenses" stroke="#ef4444" strokeWidth={3} name="Expenses ($)" />
-                  </LineChart>
-                ) : reportType === "Attendance Report" ? (
-                   <BarChart data={datasets.attendanceData} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="name" />
-                    <YAxis />
-                    <Tooltip cursor={{fill: 'transparent'}}/>
-                    <Legend />
-                    <Bar dataKey="present" fill="#3b82f6" radius={[4, 4, 0, 0]} name="On time" />
-                    <Bar dataKey="late" fill="#f59e0b" radius={[4, 4, 0, 0]} name="Late" />
-                  </BarChart>
-=======
               (() => {
                 const currentData =
                   reportType === "Facility Usage Report"
@@ -1000,7 +918,6 @@ const Analytics = () => {
                       system.
                     </p>
                   </div>
->>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
                 ) : (
                   <ResponsiveContainer width="100%" height={350} minWidth={0}>
                     {reportType === "Facility Usage Report" ? (
@@ -1108,13 +1025,7 @@ const Analytics = () => {
                           dataKey="present"
                           fill="#3b82f6"
                           radius={[4, 4, 0, 0]}
-                          name="Present"
-                        />
-                        <Bar
-                          dataKey="absent"
-                          fill="#ef4444"
-                          radius={[4, 4, 0, 0]}
-                          name="Absent"
+                          name="On time"
                         />
                         <Bar
                           dataKey="late"

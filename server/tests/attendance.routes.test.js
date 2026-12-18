@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const mongoose = require('mongoose');
 process.env.JWT_SECRET = 'test-secret';
+process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
 const Employee = require('../models/Employee');
 const CheckIn = require('../models/AttendanceCheckIn');
 const AuditLog = require('../models/AuditLog');
