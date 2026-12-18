@@ -56,7 +56,7 @@ The Ping platform encompasses 15 integrated operational suites:
    - Official Travel Request workflow with expense estimation and approval integration
 
 6. **Attendance & Time Tracking**
-   - Daily attendance logging, clock-in/clock-out tracking, and external device integration fallbacks
+   - Authenticated self check-in/check-out with admin-only location audit, configurable schedule, and offline queueing (see [Attendance and Connectivity](#attendance-and-connectivity))
 
 7. **Payroll Processing**
    - Payroll runs, salary structure definitions, allowances, deductions, and automated payslip generation
@@ -810,7 +810,25 @@ npm run start
 npm run dev
 ```
 
-Frontend default URL: http://localhost:5173
+Frontend URL: http://localhost:5173 (fixed port; Vite fails instead of picking another, and the backend CORS allows only this origin outside production plus `FRONTEND_URL`).
+
+Backend startup requires `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, and non-empty `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASSWORD` in `server/.env`. If you see `Cannot find module`, run `npm install` inside `server`.
+
+## Attendance and Connectivity
+
+Connectivity handling (frontend):
+
+- A banner appears when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry now".
+- Failed GET requests retry twice (0.8s, 2s) on network errors and 502/503/504. POST/PUT/DELETE are never retried automatically.
+- When the connection returns, Signup and Attendance reload their data.
+- Signup shows a "Try again" notice if departments, job titles, or the password policy cannot be loaded.
+
+Offline attendance:
+
+- If an employee checks in or out while offline or while the API is down, the action is saved in the browser (`localStorage`, per user) and replayed in order when the API is reachable. Each queued check-in carries a unique `clientRequestId`, so retries cannot create duplicates.
+- Offline actions send `clientTimestamp` from the device clock. The server accepts it only if it is at most 2 minutes in the future and at most 24 hours old, and a check-out cannot precede its check-in. Otherwise the action is rejected and the user is told.
+- Offline records are stored with `offline: true` and the server receipt time (`recordedAt`, `checkOutRecordedAt`), and the audit log metadata includes the claimed and recorded times. Device clocks can be wrong or altered, so treat these records as needing review. There is no admin review screen yet.
+- Queued location data stays in the browser until synced. Last-known attendance data is cached to show while offline.
 
 ## Scripts
 
@@ -1386,7 +1404,12 @@ MIT. See LICENSE.
 
 Emmanuel Clef (EmmaDeil)
 
-<<<<<<< HEAD
+---
+
+# Frontend Reference
+
+The sections below are the earlier frontend guide, kept for reference. Where it differs from the sections above, the sections above take precedence.
+
 4. **Theme Toggle**
    - Click sun/moon icon in navbar
    - Preference saved automatically
@@ -1483,6 +1506,7 @@ await apiService.accounting.createTransaction({
 - MongoDB must support transactions (replica set or sharded cluster) and index creation: check-in and audit logging, as well as employee deletion and location removal, must succeed together. Attendance data from the old in-memory flow cannot be recovered; the legacy attendance collection and external service are not synchronized. External synchronization requires a documented API.
 - New accounts remain pending until an Admin verifies the person's identity and activates them. Existing accounts must be reviewed before relying on email matching; activation alone does not verify email ownership.
 - Attendance analytics show on-time and late check-ins for the last 28 days; they do not reconstruct historical absences or leave.
+- Offline actions: `POST /api/attendance` accepts optional `clientTimestamp` and `clientRequestId` (idempotency key), and `POST /api/attendance/checkout` accepts `clientTimestamp`. See [Attendance and Connectivity](#attendance-and-connectivity) for the accepted time window.
 
 #### Accounting Module
 - `GET /api/accounting/transactions` - Get transactions
@@ -1526,10 +1550,11 @@ await apiService.accounting.createTransaction({
 ### Error Handling
 
 All API calls automatically handle errors:
-- 401: Session expired → Redirect to login
+- 401: Session expired → Toast notification (no automatic logout)
 - 403: Permission denied → Toast notification
 - 404: Not found → Handled by component
 - 500+: Server error → Toast notification
+- No response (offline/server down): connectivity banner, automatic recovery, and GET retries
 
 ## 🚀 Deployment
 
@@ -1642,6 +1667,5 @@ MIT License - See LICENSE file for details
 **Built with ❤️ using React 19 & Vite**
 
 *Last Updated: November 5, 2025*
-=======
+
 Last updated: September 16, 2026
->>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680

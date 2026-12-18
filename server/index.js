@@ -401,7 +401,7 @@ async function start() {
 
   // API endpoints using centralized server API helpers
   const api = require('./api');
-  const { authMiddleware, generateToken, requireRole } = require('./middleware/auth');
+  const { authMiddleware, generateToken, requireRole, generateMfaPendingToken, verifyMfaPendingToken } = require('./middleware/auth');
   const crypto = require('crypto');
 
   const hasAdminPrivileges = (user) =>

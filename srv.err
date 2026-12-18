@@ -1,2 +1,16 @@
 npm notice run ping-backend@0.1.0 start
 npm notice run node index.js
+Login error: TypeError: next is not a function
+    at model.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\models\User.js:217:3)
+    at Kareem.execPre (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\kareem\index.js:59:39)
+    at model._execDocumentPreHooks (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\document.js:3397:29)
+    at model.$__save (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\model.js:407:16)
+    at async maybeTracedSave (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\model.js:685:7)
+    at async C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\index.js:648:9
+Login error: TypeError: next is not a function
+    at model.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\models\User.js:217:3)
+    at Kareem.execPre (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\kareem\index.js:59:39)
+    at model._execDocumentPreHooks (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\document.js:3397:29)
+    at model.$__save (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\model.js:407:16)
+    at async maybeTracedSave (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\model.js:685:7)
+    at async C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\index.js:648:9
