@@ -14,3 +14,1179 @@ Login error: TypeError: next is not a function
     at model.$__save (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\model.js:407:16)
     at async maybeTracedSave (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\model.js:685:7)
     at async C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\index.js:648:9
+Error fetching job titles: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async [Symbol.asyncIterator] (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:207:34)
+    at async FindCursor.toArray (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:375:26)
+    at async model.Query._find (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2492:14) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching password policy: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async Collection.findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\collection.js:314:24)
+    at async model.Query._findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2826:15)
+    at async maybeTracedQueryExec (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:4877:65) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching departments: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async [Symbol.asyncIterator] (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:207:34)
+    at async FindCursor.toArray (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:375:26)
+    at async model.Query._find (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2492:14) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching departments: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching job titles: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching password policy: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async Collection.findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\collection.js:314:24)
+    at async model.Query._findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2826:15)
+    at async maybeTracedQueryExec (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:4877:65) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching password policy: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching job titles: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching departments: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async [Symbol.asyncIterator] (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:207:34)
+    at async FindCursor.toArray (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:375:26)
+    at async model.Query._find (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2492:14) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching departments: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching job titles: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching password policy: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async Collection.findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\collection.js:314:24)
+    at async model.Query._findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2826:15)
+    at async maybeTracedQueryExec (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:4877:65) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching departments: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async [Symbol.asyncIterator] (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:207:34)
+    at async FindCursor.toArray (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:375:26)
+    at async model.Query._find (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2492:14) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching job titles: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching password policy: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async Collection.findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\collection.js:314:24)
+    at async model.Query._findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2826:15)
+    at async maybeTracedQueryExec (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:4877:65) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching departments: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching job titles: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching password policy: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async Collection.findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\collection.js:314:24)
+    at async model.Query._findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2826:15)
+    at async maybeTracedQueryExec (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:4877:65) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching departments: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async [Symbol.asyncIterator] (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:207:34)
+    at async FindCursor.toArray (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:375:26)
+    at async model.Query._find (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2492:14) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching job titles: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching password policy: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async Collection.findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\collection.js:314:24)
+    at async model.Query._findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2826:15)
+    at async maybeTracedQueryExec (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:4877:65) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching departments: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at runNextTicks (node:internal/process/task_queues:65:5)
+    at listOnTimeout (node:internal/timers:644:9)
+    at process.processTimers (node:internal/timers:618:7)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching job titles: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async [Symbol.asyncIterator] (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:207:34)
+    at async FindCursor.toArray (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:375:26)
+    at async model.Query._find (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2492:14) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}
+Error fetching password policy: MongoServerSelectionError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+
+    at Topology.selectServer (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\sdam\topology.js:350:38)
+    at async executeOperationWithRetries (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:181:18)
+    at async executeOperation (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\operations\execute_operation.js:85:16)
+    at async FindCursor._initialize (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\find_cursor.js:53:26)
+    at async FindCursor.cursorInit (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:589:27)
+    at async FindCursor.fetchBatch (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:623:13)
+    at async FindCursor.next (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cursor\abstract_cursor.js:290:17)
+    at async Collection.findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\collection.js:314:24)
+    at async model.Query._findOne (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:2826:15)
+    at async maybeTracedQueryExec (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongoose\lib\query.js:4877:65) {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'ReplicaSetNoPrimary',
+    servers: Map(3) {
+      'ac-i7xjcna-shard-00-00.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-01.ym47omz.mongodb.net:27017' => [ServerDescription],
+      'ac-i7xjcna-shard-00-02.ym47omz.mongodb.net:27017' => [ServerDescription]
+    },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: 'atlas-4be613-shard-0',
+    maxElectionId: new ObjectId('7fffffff0000000000000118'),
+    maxSetVersion: 148,
+    commonWireVersion: 25,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  [cause]: MongoNetworkError: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+  
+      at TLSSocket.<anonymous> (C:\Users\Public\Documents\VsCodes\SoftwareProjects\StepsProject\server\node_modules\mongodb\lib\cmap\connect.js:314:44)
+      at TLSSocket.wrapper (node:events:639:12)
+      at TLSSocket.emit (node:events:514:28)
+      at emitErrorNT (node:internal/streams/destroy:170:8)
+      at emitErrorCloseNT (node:internal/streams/destroy:129:3)
+      at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {
+    errorLabelSet: Set(3) { 'SystemOverloadedError', 'RetryableError', 'ResetPool' },
+    beforeHandshake: false,
+    [cause]: [Error: 486C0000:error:0A000438:SSL routines:ssl3_read_bytes:tlsv1 alert internal error:openssl\ssl\record\rec_layer_s3.c:918:SSL alert number 80
+    ] {
+      library: 'SSL routines',
+      reason: 'tlsv1 alert internal error',
+      code: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+    }
+  }
+}

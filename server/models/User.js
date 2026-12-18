@@ -203,7 +203,7 @@ userSchema.index({ email: 1, status: 1 });
 userSchema.index({ role: 1 });
 
 // Pre-save middleware to hash password and set fullName
-userSchema.pre('save', async function (next) {
+userSchema.pre('save', async function () {
   // Set fullName from firstName and lastName
   if (this.firstName && this.lastName) {
     this.fullName = `${this.firstName} ${this.lastName}`;
@@ -213,8 +213,6 @@ userSchema.pre('save', async function (next) {
   if (this.isModified('password')) {
     this.password = await bcrypt.hash(this.password, 10);
   }
-
-  next();
 });
 
 // Method to compare password
