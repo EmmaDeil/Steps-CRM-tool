@@ -5,6 +5,22 @@ const systemSettingsSchema = new mongoose.Schema({
   contactEmail: { type: String, default: 'admin@acmecorp.com' },
   timezone: { type: String, default: 'UTC' },
   dateFormat: { type: String, default: 'MM/DD/YYYY' },
+  currency: { type: String, default: 'NGN' },
+  materialRequestTypes: {
+    type: [String],
+    default: [
+      'Internal Transfer',
+      'RFQ',
+      'Purchase Request',
+      'Emergency Purchase',
+      'Stock Replenishment',
+      'Service Request',
+      'IT Equipment Request',
+      'Maintenance Supplies',
+      'Office Supplies',
+      'Capital Expenditure',
+    ],
+  },
   primaryColor: { type: String, default: '#137fec' },
   logoUrl: { type: String, default: '' },
   slackEnabled: { type: Boolean, default: false },
@@ -15,7 +31,8 @@ const systemSettingsSchema = new mongoose.Schema({
     timezone: { type: String, default: 'Africa/Lagos' },
     graceMinutes: { type: Number, default: 20 },
     workdays: { type: [Number], default: [1, 2, 3, 4, 5] },
-  }
+  },
+  maintenanceMode: { type: Boolean, default: false }
 }, { timestamps: true });
 
 module.exports = mongoose.model('SystemSettings', systemSettingsSchema);

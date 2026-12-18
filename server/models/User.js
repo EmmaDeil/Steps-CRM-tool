@@ -72,7 +72,36 @@ const userSchema = new mongoose.Schema({
   },
   resetPasswordToken: String,
   resetPasswordExpires: Date,
+  mustChangePassword: {
+    type: Boolean,
+    default: false,
+  },
+  tempPasswordExpires: {
+    type: Date,
+    default: null,
+    select: false,
+  },
+  failedLoginAttempts: {
+    type: Number,
+    default: 0,
+    select: false,
+  },
+  lockUntil: {
+    type: Date,
+    default: null,
+    select: false,
+  },
+  isEmailVerified: {
+    type: Boolean,
+    default: false,
+  },
+  emailVerificationToken: String,
+  emailVerificationExpires: Date,
   lastLogin: Date,
+  lastLoginIP: {
+    type: String,
+    default: null,
+  },
   invitedBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -98,6 +127,73 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: null,
   },
+  employeeRef: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Employee',
+    default: null,
+  },
+  mfaEnabled: {
+    type: Boolean,
+    default: false,
+  },
+  mfaSecret: {
+    type: String,
+    select: false,
+  },
+  mfaBackupCodes: {
+    type: [String],
+    select: false,
+  },
+  mfaVerifiedAt: Date,
+  // Temporary OTP for email/SMS MFA
+  otpCode: {
+    type: String,
+    select: false,
+  },
+  otpExpires: {
+    type: Date,
+    select: false,
+  },
+  otpMethod: {
+    type: String,
+    enum: ['email', 'sms'],
+    select: false,
+  },
+  preferences: {
+    theme: {
+      type: String,
+      enum: ['system', 'light', 'dark'],
+      default: 'system',
+    },
+    language: {
+      type: String,
+      default: 'en',
+    },
+    timezone: {
+      type: String,
+      default: 'UTC',
+    },
+    dateFormat: {
+      type: String,
+      default: 'MM/DD/YYYY',
+    },
+    currency: {
+      type: String,
+      default: 'NGN',
+    },
+    emailNotifications: {
+      type: Boolean,
+      default: true,
+    },
+    inAppNotifications: {
+      type: Boolean,
+      default: true,
+    },
+    weeklyDigest: {
+      type: Boolean,
+      default: false,
+    },
+  },
 }, {
   timestamps: true,
 });
@@ -107,7 +203,7 @@ userSchema.index({ email: 1, status: 1 });
 userSchema.index({ role: 1 });
 
 // Pre-save middleware to hash password and set fullName
-userSchema.pre('save', async function(next) {
+userSchema.pre('save', async function (next) {
   // Set fullName from firstName and lastName
   if (this.firstName && this.lastName) {
     this.fullName = `${this.firstName} ${this.lastName}`;
@@ -117,17 +213,17 @@ userSchema.pre('save', async function(next) {
   if (this.isModified('password')) {
     this.password = await bcrypt.hash(this.password, 10);
   }
-  
+
   next();
 });
 
 // Method to compare password
-userSchema.methods.comparePassword = async function(candidatePassword) {
+userSchema.methods.comparePassword = async function (candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
 
 // Method to generate password reset token
-userSchema.methods.generateResetToken = function() {
+userSchema.methods.generateResetToken = function () {
   const token = crypto.randomBytes(32).toString('hex');
   this.resetPasswordToken = crypto.createHash('sha256').update(token).digest('hex');
   this.resetPasswordExpires = Date.now() + 3600000; // 1 hour

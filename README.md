@@ -1,161 +1,1392 @@
-# 🚀 Steps CRM - Complete Implementation Guide
+# Ping
 
-## 📋 Table of Contents
-- [Overview](#overview)
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [Installation](#installation)
-- [Configuration](#configuration)
-- [Usage](#usage)
-- [Architecture](#architecture)
-- [API Integration](#api-integration)
-- [Deployment](#deployment)
+Enterprise resource management platform built with React, Express, and MongoDB.
 
-## 🎯 Overview
+## Overview
 
-Steps CRM is a modern, enterprise-grade Customer Relationship Management system built with React 19, featuring:
-- 12 Integrated modules
-- Role-based access control
-- Dark mode support
-- Real-time analytics
-- Mobile-responsive design
+Ping combines operations across HR, procurement, finance, payroll, inventory, maintenance, security, analytics, and admin controls in one system.
 
-## ✨ Features
+Current implementation highlights:
 
-### Core Features
-- ✅ **12 Business Modules:**
-  - Accounting (Financial Management)
-  - Inventory (Stock Management)
-  - HR Management (Employee Records)
-  - Facility Maintenance (Tickets & Maintenance)
-  - Finance (Payment Processing & Reports)
-  - Security Logs (Access & Activity Logs)
-  - Admin Controls (System Management)
-  - Attendance (Check-in/Check-out Tracking)
-  - Signature Management (Digital Signatures)
-  - Material Requests (Procurement Requests)
-  - Purchase Orders (Order Management)
-  - Analytics (Dashboard & Insights)
+- Multi-module workspace with role-based access
+- Approval workflow engine with configurable multi-level routing
+- End-to-end Material Request to RFQ, Purchase Order, Payment Gate, and Stock Receiving workflow
+- Payment Gate Security enforcing minimum payment before inventory item receiving
+- Phase 2 Workflow Enhancements: File Attachments, PDF Report Generation, Vendor Analytics, WebSocket Real-Time Sync, and Bulk Payment Processing
+- Direct purchase order creation and approval controls
+- Accounts payable tracking including partial and full payment flow
+- Centralized unit of measure setup used across Inventory, Material Requests, and Purchase Orders
+- Notification center and activity timelines
+- Audit-oriented admin capabilities
 
-### Advanced Features
-- ✅ **Authentication:** Clerk integration with secure JWT tokens
-- ✅ **Dark Mode:** Full theme support with smooth transitions
-- ✅ **Role-Based Access:** User, Manager, Admin roles
-- ✅ **Analytics Dashboard:** Charts, stats, and insights
-- ✅ **Notification Center:** Real-time notifications with badges
-- ✅ **Search Enhancement:** History, suggestions, quick access
-- ✅ **Error Boundaries:** Graceful error handling
-- ✅ **Lazy Loading:** Code splitting for optimal performance
-- ✅ **Mobile Responsive:** Works perfectly on all devices
+## Core Modules & Functional Scope
 
-## 🛠️ Tech Stack
+The Ping platform encompasses 15 integrated operational suites:
 
-### Frontend
-- **React 19.1.1** - Latest React version
-- **Vite** - Ultra-fast build tool
-- **React Router 6** - Client-side routing
-- **Bootstrap 5** - UI framework
-- **Recharts** - Data visualization
-- **Axios** - HTTP client
-- **React Hot Toast** - Notifications
+1. **Procurement & Material Request Workflow**
+   - 5-stage material request lifecycle: Material Request -> RFQ -> Vendor Quotes -> Purchase Order -> Payment Gate -> Goods Receipt (GRN) -> Stock Restock
+   - Payment Gate Security: Strict validation requiring PO payment (`partly_paid` or `paid`) prior to receiving store items into inventory
+   - Document PDF Generator: Built-in `pdfkit` report engine for RFQs, POs, Payment Receipts, and GRN notes
+   - Vendor Performance Analytics: Scorecards tracking quote response rates, quality scores (good vs damaged ratio), and spend
+   - Multi-file Attachment Uploader: Drag-and-drop document upload and base64 preview for RFQs, Payments, and Receipts
+   - Bulk Payment Processing: Batch payment execution for multiple pending POs in a single transaction
 
-### Authentication & State
-- **Clerk** - Authentication & user management
-- **Context API** - Global state management
-- **LocalStorage** - Theme & history persistence
+2. **Sales & Customer Management**
+   - Quotation and Sales Order lifecycle management
+   - Customer CRM contacts, payment tracking, and status progression
+   - Real-time sales pipeline analytics and revenue reporting
 
-### Development Tools
-- **ESLint** - Code linting
-- **PropTypes** - Type checking
-- **Git** - Version control
+3. **Finance, Accounts Payable & Receivables**
+   - Invoicing and Accounts Receivable (AR) management with payment state tracking
+   - Accounts Payable (AP) vendor invoice matching with partial/full payment workflows
+   - Bank Statement CSV/Excel Import & automated transaction reconciliation
+   - Journal Entries & Journal Audit History tracking
+   - Advance requests, expense retirement, and refund workflows
 
-## 📦 Installation
+4. **Inventory & Warehouse Management**
+   - Centralized Unit of Measure (UOM) setup with conversion context (e.g., `Carton of 24`)
+   - Inventory item catalog, SKU manager, and low-stock reorder thresholds
+   - Multi-warehouse Store Location management
+   - Stock Movements audit log and internal warehouse-to-warehouse Stock Transfers
+   - Camera-based barcode scanner integration (`html5-qrcode` & `bwip-js`)
 
-### Prerequisites
-- Node.js 18+ 
-- npm or yarn
-- Clerk account (free tier available)
+5. **HRM & Employee Management**
+   - Comprehensive Employee Profiles with department, job title, and manager hierarchy
+   - Leave Request management with automated leave balances and accrual rules
+   - Official Travel Request workflow with expense estimation and approval integration
 
-### Steps
+6. **Attendance & Time Tracking**
+   - Daily attendance logging, clock-in/clock-out tracking, and external device integration fallbacks
 
-1. **Clone the repository**
-```bash
-git clone https://github.com/EmmaDeil/Steps-CRM-tool.git
-cd Steps-CRM-tool
+7. **Payroll Processing**
+   - Payroll runs, salary structure definitions, allowances, deductions, and automated payslip generation
+
+8. **Budget Management**
+   - Departmental and project budget allocation
+   - Real-time budget vs actual expenditure tracking and variance alerts
+
+9. **DocSign (Digital Signature Engine)**
+   - Digital document signature request workflow
+   - Interactive document template creation, field positioning, and signature verification
+
+10. **Facilities & Maintenance (FM)**
+    - Work order management for equipment and facility maintenance
+    - Scheduled preventive maintenance tasks and asset downtime tracking
+
+11. **Physical Security & Incident Reporting**
+    - Visitor sign-in logs and badge management
+    - Physical security duty rosters and checkpoint logs
+    - Incident Reporting system with severity classification, investigation notes, and status tracking
+
+12. **Approval Rule & Workflow Engine**
+    - Multi-level configurable approval chains by module type (Material Requests, Leave, Advances, POs)
+    - Condition evaluator supporting amount thresholds, roles, and policy rules
+    - Approver role resolution (Manager, HR Director, Finance Manager, Admin)
+
+13. **CRM Contacts & Vendors**
+    - Vendor registry with performance scoring, bank details, and contact person tracking
+    - Customer and business client contact directories
+
+14. **System Security & Audit Controls**
+    - JWT-based authentication, password strength validation, and email OTP verification
+    - Role-Based Access Control (RBAC) across all system modules
+    - Real-time WebSocket security logs and system activity audit trail (`AuditLog`)
+
+15. **Admin Controls & System Settings**
+    - System setup, database backup & restore tools, API Key configurations, and system parameter controls
+
+## Material Request Workflow & Phase 2 Enhancements (September 2026)
+
+The platform includes a 5-stage procurement workflow system bridging Material Requests, RFQs, Purchase Orders, Payment Gateways, Goods Receipts, and Stock Inventory.
+
+```text
+Step 1: MATERIAL REQUEST (Status: "approved")
+   ↓
+Step 2: RFQ GENERATION (Multi-vendor quotation request)
+   ↓
+Step 3: QUOTATION MANAGEMENT (Receive & compare vendor quotes)
+   ↓
+Step 4: PO CREATION (Accept winning quote → Auto-generate PO)
+   ↓
+Step 5: PAYMENT PROCESSING ⚠️ PAYMENT GATE SECURITY
+   ├── Must be "partly_paid" or "paid"
+   └── Cannot receive goods into inventory without payment!
+   ↓
+Step 6: ITEM RECEIVING (GRN generated → Stock added to store location)
+   ↓
+Step 7: WORKFLOW COMPLETE ✅
 ```
 
-2. **Install dependencies**
+### Key Business Rules & Enhancements:
+
+1. **Payment Gate Security**: Items cannot be received into warehouse inventory unless the Purchase Order has a valid payment record (`partly_paid` or `paid`).
+2. **File Attachment Support**: Attach documents, quote PDFs, and proof-of-payment receipts directly to RFQs, Payments, and Receipts via `AttachmentModal`.
+3. **PDF Report Engine**: Download PDF documents generated via `pdfkit` for:
+   - Purchase Orders (`/api/workflow/pos/:id/pdf`)
+   - Request for Quotations (`/api/workflow/rfqs/:id/pdf`)
+   - Payment Receipts (`/api/workflow/payments/:id/pdf`)
+   - Goods Receipt Notes / GRN (`/api/workflow/receipts/:id/pdf`)
+4. **Vendor Performance Analytics**: Scorecard calculating vendor quote response rates, quality scores (good vs damaged items ratio), and total spend (`VendorAnalyticsModal`).
+5. **WebSocket Real-Time Updates**: Socket.IO integration (`workflow:updated`) pushing live workflow stage updates to connected clients without page reloads.
+6. **Bulk Payment Processing**: Process payments for multiple pending Purchase Orders simultaneously in a single transaction (`BulkPaymentModal`).
+
+## Unit of Measure Standardization (March 2026)
+
+The platform now uses a single Unit Setup source for all quantity unit selection in Inventory, Material Requests, and Purchase Orders.
+
+What changed:
+
+- Admin users can create and manage units in Unit Setup (name, symbol, category, base quantity, base unit label, display order, active status).
+- Inventory item create/update now accepts only active configured units (no free-text unit drift).
+- Material Request line item unit options are fetched from Unit Setup.
+- Purchase Order line item unit options are fetched from Unit Setup.
+- Unit labels in request forms can show conversion context (example: `Carton (1 carton = 24 pcs)`).
+- Unit Setup includes a live preview to confirm conversion intent before saving.
+
+Field notes:
+
+- `baseQuantity` and `baseUnitLabel` describe how one selected unit maps to its base unit.
+- `displayOrder` controls list ordering in dropdowns and setup tables only; it does not affect calculations.
+- `isActive=false` hides a unit from operational forms while preserving historical records.
+
+Example conversion model:
+
+- `Pack of 12`: name = Pack, baseQuantity = 12, baseUnitLabel = pcs
+- `Carton of 24`: name = Carton, baseQuantity = 24, baseUnitLabel = pcs
+- `Gallon of 50 liters`: name = Gallon, baseQuantity = 50, baseUnitLabel = liters
+
+## Approval Workflow (Current Routing)
+
+Approval rules are defined in the approval settings area and stored in the ApprovalRule model.
+
+High-level flow:
+
+1. Request is submitted from a source module (for example Material Requests, Leave Requests, Advance Requests).
+2. Server matches an active rule for that module and condition set.
+3. Server builds an approvalChain with level-based approvers.
+4. Current approver sees the request as pending.
+5. Approve action advances to next level or finalizes request.
+6. Reject action stops the chain and marks request rejected.
+
+Notable behavior in procurement:
+
+- Material request final approval can trigger purchase order creation.
+- Purchase orders also support their own approval chain and status progression.
+
+## Approval Workflow Diagrams
+
+### 1) Request Submission to Approval Execution Flow
+
+```text
+┌─────────────────────────────────────────────────────────────────────┐
+│  REQUESTOR SUBMITS REQUEST                                          │
+│  (User fills form: Leave, Advance, Material, Purchase, Travel)      │
+└────────────────────┬────────────────────────────────────────────────┘
+           │
+           ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│  FRONTEND POSTS TO API                                              │
+│  POST /api/approval/leave-requests                                  │
+│  POST /api/advance-requests                                         │
+│  POST /api/material-requests                                        │
+└────────────────────┬────────────────────────────────────────────────┘
+           │
+           ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│  BACKEND: FIND MATCHING RULE                                        │
+│  findMatchingApprovalRule(moduleType, requestData)                  │
+│  • Search ApprovalRule collection by moduleType                     │
+│  • Evaluate conditions: amount, duration, policy, etc.              │
+│  • Return first matching rule (or null)                             │
+└────────────────────┬────────────────────────────────────────────────┘
+           │
+           ├─── NO RULE FOUND ───────┐
+           │                          ↓
+           │              Request stored without approval
+           │              (direct approval or draft state)
+           │
+           └─── RULE FOUND ──────────┐
+                      ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│  BACKEND: BUILD APPROVAL CHAIN                                      │
+│  buildApprovalChain(moduleType, requestData)                        │
+│  For each level in ApprovalRule.levels:                             │
+│    • Get approver role (e.g., "Manager", "Finance Manager")        │
+│    • Resolve to actual User via getApproverByRole()                 │
+│    • Create chain entry with status="pending"/"awaiting"            │
+└────────────────────┬────────────────────────────────────────────────┘
+           │
+           ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│  SAVE REQUEST WITH APPROVAL CHAIN                                   │
+│  • approvalChain[] populated                                         │
+│  • currentApprovalLevel = 1                                         │
+│  • status = "pending" (or module-specific pending state)            │
+│  • activities[] logged: "requested", started with Level 1 pending   │
+└────────────────────┬────────────────────────────────────────────────┘
+           │
+           ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│  SEND EMAIL NOTIFICATION                                            │
+│  sendApprovalEmail(level1Approver)                                  │
+│  • Email to: approvalChain[0].approverEmail                         │
+│  • Subject: "Approval Needed: [Request Type]"                       │
+│  • Deep link to approval action URL                                 │
+└────────────────────┬────────────────────────────────────────────────┘
+           │
+           ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│  CREATE NOTIFICATION RECORD                                         │
+│  Notification collection:                                           │
+│  • targetUser = approvalChain[0].approverId                         │
+│  • title = "New Approval Pending"                                   │
+│  • metadata = { requestId, type, amount, ... }                      │
+└────────────────────┬────────────────────────────────────────────────┘
+           │
+           ↓
+   ┌────────────────────────────┐
+   │   APPROVER Dashboard       │
+   │   Approval.jsx             │
+   │ Shows pending requests     │
+   │ [Approve] [Reject]  BTN    │
+   └────────────┬───────────────┘
+           │
+     ┌──────────┴──────────┐
+     ↓                     ↓
+    ┌───────────────┐     ┌────────────────┐
+    │   APPROVED    │     │    REJECTED    │
+    └───────┬───────┘     └────────┬───────┘
+       │                      │
+       ↓                      ↓
+    ┌───────────────────┐  ┌──────────────────────┐
+    │ POST .../approve  │  │ POST .../reject      │
+    │ {comment?}        │  │ {rejectionReason}    │
+    └───────┬───────────┘  └──────────┬───────────┘
+       │                         │
+       ↓                         ↓
+    UPDATE CHAIN ITEM          UPDATE CHAIN ITEM
+    .status="approved"          .status="rejected"
+    .approvedAt=now()           request.status="rejected"
+       │                         │
+       ├─ Has Next Level? ───┐  │
+       │                      │  └─→ APPROVAL COMPLETE (REJECTED)
+       │                      │
+       └─ NO ─────────────────┤
+               │
+          ┌──────────────┘
+          ↓
+   ┌─────────────────────────┐
+   │  YES - MORE LEVELS      │
+   │  Move to next level     │
+   │  Notify Level 2 Approver│
+   └──────────┬──────────────┘
+         │
+         ↓
+   ┌─────────────────────────┐
+   │ CYCLE REPEATS FOR       │
+   │ NEXT APPROVAL LEVEL     │
+   └─────────────────────────┘
+```
+
+### 2) Approval Chain Status Progression
+
+```text
+REQUEST CREATED
+    ↓
+┌───────────────────────────────────────────────────────────────────┐
+│ Approval Chain Populated by Rule                                  │
+│                                                                   │
+│  Level 1: Manager                  status: "pending"   ← START    │
+│  Level 2: Department Head          status: "awaiting"             │
+│  Level 3: Finance Manager          status: "awaiting"             │
+│  Level 4: Admin                    status: "awaiting"             │
+└────────────────┬──────────────────────────────────────────────────┘
+       │
+    ┌────────────────────────────────┬────────────────────────────┐
+    │ Approver 1 (Manager) ACTION    │          OR                │
+    ↓                                ↓                            ↓
+APPROVE                        REJECT                        TIMEOUT
+    │                            │                               │
+    │                            ↓                               │
+    │                       ┌──────────────┐                     │
+    │                       │ REJECTED     │                     │
+    │                       │ status=rej   │                     │
+    │                       │ COMPLETE ✗   │                     │
+    │                       └──────────────┘                     │
+    │                                                            │
+    ├─ NOT LAST LEVEL ──┐
+    │                   ↓
+    │         ┌─────────────────────────────────────┐
+    │         │ Update Chains:                      │
+    │         │ Level 1: approved, approvedAt=now() │
+    │         │ Level 2: pending   ← MOVE HERE      │
+    │         │ Level 3: awaiting                   │
+    │         │ Level 4: awaiting                   │
+    │         │                                     │
+    │         │ Notify Level 2 Approver             │
+    │         │ Send email + notification           │
+    │         └─────────────────────────────────────┘
+    │                   │
+    │                   ↓
+    │         ┌─────────────────────┐
+    │         │ CYCLE FOR LEVEL 2   │
+    │         └─────────────────────┘
+    │
+    └─ LAST LEVEL ──────┐
+         ↓
+      ┌──────────────────────┐
+      │ APPROVED             │
+      │ status="approved"    │
+      │ COMPLETE ✓           │
+      │                      │
+      │ Post-Approval:       │
+      │ • Update inventory   │
+      │ • Deduct payroll     │
+      │ • Create PO          │
+      │ • Send confirmation  │
+      └──────────────────────┘
+```
+
+### 3) Module-Specific Approval Rules
+
+```text
+APPROVAL RULE CONFIGURATION
+┌──────────────────────────────────────┐
+│ Module Type: "Leave Requests"        │
+│ Conditions: ["All Requests"]         │
+│ Levels:                              │
+│  ├─ Level 1: Direct Manager          │
+│  └─ Level 2: HR Director             │
+│ Status: Active                       │
+└────────────────┬─────────────────────┘
+       │
+    ┌────────────┴─────────────────┐
+    ↓                              ↓
+LEAVE REQUEST               TRAVEL REQUEST
+Resolver:                   Resolver:
+ EMP.managerId              EMP.managerId
+    → User                      → User
+    │                           │
+    └─→ Manager                 └─→ Manager
+                + Booking team
+
+
+APPROVAL RULE CONFIGURATION
+┌──────────────────────────────────────┐
+│ Module Type: "Advance Requests"      │
+│ Conditions: ["Amount > 5000"]        │
+│ Levels:                              │
+│  ├─ Level 1: Manager                 │
+│  ├─ Level 2: Finance Manager         │
+│  └─ Level 3: Admin                   │
+│ Status: Active                       │
+└────────────────┬─────────────────────┘
+       │
+    ┌────────────┴──────────────┐
+    ↓                           ↓
+ADVANCE REQUEST        REFUND REQUEST
+Resolver:              Resolver:
+ EMP.managerId         EMP.managerId
+    → User                → User
+    │                     │
+ User.role="FM"        User.role="FM"
+    │                     │
+    │                  Admin
+    └─────┬┬┬─────────────────
+     ││└→ Finance Processing
+     │└──→ Payroll Deduction
+     └───→ Retirement Setup
+
+
+APPROVAL RULE CONFIGURATION
+┌──────────────────────────────────────┐
+│ Module Type: "Material Requests"     │
+│ Conditions: ["Amount > 1000"]        │
+│ Levels:                              │
+│  ├─ Level 1: Department Head         │
+│  ├─ Level 2: Finance Manager         │
+│  └─ Level 3: Admin                   │
+│ Status: Active                       │
+└────────────────┬─────────────────────┘
+       │
+    ┌────────────┴──────────────┐
+    ↓                           ↓
+MATERIAL REQUEST        PURCHASE ORDER
+Resolver:               Resolver:
+ Department.               Manager
+ headEmployeeId            +
+    → User                  Finance Manager
+    │                       +
+    └─ Finance              Vendor Contact
+       Manager
+       +
+       Admin
+       │
+       ├─→ Internal Transfer?
+       │   └─ Auto StockTransfer
+       │   └─ Update Inventory
+       │
+       └─→ Purchase Req?
+      └─ Link to PO
+      └─ Vendor Mgmt
+```
+
+### 4) Approver Resolution Logic
+
+```text
+REQUEST: LeaveRequest from Employee (EMP123)
+Employee Record:
+  _id: EMP_OBJ_123
+  employeeId: "EMP123"
+  managerId: "EMP456"
+  department: "Marketing"
+  firstName: "John"
+
+APPROVAL RULE: "Leave Requests"
+Levels: [
+  { level: 1, approverRole: "Manager" },
+  { level: 2, approverRole: "Department Head" }
+]
+
+RESOLUTION:
+
+┌─────────────────────────────────────────────────────┐
+│ RESOLVE LEVEL 1: "Manager"                          │
+│                                                    │
+│ 1. Get Employee(EMP123)                            │
+│ 2. Get Employee.managerId = "EMP456"               │
+│ 3. Find Employee by id "EMP456"                    │
+│    ├─ userRef → User._id                           │
+│    ├─ email → "john.manager@company.com"           │
+│    ├─ fullName → "John Manager"                    │
+│    └─ role → "Manager"                             │
+│                                                    │
+│ Result:                                            │
+│  approverId: "USER_OBJ_ID_456"                     │
+│  approverName: "John Manager"                      │
+│  approverEmail: "john.manager@company.com"         │
+│  approverRole: "Manager"                           │
+└─────────────────────────────────────────────────────┘
+   │
+   ↓
+┌─────────────────────────────────────────────────────┐
+│ RESOLVE LEVEL 2: "Department Head"                  │
+│                                                    │
+│ 1. Get requestData.department = "Marketing"        │
+│ 2. Find Department(Marketing)                      │
+│    └─ headEmployeeId → "EMP789"                    │
+│ 3. Find Employee("EMP789")                         │
+│    ├─ userRef → User._id                           │
+│    ├─ email → "dept.head@company.com"              │
+│    ├─ fullName → "Jane HeadOfMarketing"            │
+│    └─ role → "Manager" (or Department Head)        │
+│                                                    │
+│ Result:                                            │
+│  approverId: "USER_OBJ_ID_789"                     │
+│  approverName: "Jane HeadOfMarketing"              │
+│  approverEmail: "dept.head@company.com"            │
+│  approverRole: "Department Head"                   │
+└─────────────────────────────────────────────────────┘
+   │
+   ↓
+┌─────────────────────────────────────────────────────┐
+│ APPROVAL CHAIN BUILT:                               │
+│ [                                                  │
+│   {                                                │
+│     level: 1,                                      │
+│     approverRole: "Manager",                       │
+│     approverId: "USER_OBJ_ID_456",                 │
+│     approverName: "John Manager",                  │
+│     approverEmail: "john.manager@company.com",     │
+│     status: "pending"  ← Ready for action           │
+│   },                                               │
+│   {                                                │
+│     level: 2,                                      │
+│     approverRole: "Department Head",               │
+│     approverId: "USER_OBJ_ID_789",                 │
+│     approverName: "Jane HeadOfMarketing",          │
+│     approverEmail: "dept.head@company.com",        │
+│     status: "awaiting" ← Waiting for L1            │
+│   }                                                │
+│ ]                                                  │
+└─────────────────────────────────────────────────────┘
+```
+
+### 5) Cross-Module Request Flow: Material Request to Purchase Order
+
+```text
+┌─────────────────────────┐
+│ Material Request        │
+│ (PROCUREMENT MODULE)    │
+└──────────┬──────────────┘
+      │
+      │ POST /api/material-requests
+      ├─ requestType: "Purchase Request"
+      ├─ lineItems: [...items...]
+      ├─ amount: 15000
+      └─ requestedBy: "John Procurement"
+      │
+      ↓
+┌──────────────────────────────────────────────────┐
+│ APPROVAL FLOW                                    │
+│ Rule: "Material Requests" + "Amount > 10000"     │
+│                                                  │
+│ Level 1: Department Head  [PENDING]              │
+│ Level 2: Finance Manager  [AWAITING]             │
+│ Level 3: Admin            [AWAITING]             │
+└──────────┬───────────────────────────────────────┘
+      │
+      ↓ (All 3 levels approve)
+      │
+┌──────────────────────────────────────────────────┐
+│ POST /api/material-requests/:id/approve          │
+│ (Called by Admin)                                │
+│                                                  │
+│ Status Changes:                                  │
+│  Level 3: status = "approved" ✓                  │
+│  Request.status = "approved"                     │
+│  Request.currentApprovalLevel = null             │
+└──────────┬───────────────────────────────────────┘
+      │
+      ↓
+┌──────────────────────────────────────────────────┐
+│ CHECK REQUEST TYPE                               │
+│                                                  │
+│ requestType = "Purchase Request"?                │
+│       └─ YES                                     │
+└──────────┬───────────────────────────────────────┘
+      │
+      ↓
+┌──────────────────────────────────────────────────┐
+│ FRONTEND CONVERSION                              │
+│ User clicks: "Convert to Purchase Order"         │
+│                                                  │
+│ POST /api/purchase-orders                        │
+│ {                                                │
+│   poNumber: "PO-2026-00123",                     │
+│   vendor: "TechSupplies Ltd",                    │
+│   lineItems: [...from MR...],                    │
+│   totalAmount: 15000,                            │
+│   sourceFromMaterialRequestId: "MR-ID"           │
+│ }                                                │
+└──────────┬───────────────────────────────────────┘
+      │
+      ↓
+┌──────────────────────────────────────────────────┐
+│ NEW PURCHASE ORDER CREATED                       │
+│                                                  │
+│ PurchaseOrder Record:                            │
+│  _id: "PO_OBJ_ID"                                │
+│  poNumber: "PO-2026-00123"                       │
+│  vendor: "TechSupplies Ltd"                      │
+│  status: "draft"           ← New PO              │
+│  approvalChain: [...]      ← New chain per PO    │
+│  sourceFromMaterialRequest: "MR-ID" ← Link back  │
+└──────────┬───────────────────────────────────────┘
+      │
+      ↓
+┌──────────────────────────────────────────────────┐
+│ PO GOES THROUGH OWN APPROVAL                     │
+│                                                  │
+│ Separate rule for Purchase Orders                │
+│ Level 1: Finance Manager  [PENDING]              │
+│ Level 2: Vendor Manager   [AWAITING]             │
+│                                                  │
+│ Notifications sent to Finance & Vendor contacts  │
+└──────────────────────────────────────────────────┘
+      │
+      ↓
+   ... (PO approval cycle)
+      │
+      ↓
+┌──────────────────────────────────────────────────┐
+│ PO APPROVED                                      │
+│                                                  │
+│ status = "approved"                              │
+│ Marked ready for payment processing              │
+│ Linked back to original Material Request         │
+└──────────────────────────────────────────────────┘
+```
+
+### 6) Internal Transfer to Auto Stock Transfer
+
+```text
+┌──────────────────────────────┐
+│ Material Request             │
+│ Type: "Internal Transfer"    │
+├──────────────────────────────┤
+│ sourceLocationId: "LOC_A"    │
+│ sourceLocationName: "Store A"│
+│ destLocationId: "LOC_B"      │
+│ destLocationName: "Store B"  │
+│ lineItems: [                 │
+│   { itemName: "Widget",      │
+│     quantity: 100 }          │
+│ ]                            │
+└──────────┬───────────────────┘
+      │
+    (Approval chain completes)
+      │
+      ↓
+┌──────────────────────────────────────────────┐
+│ POST .../approve (last level)                │
+│                                              │
+│ System checks:                               │
+│  ✓ Is this Internal Transfer?                │
+│  ✓ Do all items exist in inventory?         │
+│  ✓ Is stock sufficient at source location?  │
+└──────────┬───────────────────────────────────┘
+      │
+   (Validations pass)
+      │
+      ↓
+┌──────────────────────────────────────────────┐
+│ AUTO-GENERATE STOCK TRANSFER                 │
+│                                              │
+│ 1. Create StockTransfer record:              │
+│    ├─ fromLocationId: "LOC_A"                │
+│    ├─ toLocationId: "LOC_B"                  │
+│    ├─ lineItems: [100 Widgets, ...]          │
+│    ├─ status: "completed"                    │
+│    ├─ linkedToMaterialRequestId: "MR_ID"     │
+│    └─ waybillNumber: "WB-2026-00456"         │
+│                                              │
+│ 2. Update InventoryItem:                     │
+│    ├─ Deduct from Store A locations          │
+│    ├─ Add to Store B locations               │
+│    ├─ Create StockMovement record            │
+│    └─ Update lastUpdated timestamp           │
+│                                              │
+│ 3. Log Movement:                             │
+│    logs.push({                               │
+│      type: "transfer",                       │
+│      fromLocation: "Store A",                │
+│      toLocation: "Store B",                  │
+│      quantity: -100,                         │
+│      reason: "Internal Transfer MR-..."      │
+│    })                                        │
+└──────────┬───────────────────────────────────┘
+      │
+      ↓
+┌──────────────────────────────────────────────┐
+│ UPDATE MATERIAL REQUEST                      │
+│                                              │
+│ PR Status: "approved" → "fulfilled"          │
+│ linkedStockTransferId: "TRANSFER_OBJ_ID"     │
+│ activities.push({                            │
+│   type: "auto_action",                       │
+│   text: "Stock transfer created: WB-...",    │
+│   linkedTransfer: "TRANSFER_ID"              │
+│ })                                           │
+└──────────────────────────────────────────────┘
+      │
+      ↓
+   COMPLETE
+└─ All inventory movements logged
+└─ Waybill generated & accessible
+└─ Both request types linked & auditable
+```
+
+## Tech Stack
+
+Frontend:
+
+- React (Vite)
+- React Router
+- Tailwind CSS
+- Axios-based API service
+- React Hot Toast
+- Recharts
+
+Backend:
+
+- Node.js and Express
+- MongoDB with Mongoose
+- JWT auth middleware
+- Base64 encoded file storage in MongoDB
+
+## Project Structure
+
+```text
+StepsProject/
+   public/
+   server/
+      index.js
+      api.js
+      middleware/
+      models/
+      routes/
+      utils/
+   src/
+      App.jsx
+      main.jsx
+      components/
+         auth/
+         common/
+         modules/
+      context/
+      services/
+      home/
+      utils/
+   package.json
+   vite.config.js
+   tailwind.config.js
+   vercel.json
+```
+
+### Folder Structure Diagram
+
+```text
+                           ┌──────────────────────┐
+                           │        Ping Project    │
+                           └──────────┬───────────┘
+                                      │
+          ┌───────────────────────────┼────────────────────────────┐
+          │                           │                            │
+          ↓                           ↓                            ↓
+ ┌──────────────────┐       ┌──────────────────┐        ┌──────────────────┐
+ │    Frontend      │       │     Backend      │        │   Project Root   │
+ │      src/        │       │     server/      │        │   config files   │
+ └────────┬─────────┘       └────────┬─────────┘        └────────┬─────────┘
+          │                           │                            │
+   ┌──────┼────────────────┐   ┌──────┼────────────────┐    ┌──────┼──────────────┐
+   │      │                │   │      │                │    │      │              │
+   ↓      ↓                ↓   ↓      ↓                ↓    ↓      ↓              ↓
+components/ context/    services/   routes/ models/  middleware/ package.json README.md vite.config.js
+   │                    home/ utils/ utils/  index.js
+   │
+   ├─ auth/
+   ├─ common/
+   └─ modules/
+
+Runtime flow:
+  Browser (React/Vite)  ->  /api/* requests  ->  Express routes  ->  Mongoose models  ->  MongoDB
+```
+
+## Local Setup
+
+Prerequisites:
+
+- Node.js 18+
+- npm
+- MongoDB (local or Atlas)
+
+1. Install dependencies in root and server:
+
 ```bash
 npm install
+cd server
+npm install
+cd ..
 ```
 
-3. **Set up environment variables**
-```bash
-cp .env.example .env
-```
+2. Create root .env:
 
-Edit `.env` with your keys:
 ```env
-VITE_CLERK_PUBLISHABLE_KEY=pk_test_your_key_here
-VITE_API_BASE_URL=https://your-api-url.com
-VITE_ENV=development
+VITE_API_BASE_URL=http://localhost:4000
 ```
 
-4. **Run development server**
+3. Create server/.env:
+
+```env
+MONGODB_URI=mongodb://localhost:27017/ping
+JWT_SECRET=change_me
+JWT_REFRESH_SECRET=change_me_refresh
+PORT=4000
+INVENTORY_EXPIRY_ALERT_DAYS=30
+INVENTORY_ALERT_EMAILS=ops@company.com,warehouse@company.com
+```
+
+4. Start backend:
+
+```bash
+cd server
+npm run start
+```
+
+5. Start frontend in a second terminal:
+
 ```bash
 npm run dev
 ```
 
-5. **Open browser**
-Navigate to `http://localhost:5173`
+Frontend default URL: http://localhost:5173
 
-## ⚙️ Configuration
+## Scripts
 
-### Clerk Authentication Setup
+Root:
 
-1. **Create Clerk Application:**
-   - Go to https://dashboard.clerk.com
-   - Create new application
-   - Copy publishable key
+- npm run dev
+- npm run build
+- npm run preview
+- npm run lint
 
-2. **Configure User Metadata:**
-   ```json
-   {
-     "role": "admin"  // Options: "user", "manager", "admin"
+Server:
+
+- npm run start
+- node seed.js
+
+## API Surface (Selected)
+
+Authentication:
+
+- POST /api/auth/signup
+- POST /api/auth/login
+- GET /api/auth/verify
+- POST /api/auth/forgot-password
+- POST /api/auth/reset-password
+
+Approval Settings:
+
+- Base path: /api/approval-settings
+- Managed by approval rule routes
+
+Material Requests:
+
+- GET /api/material-requests
+- POST /api/material-requests
+- POST /api/material-requests/:id/approve
+- POST /api/material-requests/:id/reject
+- POST /api/material-requests/:id/comments
+- List endpoint returns paginated payloads for better performance on larger datasets
+
+Purchase Orders:
+
+- GET /api/purchase-orders
+- GET /api/purchase-orders/:id
+- POST /api/purchase-orders
+- POST /api/purchase-orders/:id/approve
+- POST /api/purchase-orders/:id/lock
+- PUT /api/purchase-orders/:id
+
+Material Request Workflow (RFQ -> PO -> Payment -> Receiving):
+
+- POST /api/workflow/material-requests/:id/generate-rfq
+- GET /api/workflow/rfqs
+- GET /api/workflow/rfqs/:id
+- POST /api/workflow/rfqs/:id/add-quotation
+- POST /api/workflow/rfqs/:id/generate-po
+- POST /api/workflow/pos/:id/record-payment
+- GET /api/workflow/pos/:id/payments
+- POST /api/workflow/pos/:id/receive-items
+- GET /api/workflow/receipts
+- GET /api/workflow/material-requests/:id/progress
+
+Finance / AP:
+
+- GET /api/finance/accounts-payable
+- POST /api/purchase-orders/:id/mark-paid
+
+Inventory / Unit Setup:
+
+- GET /api/inventory/units
+- POST /api/inventory/units
+- PUT /api/inventory/units/:id
+- DELETE /api/inventory/units/:id
+- Inventory item create/update validates unit value against active Unit Setup records
+
+Users and Notifications:
+
+- GET /api/users
+- GET /api/notifications
+- PATCH /api/notifications/:id/read
+- POST /api/notifications/clear-all
+
+## API Examples
+
+Use these examples as reference payloads for local testing.
+
+### 1) Login
+
+Request:
+
+```http
+POST /api/auth/login
+Content-Type: application/json
+```
+
+```json
+{
+   "email": "admin@company.com",
+   "password": "StrongPassword123!"
+}
+```
+
+Response (success):
+
+```json
+{
+   "success": true,
+   "message": "Login successful",
+   "data": {
+      "user": {
+         "_id": "65f0a1...",
+         "fullName": "Admin User",
+         "email": "admin@company.com",
+         "role": "Admin",
+         "status": "Active"
+      },
+      "token": "eyJhbGciOi..."
    }
+}
+```
+
+### 2) Create Material Request
+
+Request:
+
+```http
+POST /api/material-requests
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+   "requestType": "Purchase Request",
+   "requestTitle": "Engineering Laptops",
+   "requestedBy": "EMP00012",
+   "department": "Engineering",
+   "lineItems": [
+      {
+         "itemName": "Laptop",
+         "quantity": 5,
+         "quantityType": "pcs",
+         "amount": 1250
+      }
+   ],
+   "currency": "USD",
+   "message": "Needed for onboarding Q2"
+}
+```
+
+Response (success):
+
+```json
+{
+   "message": "Request created and email sent",
+   "data": {
+      "_id": "65f0b2...",
+      "requestId": "MR-03222026-001",
+      "status": "pending",
+      "approvalChain": [
+         {
+            "level": 1,
+            "approverName": "Team Manager",
+            "status": "pending"
+         }
+      ]
+   }
+}
+```
+
+### 3) Approve Material Request
+
+Request:
+
+```http
+POST /api/material-requests/:id/approve
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+   "comment": "Approved for this sprint",
+   "vendor": "Acme Supplies"
+}
+```
+
+Response (example progression):
+
+```json
+{
+   "success": true,
+   "message": "Approval recorded and moved to next approver",
+   "type": "approval_progress",
+   "request": {
+      "_id": "65f0b2...",
+      "status": "pending",
+      "currentApprovalLevel": 2
+   }
+}
+```
+
+Final-level approval can return a purchase order creation result depending on request type.
+
+### 4) Create Purchase Order (Direct)
+
+Request:
+
+```http
+POST /api/purchase-orders
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+   "requestTitle": "Office Internet Renewal",
+   "vendor": "FiberNet Ltd",
+   "expectedDelivery": "2026-04-10",
+   "lineItems": [
+      {
+         "itemName": "Internet Subscription",
+         "quantity": 1,
+         "amount": 3500
+      }
+   ],
+   "currency": "NGN",
+   "notes": "Annual contract"
+}
+```
+
+Response (success):
+
+```json
+{
+   "_id": "65f0c3...",
+   "poNumber": "PO-2026-042",
+   "status": "draft",
+   "vendor": "FiberNet Ltd",
+   "totalAmount": 3500,
+   "currency": "NGN"
+}
+```
+
+### 5) Accounts Payable Query with Filters
+
+Request:
+
+```http
+GET /api/finance/accounts-payable?vendor=FiberNet%20Ltd&status=payment_pending&dateRange=last30&minAmount=1000&page=1
+Authorization: Bearer <token>
+```
+
+Response (success):
+
+```json
+{
+   "success": true,
+   "invoices": [
+      {
+         "_id": "65f0d4...",
+         "poNumber": "PO-2026-042",
+         "vendor": "FiberNet Ltd",
+         "status": "payment_pending",
+         "amount": 3500,
+         "currency": "NGN"
+      }
+   ],
+   "pagination": {
+      "page": 1,
+      "totalPages": 1,
+      "total": 1
+   }
+}
+```
+
+## Architecture Diagrams
+
+### A) Request Flow Across Modules
+
+```mermaid
+flowchart LR
+   U[Requester] --> M[Source Module\nHR/Finance/Procurement]
+   M --> R[Approval Rule Matching]
+   R --> C[Approval Chain Built]
+   C --> A[Approver Dashboard]
+   A -->|Approve| N{More Levels?}
+   A -->|Reject| X[Rejected + Notify Requester]
+   N -->|Yes| A
+   N -->|No| F[Final Approved]
+   F --> P[Post-Approval Action\nPayment/PO/Leave Update]
+```
+
+### B) Module Interaction Overview
+
+```mermaid
+flowchart TB
+   HR[HRM]
+   FIN[Finance]
+   PROC[Procurement]
+   INV[Inventory]
+   PAY[Payroll]
+   APP[Approval]
+   ADM[Admin Settings]
+   NOTIF[Notifications]
+
+   HR --> APP
+   FIN --> APP
+   PROC --> APP
+   APP --> NOTIF
+   APP --> PROC
+   PROC --> INV
+   FIN --> PAY
+   ADM --> APP
+   ADM --> HR
+   ADM --> PROC
+   ADM --> FIN
+```
+
+### C) Material Request to Purchase Order Lifecycle
+
+```mermaid
+sequenceDiagram
+   participant Req as Requester
+   participant MR as Material Requests
+   participant AP as Approval Engine
+   participant PO as Purchase Orders
+   participant APV as Accounts Payable
+
+   Req->>MR: Submit material request
+   MR->>AP: Build approval chain
+   AP-->>MR: pending level 1
+   AP->>AP: approve/reject decisions
+   AP-->>MR: final approved
+   MR->>PO: Auto-create purchase order
+   PO->>APV: payment_pending / partly_paid / paid
+```
+
+## Material Request Workflow (How To Use)
+
+This is the current end-to-end procurement flow you can run in the app and by API.
+
+1. Create and approve a Material Request.
+2. Generate an RFQ from the approved request.
+3. Add one or more vendor quotations.
+4. Select a quotation and generate a PO.
+5. Record payment (partial or full).
+6. Receive items into inventory (allowed only after payment starts).
+7. Track stage/progress from one endpoint.
+
+### Stage Rules
+
+- RFQ generation requires Material Request status = approved.
+- PO generation requires at least one received quotation.
+- Receiving requires PO status = partly_paid or paid.
+- Receiving is blocked when PO status = payment_pending.
+
+### Quick API Walkthrough
+
+Use a valid token in all calls below.
+
+1) Generate RFQ
+
+```http
+POST /api/workflow/material-requests/:materialRequestId/generate-rfq
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+   "vendorId": "<vendor-id>"
+}
+```
+
+2) Add quotation
+
+```http
+POST /api/workflow/rfqs/:rfqId/add-quotation
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+   "quotedAmount": 350000,
+   "quotedBy": "Acme Supplies",
+   "notes": "Delivery in 5 days"
+}
+```
+
+3) Generate PO from quotation
+
+```http
+POST /api/workflow/rfqs/:rfqId/generate-po
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+   "quotationIndex": 0
+}
+```
+
+4) Record payment (partial or full)
+
+```http
+POST /api/workflow/pos/:poId/record-payment
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+   "amount": 150000,
+   "paymentType": "partial",
+   "paymentMethod": "bank_transfer"
+}
+```
+
+5) Receive into inventory
+
+```http
+POST /api/workflow/pos/:poId/receive-items
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{
+   "receivedItems": [
+      {
+         "itemName": "Laptop",
+         "quantityReceived": 5,
+         "quantityType": "pcs",
+         "condition": "excellent"
+      }
+   ],
+   "storeLocation": {
+      "locationName": "Main Warehouse"
+   }
+}
+```
+
+6) Check end-to-end progress
+
+```http
+GET /api/workflow/material-requests/:materialRequestId/progress
+Authorization: Bearer <token>
+```
+
+### UI Entry Point
+
+The workflow dashboard component is available in the frontend module:
+
+- src/components/modules/MaterialRequestWorkflow.jsx
+
+## Developer Quickstart
+
+Common daily tasks for developers working on this repo.
+
+### 1) Seed Data
+
+```bash
+cd server
+node seed.js
+```
+
+Use this when bootstrapping a new local environment or restoring baseline module data.
+
+### 2) Reset Local Database (MongoDB)
+
+Option A: drop entire local database.
+
+```bash
+mongosh "mongodb://localhost:27017/ping" --eval "db.dropDatabase()"
+```
+
+Then reseed:
+
+```bash
+cd server
+node seed.js
+```
+
+Option B: clear specific collections only (safer for partial resets).
+
+```bash
+mongosh "mongodb://localhost:27017/ping" --eval "db.materialrequests.deleteMany({}); db.purchaseorders.deleteMany({}); db.approvalrules.deleteMany({});"
+```
+
+### 3) Dev Run Checklist
+
+```bash
+# Terminal 1
+cd server
+npm run start
+
+# Terminal 2
+npm run dev
+```
+
+Verify:
+
+- Backend health endpoint responds: GET /api/health
+- Frontend loads at http://localhost:5173
+- Login works and protected modules render
+
+### 4) Manual Test Checklist (High Value)
+
+- Auth:
+   - Signup, login, token verification, logout
+- Approval flow:
+   - Submit request, approve level 1, approve final level, reject with reason
+- Procurement:
+   - Create material request, create direct PO, lock/unlock PO, PO approve/reject
+- Finance/AP:
+   - Filter AP list by status/date/amount, run partial payment then full payment
+- Notifications:
+   - Read single, clear all, verify badge updates
+- Reporting:
+   - Generate report and verify status transitions
+
+### 5) Before Commit
+
+- Run lint in root: npm run lint
+- Smoke-test affected module pages
+- Confirm no server startup errors in terminal logs
+
+## Security Notes
+
+- JWT-based authentication with protected routes
+- Role-aware access controls for sensitive areas
+- Password policy support and email verification flow
+- Activity and audit logs for operational traceability
+
+## Deployment
+
+The repository deploys the Vite frontend and Express API together on Vercel. The `/api/*` routes are served by `server/index.js`; all other routes use the React application.
+
+1. Import the repository in Vercel with the repository root as the project root. Vercel uses `vercel.json` to install the root and `server` dependencies, then runs `npm run build`.
+2. Add the following production environment variables in Vercel Project Settings -> Environment Variables:
+
+   ```text
+   MONGODB_URI
+   JWT_SECRET
+   JWT_REFRESH_SECRET
+   FRONTEND_URL=https://your-production-domain
+   EMAIL_HOST
+   EMAIL_PORT
+   EMAIL_USER
+   EMAIL_PASSWORD
    ```
 
-3. **Set Redirect URLs:**
-   - Sign-in redirect: `/dashboard`
-   - Sign-out redirect: `/`
+   Add `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE_NUMBER` when SMS verification is enabled. Set each value for Production, Preview, and Development as appropriate.
+3. In MongoDB Atlas, allow Vercel's database access. Use a database user with only the required permissions. Atlas IP rules must permit the Vercel function's outbound network; for development, use a restricted stable IP or VPN where possible.
+4. Deploy from Vercel or run `vercel --prod` after installing and authenticating the Vercel CLI.
 
-### Role Permissions
+Do not upload `.env` files or `server/atlas-credentials.env` to Vercel. Keep secrets in Vercel Environment Variables and rotate any credential that has been committed or shared.
 
-| Role    | Access Level | Modules Available |
-|---------|-------------|-------------------|
-| User    | Basic | Accounting, Inventory, Attendance, Analytics |
-| Manager | Extended | User modules + HR, Finance |
-| Admin   | Full | All modules including Admin Controls |
+## Contributing
 
-## 💼 Usage
+1. Create a branch from main.
+2. Keep changes scoped to one feature/fix.
+3. Run lint and smoke-test impacted modules.
+4. Open a pull request with clear testing notes.
 
-### Quick Start
+## License
 
-1. **Sign In**
-   - Navigate to root `/`
-   - Use Clerk sign-in component
-   - Automatically redirected to `/dashboard`
+MIT. See LICENSE.
 
-2. **Dashboard Views**
-   - **Modules View:** Grid of available modules
-   - **Analytics View:** Charts and statistics
-   - Toggle between views with buttons
+## Maintainer
 
-3. **Module Navigation**
-   - Click any module card
-   - Routed to `/modules/:id`
-   - Back button in navbar
+Emmanuel Clef (EmmaDeil)
 
+<<<<<<< HEAD
 4. **Theme Toggle**
    - Click sun/moon icon in navbar
    - Preference saved automatically
@@ -411,3 +1642,6 @@ MIT License - See LICENSE file for details
 **Built with ❤️ using React 19 & Vite**
 
 *Last Updated: November 5, 2025*
+=======
+Last updated: September 16, 2026
+>>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680

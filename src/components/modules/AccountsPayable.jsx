@@ -2,12 +2,17 @@ import { useState, useEffect, useCallback } from "react";
 import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
 import Pagination from "../Pagination";
-import apiService from "../../services/api";
+import { apiService } from "../../services/api";
+import { formatCurrency } from "../../services/currency";
+import { useCurrency } from "../../context/useCurrency";
+import AccountsPayableDetail from "./AccountsPayableDetail";
 
 const AccountsPayable = ({ onBack }) => {
+  const { currency } = useCurrency();
   const [loading, setLoading] = useState(true);
   const [invoices, setInvoices] = useState([]);
   const [selectedInvoices, setSelectedInvoices] = useState([]);
+  const [selectedInvoiceDetail, setSelectedInvoiceDetail] = useState(null);
   const [filters, setFilters] = useState({
     vendor: "",
     status: "",
@@ -24,7 +29,15 @@ const AccountsPayable = ({ onBack }) => {
     try {
       setLoading(true);
       const response = await apiService.get("/api/finance/accounts-payable", {
-        params: { page: currentPage, ...filters },
+        params: {
+          page: currentPage,
+          vendor: filters.vendor || undefined,
+          status: filters.status || undefined,
+          dateRange: filters.dateRange || undefined,
+          minAmount: filters.minAmount || undefined,
+          maxAmount: filters.maxAmount || undefined,
+          search: searchQuery || undefined,
+        },
       });
       if (response.success) {
         setInvoices(response.data.invoices);
@@ -36,11 +49,30 @@ const AccountsPayable = ({ onBack }) => {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, filters]);
+  }, [currentPage, filters, searchQuery]);
 
   useEffect(() => {
     fetchInvoices();
   }, [fetchInvoices]);
+
+  // Keep the detail screen updated if the list of invoices changes (e.g., after payment)
+  useEffect(() => {
+    if (selectedInvoiceDetail && invoices.length > 0) {
+      const updatedInvoice = invoices.find(
+        (inv) => inv._id === selectedInvoiceDetail._id,
+      );
+      if (
+        updatedInvoice &&
+        (updatedInvoice.paidAmount !== selectedInvoiceDetail.paidAmount ||
+          updatedInvoice.status !== selectedInvoiceDetail.status ||
+          updatedInvoice.firstPartiallyPaidAt !==
+            selectedInvoiceDetail.firstPartiallyPaidAt ||
+          updatedInvoice.fullyPaidAt !== selectedInvoiceDetail.fullyPaidAt)
+      ) {
+        setSelectedInvoiceDetail(updatedInvoice);
+      }
+    }
+  }, [invoices, selectedInvoiceDetail]);
 
   const handleSelectAll = (e) => {
     if (e.target.checked) {
@@ -54,8 +86,16 @@ const AccountsPayable = ({ onBack }) => {
     setSelectedInvoices((prev) =>
       prev.includes(invoiceId)
         ? prev.filter((id) => id !== invoiceId)
-        : [...prev, invoiceId]
+        : [...prev, invoiceId],
     );
+  };
+
+  const handleViewInvoiceDetails = (invoice) => {
+    setSelectedInvoiceDetail(invoice);
+  };
+
+  const handleCloseDetail = () => {
+    setSelectedInvoiceDetail(null);
   };
 
   const handlePaySelected = async () => {
@@ -68,11 +108,11 @@ const AccountsPayable = ({ onBack }) => {
         "/api/finance/accounts-payable/pay",
         {
           invoiceIds: selectedInvoices,
-        }
+        },
       );
       if (response.success) {
         toast.success(
-          `${selectedInvoices.length} invoice(s) paid successfully`
+          `${selectedInvoices.length} invoice(s) paid successfully`,
         );
         setSelectedInvoices([]);
         fetchInvoices();
@@ -100,9 +140,8 @@ const AccountsPayable = ({ onBack }) => {
 
   const getStatusBadge = (status) => {
     const badges = {
-      Approved: "bg-green-100 text-green-800 border-green-200",
       Pending: "bg-yellow-100 text-yellow-800 border-yellow-200",
-      Overdue: "bg-red-100 text-red-800 border-red-200",
+      "Partly Paid": "bg-orange-100 text-orange-800 border-orange-200",
       Draft: "bg-slate-100 text-slate-800 border-slate-200",
       Paid: "bg-blue-100 text-blue-800 border-blue-200",
     };
@@ -129,8 +168,18 @@ const AccountsPayable = ({ onBack }) => {
     );
   }
 
+  if (selectedInvoiceDetail) {
+    return (
+      <AccountsPayableDetail
+        invoice={selectedInvoiceDetail}
+        onBack={handleCloseDetail}
+        onPaymentSuccess={fetchInvoices}
+      />
+    );
+  }
+
   return (
-    <div className="flex flex-col h-full bg-slate-50">
+    <div className="w-full min-h-screen bg-gray-50 px-1 flex flex-col">
       {/* Breadcrumbs */}
       <Breadcrumb
         items={[
@@ -211,27 +260,40 @@ const AccountsPayable = ({ onBack }) => {
                 className="appearance-none bg-white border border-slate-200 hover:border-primary/50 text-slate-700 pl-3 pr-8 py-1.5 rounded-md text-sm focus:ring-1 focus:ring-primary cursor-pointer shadow-sm"
               >
                 <option value="">All Statuses</option>
-                <option value="pending">Pending Approval</option>
-                <option value="approved">Approved</option>
+                <option value="pending">Pending Payment</option>
+                <option value="partly_paid">Partly Paid</option>
                 <option value="paid">Paid</option>
-                <option value="overdue">Overdue</option>
               </select>
               <i className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 fa-solid fa-chevron-down text-xs text-slate-400"></i>
             </div>
-            <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-md px-2 py-1.5 shadow-sm">
-              <i className="fa-solid fa-calendar-days text-xs text-slate-400"></i>
-              <input
-                className="border-none p-0 text-sm bg-transparent focus:ring-0 w-32 placeholder-slate-400 text-slate-700"
-                placeholder="Due Date Range"
-                type="text"
+            <div className="relative">
+              <select
                 value={filters.dateRange}
                 onChange={(e) =>
                   setFilters({ ...filters, dateRange: e.target.value })
                 }
-              />
+                className="appearance-none bg-white border border-slate-200 hover:border-primary/50 text-slate-700 pl-3 pr-8 py-1.5 rounded-md text-sm focus:ring-1 focus:ring-primary cursor-pointer shadow-sm"
+              >
+                <option value="">All Dates</option>
+                <option value="last7">Last 7 days</option>
+                <option value="last30">Last 30 days</option>
+                <option value="last90">Last 90 days</option>
+                <option value="thisMonth">This month</option>
+              </select>
+              <i className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 fa-solid fa-chevron-down text-xs text-slate-400"></i>
             </div>
             <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-md px-2 py-1.5 shadow-sm">
-              <span className="text-xs font-semibold text-slate-400">$</span>
+              <span className="text-xs font-semibold text-slate-400">
+                {currency === "NGN"
+                  ? "₦"
+                  : currency === "USD"
+                    ? "$"
+                    : currency === "EUR"
+                      ? "€"
+                      : currency === "GBP"
+                        ? "£"
+                        : "$"}
+              </span>
               <input
                 className="border-none p-0 text-sm bg-transparent focus:ring-0 w-16 placeholder-slate-400 text-slate-700"
                 placeholder="Min"
@@ -283,7 +345,7 @@ const AccountsPayable = ({ onBack }) => {
                     </th>
                     <th className="py-3 px-4 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 cursor-pointer hover:text-primary group">
                       <div className="flex items-center gap-1">
-                        Vendor
+                        Request Title
                         <i className="fa-solid fa-sort text-xs text-slate-400 group-hover:text-primary"></i>
                       </div>
                     </th>
@@ -317,13 +379,12 @@ const AccountsPayable = ({ onBack }) => {
                     <th className="py-3 px-4 text-xs font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
                       Dept.
                     </th>
-                    <th className="py-3 px-4 w-12 border-b border-slate-200"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm bg-white">
                   {invoices.length === 0 ? (
                     <tr>
-                      <td colSpan="9" className="py-12 text-center">
+                      <td colSpan="8" className="py-12 text-center">
                         <div className="flex flex-col items-center gap-3">
                           <div className="text-4xl">📋</div>
                           <div className="text-slate-900 font-medium">
@@ -339,11 +400,19 @@ const AccountsPayable = ({ onBack }) => {
                     invoices.map((invoice) => (
                       <tr
                         key={invoice._id}
-                        className={`hover:bg-slate-50 transition-colors group ${
-                          invoice.status === "Overdue" ? "bg-red-50/30" : ""
+                        onClick={() => handleViewInvoiceDetails(invoice)}
+                        className={`hover:bg-slate-50 transition-colors group cursor-pointer ${
+                          invoice.status === "Pending"
+                            ? "bg-yellow-50/30"
+                            : invoice.status === "Partly Paid"
+                              ? "bg-orange-50/30"
+                              : ""
                         }`}
                       >
-                        <td className="py-3 px-4">
+                        <td
+                          className="py-3 px-4"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <input
                             className="rounded border-slate-300 text-primary focus:ring-primary h-4 w-4"
                             type="checkbox"
@@ -354,15 +423,20 @@ const AccountsPayable = ({ onBack }) => {
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-3">
                             <div className="size-8 rounded bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-xs">
-                              {invoice.vendor?.charAt(0) || "V"}
+                              {invoice.requestTitle?.charAt(0) || "R"}
                             </div>
                             <div>
                               <div className="font-medium text-slate-900">
-                                {invoice.vendor || "Unknown Vendor"}
+                                {invoice.requestTitle || "Untitled Request"}
                               </div>
                               <div className="text-xs text-slate-500">
-                                {invoice.category || "General"}
+                                {invoice.vendor || "Unknown Vendor"}
                               </div>
+                              {invoice.billTo && (
+                                <div className="text-[11px] text-slate-400">
+                                  Bill To: {invoice.billTo}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -376,8 +450,8 @@ const AccountsPayable = ({ onBack }) => {
                         </td>
                         <td
                           className={`py-3 px-4 ${
-                            invoice.status === "Overdue"
-                              ? "text-red-600 font-medium"
+                            invoice.status === "Pending"
+                              ? "text-yellow-700 font-medium"
                               : "text-slate-600"
                           }`}
                         >
@@ -386,12 +460,12 @@ const AccountsPayable = ({ onBack }) => {
                             : "N/A"}
                         </td>
                         <td className="py-3 px-4 text-right font-medium text-slate-900 tabular-nums">
-                          ${invoice.amount?.toFixed(2) || "0.00"}
+                          {formatCurrency(invoice.amount || 0, { currency })}
                         </td>
                         <td className="py-3 px-4 text-center">
                           <span
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${getStatusBadge(
-                              invoice.status
+                              invoice.status,
                             )}`}
                           >
                             {invoice.status}
@@ -399,11 +473,6 @@ const AccountsPayable = ({ onBack }) => {
                         </td>
                         <td className="py-3 px-4 text-slate-600">
                           {invoice.department || "General"}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <button className="text-slate-400 hover:text-primary transition-colors">
-                            <i className="fa-solid fa-ellipsis-vertical text-lg"></i>
-                          </button>
                         </td>
                       </tr>
                     ))

@@ -5,29 +5,61 @@ const EmployeeSchema = new mongoose.Schema({
   lastName: { type: String, required: true },
   email: { type: String, required: true },
   phone: { type: String },
+  cug: { type: String, default: '' }, // Closed User Group number
   dateOfBirth: { type: Date },
   department: { type: String },
   jobTitle: { type: String },
   startDate: { type: Date },
-  status: { type: String, default: 'Active', enum: ['Active', 'On Leave', 'Terminated'] },
+  status: { type: String, default: 'Active', enum: ['Active', 'On Leave', 'Inactive', 'Terminated'] },
   avatar: { type: String, default: '' }, // Stores base64 data URL (data:image/png;base64,...)
   employeeId: { type: String },
   attendanceVersion: { type: Number, default: 0, select: false },
   salary: { type: Number, default: 0 },
+  paySchedule: {
+    type: String,
+    enum: ['Monthly', 'Semi-monthly', 'Bi-weekly', 'Weekly'],
+    default: undefined,
+  },
+  bonus: { type: Number, default: 0 },
+  allowances: { type: Number, default: 0 },
   address: { type: String },
   emergencyContact: {
     name: { type: String },
     relationship: { type: String },
     phone: { type: String }
   },
+  documents: [
+    {
+      name: { type: String, required: true },
+      type: { type: String, default: 'File' },
+      fileData: { type: String },
+      url: { type: String },
+      fileSize: { type: Number, default: 0 },
+      uploadedAt: { type: Date, default: Date.now },
+      uploadedBy: { type: String, default: '' },
+    },
+  ],
   managerId: { type: String },
+  managerName: { type: String },
   role: { type: String }, // Used in UI for role descriptor
+  location: { type: String },
+  workArrangement: {
+    type: String,
+    enum: ['On-site', 'Hybrid', 'Remote'],
+    default: undefined,
+  },
+  employmentType: {
+    type: String,
+    enum: ['Full-time', 'Part-time', 'Contract', 'Intern'],
+    default: undefined,
+  },
+  userRef: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now }
 });
 
 // Virtual for full name since UI expects `e.name`
-EmployeeSchema.virtual('name').get(function() {
+EmployeeSchema.virtual('name').get(function () {
   return `${this.firstName} ${this.lastName}`;
 });
 

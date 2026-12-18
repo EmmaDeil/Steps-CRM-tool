@@ -1,12 +1,14 @@
-// Centralized API service for Steps CRM
+// Centralized API service for Ping
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.DEV ? 'http://localhost:4000' : '');
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 10000,
+  timeout: 20000,
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
@@ -19,9 +21,9 @@ api.interceptors.response.use(
   (error) => {
     // Handle different error types
     if (error.response?.status === 401) {
-      const isLoginOrSignup = error.config?.url?.includes('/auth/login') || 
-                              error.config?.url?.includes('/auth/signup');
-      
+      const isLoginOrSignup = error.config?.url?.includes('/auth/login') ||
+        error.config?.url?.includes('/auth/signup');
+
       if (!isLoginOrSignup) {
         // Only show session error for authenticated routes
         toast.error('Your session has expired or is invalid. Please login again.', {
@@ -65,6 +67,12 @@ export const apiService = {
   patch: (url, data, config) => api.patch(url, data, config),
   delete: (url, config) => api.delete(url, config),
 
+  // Auth endpoints
+  auth: {
+    verifyEmail: (token) => api.get(`/api/auth/verify-email/${token}`),
+    resendVerification: () => api.post('/api/auth/resend-verification'),
+  },
+
   // Module-specific endpoints
   attendance: {
     getAll: () => api.get('/api/attendance'),
@@ -73,16 +81,16 @@ export const apiService = {
   },
 
   accounting: {
-    getTransactions: (params) => api.get('/api/accounting/transactions', { params }),
-    createTransaction: (data) => api.post('/api/accounting/transactions', data),
-    getStats: () => api.get('/api/accounting/stats'),
+    getTransactions: (params) => api.get('/api/finance/journal-entries', { params }),
+    createTransaction: (data) => api.post('/api/finance/journal-entries', data),
+    getStats: () => api.get('/api/finance/reconciliation'),
   },
 
   inventory: {
-    getItems: (params) => api.get('/api/inventory/items', { params }),
-    createItem: (data) => api.post('/api/inventory/items', data),
-    updateItem: (id, data) => api.put(`/api/inventory/items/${id}`, data),
-    getStats: () => api.get('/api/inventory/stats'),
+    getItems: (params) => api.get('/api/inventory', { params }),
+    createItem: (data) => api.post('/api/inventory', data),
+    updateItem: (id, data) => api.put(`/api/inventory/${id}`, data),
+    getStats: () => api.get('/api/inventory/summary'),
   },
 
   hr: {
@@ -93,10 +101,10 @@ export const apiService = {
   },
 
   facility: {
-    getTickets: (params) => api.get('/api/facility/tickets', { params }),
-    createTicket: (data) => api.post('/api/facility/tickets', data),
-    updateTicket: (id, data) => api.put(`/api/facility/tickets/${id}`, data),
-    getStats: () => api.get('/api/facility/stats'),
+    getTickets: (params) => api.get('/api/maintenance', { params }),
+    createTicket: (data) => api.post('/api/maintenance', data),
+    updateTicket: (id, data) => api.put(`/api/maintenance/${id}`, data),
+    getStats: () => api.get('/api/maintenance/stats'),
   },
 
   finance: {
@@ -140,6 +148,24 @@ export const apiService = {
     update: (id, data) => api.patch(`/api/documents/${id}`, data),
     sign: (id, data) => api.post(`/api/documents/${id}/sign`, data),
     delete: (id) => api.delete(`/api/documents/${id}`),
+  },
+
+  sales: {
+    getOrders: (params) => api.get('/api/sales/orders', { params }),
+    getOrder: (id) => api.get(`/api/sales/orders/${id}`),
+    createOrder: (data) => api.post('/api/sales/orders', data),
+    updateOrder: (id, data) => api.put(`/api/sales/orders/${id}`, data),
+    confirmOrder: (id) => api.post(`/api/sales/orders/${id}/confirm`),
+    fulfillOrder: (id) => api.post(`/api/sales/orders/${id}/fulfill`),
+    cancelOrder: (id, data) => api.post(`/api/sales/orders/${id}/cancel`, data),
+    recordPayment: (id, data) => api.post(`/api/sales/orders/${id}/record-payment`, data),
+    generateInvoice: (id, data) => api.post(`/api/sales/orders/${id}/generate-invoice`, data),
+    getStats: () => api.get('/api/sales/stats'),
+    getCustomers: (params) => api.get('/api/sales/customers', { params }),
+    getCustomer: (id) => api.get(`/api/sales/customers/${id}`),
+    createCustomer: (data) => api.post('/api/sales/customers', data),
+    updateCustomer: (id, data) => api.put(`/api/sales/customers/${id}`, data),
+    deleteCustomer: (id) => api.delete(`/api/sales/customers/${id}`),
   },
 
   user: {

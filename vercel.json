@@ -1,31 +1,24 @@
 {
   "version": 2,
-  "builds": [
-    {
-      "src": "server/index.js",
-      "use": "@vercel/node",
-      "config": {
-        "maxLambdaSize": "50mb"
-      }
-    }
-  ],
-  "routes": [
-    {
-      "src": "/api/(.*)",
-      "dest": "server/index.js"
-    },
-    {
-      "src": "/(.*)",
-      "dest": "server/index.js"
-    }
-  ],
-  "env": {
-    "NODE_ENV": "production"
-  },
+  "installCommand": "npm ci && npm --prefix server ci",
+  "buildCommand": "npm run build",
   "functions": {
     "server/index.js": {
       "memory": 3008,
       "maxDuration": 60
     }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/server/index.js"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ],
+  "env": {
+    "NODE_ENV": "production"
   }
 }

@@ -1,11 +1,12 @@
-import React, { createContext, useState, useEffect } from "react";
+import React, { createContext, useState, useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
 import { useAuth } from "./useAuth";
+import { apiService } from "../services/api";
 
 const AppContext = createContext();
 
 export const AppProvider = ({ children }) => {
-  const [userRole, setUserRole] = useState("user"); // Default role
+  const [userRole, setUserRole] = useState("user");
   const [notifications, setNotifications] = useState([]);
   const [searchHistory, setSearchHistory] = useState(() => {
     const saved = localStorage.getItem("searchHistory");
@@ -44,15 +45,63 @@ export const AppProvider = ({ children }) => {
     localStorage.setItem("searchHistory", JSON.stringify(newHistory));
   };
 
-  // If a user is signed in via custom auth, treat them as admin for this project
-  // (per project requirement that the currently-signed-in user has full admin rights).
   const { user, isAuthenticated, loading } = useAuth();
 
-  useEffect(() => {
-    if (!loading && isAuthenticated && user) {
-      setUserRole("admin");
+  const normalizeRole = (role) => {
+    const raw = (role || "").toString().trim().toLowerCase();
+    if (!raw) return "user";
+    if (raw === "admin" || raw === "security admin") return "admin";
+    if (raw === "editor") return "manager";
+    if (raw === "viewer" || raw === "security analyst" || raw === "user")
+      return "user";
+    return "user";
+  };
+
+  const fetchNotifications = useCallback(async () => {
+    if (!isAuthenticated) {
+      setNotifications([]);
+      return;
     }
+
+    try {
+      const response = await apiService.get("/api/notifications?limit=50");
+      const list = Array.isArray(response?.notifications)
+        ? response.notifications.map((n) => ({
+            id: n._id,
+            title: n.title,
+            message: n.message,
+            type: n.type || "info",
+            timestamp: n.createdAt || new Date().toISOString(),
+            read: !!n.read,
+            category: n.category || "general",
+            metadata: n.metadata || {},
+          }))
+        : [];
+      setNotifications(list);
+    } catch {
+      // Keep UI usable even when notifications API is temporarily unavailable.
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (loading) return;
+
+    if (!isAuthenticated || !user) {
+      setUserRole("user");
+      return;
+    }
+
+    setUserRole(normalizeRole(user.role));
   }, [loading, isAuthenticated, user]);
+
+  useEffect(() => {
+    if (loading) return;
+    fetchNotifications();
+
+    if (!isAuthenticated) return;
+    const intervalId = setInterval(fetchNotifications, 60000);
+    return () => clearInterval(intervalId);
+  }, [loading, isAuthenticated, fetchNotifications]);
 
   // Persist retirement header values
   useEffect(() => {
@@ -62,14 +111,14 @@ export const AppProvider = ({ children }) => {
   useEffect(() => {
     localStorage.setItem(
       "retirement.previousClosingBalance",
-      previousClosingBalance === "" ? "" : String(previousClosingBalance)
+      previousClosingBalance === "" ? "" : String(previousClosingBalance),
     );
   }, [previousClosingBalance]);
 
   useEffect(() => {
     localStorage.setItem(
       "retirement.inflowAmount",
-      inflowAmount === "" ? "" : String(inflowAmount)
+      inflowAmount === "" ? "" : String(inflowAmount),
     );
   }, [inflowAmount]);
 
@@ -93,22 +142,52 @@ export const AppProvider = ({ children }) => {
   // Mark notification as read
   const markAsRead = (id) => {
     setNotifications((prev) =>
-      prev.map((notif) => (notif.id === id ? { ...notif, read: true } : notif))
+      prev.map((notif) => (notif.id === id ? { ...notif, read: true } : notif)),
     );
+
+    if (!isAuthenticated || !id) return;
+    apiService.patch(`/api/notifications/${id}/read`).catch(() => {
+      // No-op: optimistic UI should not break on transient network issues.
+    });
   };
 
   // Clear all notifications
   const clearNotifications = () => {
     setNotifications([]);
+
+    if (!isAuthenticated) return;
+    apiService.post("/api/notifications/clear-all").catch(() => {
+      // No-op: local clear is still useful when offline.
+    });
   };
 
-  // Check module access based on role
+  // Check module access: per-user grants first, then role-based defaults
   const hasModuleAccess = (moduleName) => {
-    if (userRole === "admin") return true;
+    // Admins always have full access
+    const normalizedRole = (user?.role || "").toLowerCase();
+    if (normalizedRole === "admin" || normalizedRole === "security admin") return true;
 
-    // Define role-based access
+    // Check per-user module grants (set by Admin in user management)
+    const userModules = user?.permissions?.modules;
+    if (Array.isArray(userModules) && userModules.length > 0) {
+      // If explicit per-user modules are set, use them exclusively
+      return userModules.some(
+        (m) => m.access === true && (
+          m.moduleName === moduleName ||
+          String(m.moduleName).toLowerCase() === String(moduleName).toLowerCase()
+        )
+      );
+    }
+
+    // Fall back to role-based defaults when no per-user overrides exist
     const rolePermissions = {
-      user: ["Accounting", "Inventory", "Attendance", "Analytics"],
+      user: [
+        "Accounting",
+        "Inventory",
+        "Attendance",
+        "Analytics",
+        "Incident Reporting",
+      ],
       manager: [
         "Accounting",
         "Inventory",
@@ -116,8 +195,8 @@ export const AppProvider = ({ children }) => {
         "Attendance",
         "Finance",
         "Analytics",
+        "Incident Reporting",
       ],
-      admin: ["*"], // All modules
     };
 
     const allowedModules = rolePermissions[userRole] || [];

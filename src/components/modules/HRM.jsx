@@ -8,17 +8,17 @@ import Payroll from "./Payroll";
 import EmployeeProfile from "./EmployeeProfile";
 import BulkEditModal from "./BulkEditModal";
 import DataTable from "../common/DataTable";
+import PayrollApprovals from "./PayrollApprovals";
 
 const StatCard = ({ label, icon, value, trend, trendType }) => (
   <div className="flex flex-col gap-1 rounded-xl p-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
     <div className="flex justify-between items-start">
       <p className="text-slate-500 text-sm font-medium">{label}</p>
       <div
-        className={`p-1.5 rounded ${
-          trendType === "rose"
-            ? "bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400"
-            : "bg-blue-50 dark:bg-blue-900/30 text-primary"
-        }`}
+        className={`p-1.5 rounded ${trendType === "rose"
+          ? "bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400"
+          : "bg-blue-50 dark:bg-blue-900/30 text-primary"
+          }`}
       >
         <i className={`fa-solid fa-${icon} text-[20px]`}></i>
       </div>
@@ -29,16 +29,14 @@ const StatCard = ({ label, icon, value, trend, trendType }) => (
       </p>
       {trend !== undefined && (
         <span
-          className={`text-xs font-bold mb-1 flex items-center px-1.5 py-0.5 rounded ${
-            trend >= 0
-              ? "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30"
-              : "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/30"
-          }`}
+          className={`text-xs font-bold mb-1 flex items-center px-1.5 py-0.5 rounded ${trend >= 0
+            ? "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30"
+            : "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/30"
+            }`}
         >
           <i
-            className={`fa-solid ${
-              trend >= 0 ? "fa-arrow-trend-up" : "fa-arrow-trend-down"
-            } text-[14px]`}
+            className={`fa-solid ${trend >= 0 ? "fa-arrow-trend-up" : "fa-arrow-trend-down"
+              } text-[14px]`}
           ></i>{" "}
           {Math.abs(trend)}%
         </span>
@@ -49,10 +47,31 @@ const StatCard = ({ label, icon, value, trend, trendType }) => (
 
 const HRM = () => {
   const { user } = useAuth();
-  const { departments, loading: departmentsLoading } = useDepartments();
+  const {
+    departments,
+    loading: departmentsLoading,
+    refresh: refreshDepartments,
+  } = useDepartments();
   const [employees, setEmployees] = useState([]);
   const [employeesLoading, setEmployeesLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [employeePage, setEmployeePage] = useState(1);
+  const [employeeTotal, setEmployeeTotal] = useState(0);
+  const [employeeTotalPages, setEmployeeTotalPages] = useState(1);
+  const EMPLOYEES_PAGE_SIZE = 20;
+
+  // Department management state
+  const [showDeptModal, setShowDeptModal] = useState(false);
+  const [deptModalMode, setDeptModalMode] = useState("add"); // "add" | "edit"
+  const [editingDept, setEditingDept] = useState(null);
+  const [deptForm, setDeptForm] = useState({
+    name: "",
+    code: "",
+    icon: "fa-building",
+    color: "#3B82F6",
+  });
+  const [deptSubmitting, setDeptSubmitting] = useState(false);
+  const [deptDeleting, setDeptDeleting] = useState(null);
 
   const [requisitions, setRequisitions] = useState([]);
   const [analytics, setAnalytics] = useState({
@@ -82,11 +101,25 @@ const HRM = () => {
     useState(false);
   const [leaveAllocationLoading, setLeaveAllocationLoading] = useState(false);
   const [showPayroll, setShowPayroll] = useState(false);
+  const [showPayrollApprovals, setShowPayrollApprovals] = useState(false);
   const [showEmployeeProfile, setShowEmployeeProfile] = useState(false);
+  const [showEmployeeDirectoryPage, setShowEmployeeDirectoryPage] =
+    useState(false);
+  const [showOrganogramPage, setShowOrganogramPage] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [selectedEmployees, setSelectedEmployees] = useState([]);
   const [showBulkEditModal, setShowBulkEditModal] = useState(false);
   const failureToastShownRef = useRef(false);
+  const searchEffectInitializedRef = useRef(false);
+  const fetchAllInFlightRef = useRef(false);
+  const fetchEmployeesInFlightRef = useRef(false);
+  const networkToastShownRef = useRef(false);
+  const [startEmployeeInEditMode, setStartEmployeeInEditMode] = useState(false);
+  const [organogramEmployees, setOrganogramEmployees] = useState([]);
+  const [organogramLoading, setOrganogramLoading] = useState(false);
+  const [organogramSaving, setOrganogramSaving] = useState(false);
+  const [departmentManagerDrafts, setDepartmentManagerDrafts] = useState({});
+  const [departmentHeadDrafts, setDepartmentHeadDrafts] = useState({});
 
   // Leave allocations state
   const [leaveAllocations, setLeaveAllocations] = useState([]);
@@ -97,6 +130,7 @@ const HRM = () => {
     lastName: "",
     email: "",
     phone: "",
+    cug: "",
     dateOfBirth: "",
     department: "",
     jobTitle: "",
@@ -125,11 +159,11 @@ const HRM = () => {
     managerName: "",
   });
 
-  const totalEmployees = employees.length;
+  const totalEmployees = employeeTotal || employees.length;
   const openRequisitions = requisitions.length;
   // newHires provided in analytics
   const pendingApprovals = leaveRequests.filter(
-    (l) => l.status === "pending"
+    (l) => l.status === "pending",
   ).length;
 
   const formattedPayrollDate = useMemo(() => {
@@ -156,24 +190,110 @@ const HRM = () => {
     );
   }, [user]);
 
+  const unwrapPayload = (payload) => {
+    if (payload && typeof payload === "object" && payload.data !== undefined) {
+      return payload.data;
+    }
+    return payload;
+  };
+
+  const toArrayPayload = (payload) => {
+    const unwrapped = unwrapPayload(payload);
+    if (Array.isArray(unwrapped)) return unwrapped;
+    if (Array.isArray(unwrapped?.data)) return unwrapped.data;
+    return [];
+  };
+
+  const toObjectPayload = (payload, fallback = {}) => {
+    const unwrapped = unwrapPayload(payload);
+    if (
+      unwrapped &&
+      typeof unwrapped === "object" &&
+      !Array.isArray(unwrapped)
+    ) {
+      return unwrapped;
+    }
+    return fallback;
+  };
+
+  const fetchEmployees = async (pageToLoad = employeePage) => {
+    if (fetchEmployeesInFlightRef.current) {
+      return true;
+    }
+
+    fetchEmployeesInFlightRef.current = true;
+    setEmployeesLoading(true);
+
+    try {
+      const params = new URLSearchParams({
+        page: String(pageToLoad),
+        limit: String(EMPLOYEES_PAGE_SIZE),
+      });
+
+      if (search) {
+        params.set("search", search);
+      }
+
+      const empRes = await apiService.get(
+        `/api/hr/employees?${params.toString()}`,
+      );
+      const responsePayload = toObjectPayload(empRes, {});
+      const employeeList = Array.isArray(responsePayload?.data)
+        ? responsePayload.data
+        : toArrayPayload(empRes);
+      const pagination = responsePayload?.pagination || {};
+
+      setEmployees(employeeList);
+      setEmployeePage(pagination.page || pageToLoad);
+      setEmployeeTotal(pagination.total || employeeList.length);
+      setEmployeeTotalPages(
+        pagination.totalPages ||
+        Math.max(
+          Math.ceil(
+            (pagination.total || employeeList.length) / EMPLOYEES_PAGE_SIZE,
+          ),
+          1,
+        ),
+      );
+      setSelectedEmployees([]);
+      networkToastShownRef.current = false;
+      return true;
+    } catch (error) {
+      setEmployees([]);
+      setEmployeeTotal(0);
+      setEmployeeTotalPages(1);
+
+      const isConnectionIssue =
+        error?.code === "ERR_NETWORK" ||
+        error?.code === "ECONNABORTED" ||
+        !error?.response;
+
+      if (isConnectionIssue && !networkToastShownRef.current) {
+        toast.error("Backend unavailable. Start the server on port 4000.");
+        networkToastShownRef.current = true;
+      }
+
+      console.warn("Failed to load employees", {
+        code: error?.code,
+        message: error?.message,
+      });
+      return false;
+    } finally {
+      setEmployeesLoading(false);
+      fetchEmployeesInFlightRef.current = false;
+    }
+  };
+
   const fetchAll = async () => {
+    if (fetchAllInFlightRef.current) {
+      return;
+    }
+
+    fetchAllInFlightRef.current = true;
+
     try {
       setEmployeesLoading(true);
-      const [
-        empRes,
-        reqRes,
-        anaRes,
-        leaveRes,
-        perfRes,
-        trainRes,
-        payRes,
-        allocRes,
-      ] = await Promise.allSettled([
-        apiService.get(
-          `/api/hr/employees${
-            search ? `?search=${encodeURIComponent(search)}` : ""
-          }`
-        ),
+      const dashboardPromise = Promise.allSettled([
         apiService.get("/api/hr/requisitions"),
         apiService.get(`/api/hr/analytics?range=${range}`),
         apiService.get("/api/hr/leave-requests"),
@@ -183,68 +303,58 @@ const HRM = () => {
         apiService.get("/api/hr/leave-allocations"),
       ]);
 
-      setEmployees(
-        empRes.status === "fulfilled" && empRes.value
-          ? empRes.value.data || []
-          : []
-      );
+      const employeesLoaded = await fetchEmployees(employeePage);
 
-      console.log(
-        "Fetched employees:",
-        empRes.status === "fulfilled" && empRes.value
-          ? empRes.value.data || []
-          : []
-      );
+      const [reqRes, anaRes, leaveRes, perfRes, trainRes, payRes, allocRes] =
+        await dashboardPromise;
+
       setRequisitions(
-        reqRes.status === "fulfilled" && reqRes.value.data
-          ? Array.isArray(reqRes.value.data)
-            ? reqRes.value.data
-            : reqRes.value.data.data || []
-          : []
+        reqRes.status === "fulfilled" ? toArrayPayload(reqRes.value) : [],
       );
       setAnalytics(
-        anaRes.status === "fulfilled" && anaRes.value.data
-          ? anaRes.value.data
-          : { turnoverRates: [], months: [], newHires: 0 }
+        anaRes.status === "fulfilled"
+          ? {
+            turnoverRates: [],
+            months: [],
+            newHires: 0,
+            ...toObjectPayload(anaRes.value, {}),
+          }
+          : { turnoverRates: [], months: [], newHires: 0 },
       );
       setLeaveRequests(
-        leaveRes.status === "fulfilled" && leaveRes.value
-          ? Array.isArray(leaveRes.value)
-            ? leaveRes.value
-            : leaveRes.value.data || []
-          : []
+        leaveRes.status === "fulfilled" ? toArrayPayload(leaveRes.value) : [],
       );
       setLeaveAllocations(
-        allocRes.status === "fulfilled" && allocRes.value.data
-          ? Array.isArray(allocRes.value.data)
-            ? allocRes.value.data
-            : allocRes.value.data.data || []
-          : []
+        allocRes.status === "fulfilled" ? toArrayPayload(allocRes.value) : [],
       );
       setPerformance(
-        perfRes.status === "fulfilled" && perfRes.value.data
-          ? perfRes.value.data
+        perfRes.status === "fulfilled"
+          ? {
+            q3CompletedPct: 0,
+            pending: { selfReviews: 0, managerReviews: 0 },
+            ...toObjectPayload(perfRes.value, {}),
+          }
           : {
-              q3CompletedPct: 0,
-              pending: { selfReviews: 0, managerReviews: 0 },
-            }
+            q3CompletedPct: 0,
+            pending: { selfReviews: 0, managerReviews: 0 },
+          },
       );
       setTraining(
-        trainRes.status === "fulfilled" && trainRes.value.data
-          ? Array.isArray(trainRes.value.data)
-            ? trainRes.value.data
-            : trainRes.value.data.data || []
-          : []
+        trainRes.status === "fulfilled" ? toArrayPayload(trainRes.value) : [],
       );
       setPayrollNext(
-        payRes.status === "fulfilled" && payRes.value.data
-          ? payRes.value.data
-          : { date: "", runApproved: false }
+        payRes.status === "fulfilled"
+          ? {
+            date: "",
+            runApproved: false,
+            ...toObjectPayload(payRes.value, {}),
+          }
+          : { date: "", runApproved: false },
       );
 
       // Check for failures and log them
       const failures = [
-        empRes.status === "rejected" ? "Employees" : null,
+        !employeesLoaded ? "Employees" : null,
         reqRes.status === "rejected" ? "Requisitions" : null,
         anaRes.status === "rejected" ? "Analytics" : null,
         leaveRes.status === "rejected" ? "Leave Requests" : null,
@@ -270,8 +380,10 @@ const HRM = () => {
     } catch (error) {
       console.error("Error in fetchAll:", error);
       toast.error("Failed to load HR dashboard data");
-    } finally {
       setEmployeesLoading(false);
+    } finally {
+      fetchAllInFlightRef.current = false;
+      // employee loading is cleared when employeePromise settles.
     }
   };
 
@@ -280,155 +392,479 @@ const HRM = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range]);
 
+  const loadOrganogramData = async () => {
+    setOrganogramLoading(true);
+    try {
+      const batchLimit = 100;
+      let page = 1;
+      let totalPages = 1;
+      const allEmployees = [];
+
+      while (page <= totalPages) {
+        const params = new URLSearchParams({
+          page: String(page),
+          limit: String(batchLimit),
+        });
+        const response = await apiService.get(
+          `/api/hr/employees?${params.toString()}`,
+        );
+        const payload = toObjectPayload(response, {});
+        const pageEmployees = Array.isArray(payload?.data)
+          ? payload.data
+          : toArrayPayload(response);
+
+        allEmployees.push(...pageEmployees);
+        totalPages = payload?.pagination?.totalPages || 1;
+        page += 1;
+      }
+
+      const sortedEmployees = [...allEmployees].sort((a, b) =>
+        String(a.name || "").localeCompare(String(b.name || "")),
+      );
+
+      const getDepartmentKey = (department) => {
+        const deptName = String(department || "Unassigned").trim();
+        return `name:${deptName.toLowerCase()}`;
+      };
+
+      const managerDraftMap = {};
+      const allDepartmentNames = new Set([
+        ...(departments || []).map((department) => department?.name || ""),
+        ...sortedEmployees.map(
+          (employee) => employee.department || "Unassigned",
+        ),
+      ]);
+
+      allDepartmentNames.forEach((departmentName) => {
+        const key = getDepartmentKey(departmentName || "Unassigned");
+        const managerIds = [
+          ...new Set(
+            sortedEmployees
+              .filter(
+                (employee) =>
+                  String(employee.department || "Unassigned") ===
+                  String(departmentName || "Unassigned"),
+              )
+              .map((employee) => String(employee.managerId || "").trim())
+              .filter(Boolean),
+          ),
+        ];
+
+        // If a department already has mixed managers, require explicit selection.
+        managerDraftMap[key] = managerIds.length === 1 ? managerIds[0] : "";
+      });
+
+      setOrganogramEmployees(sortedEmployees);
+      setDepartmentManagerDrafts(managerDraftMap);
+      setDepartmentHeadDrafts(
+        (departments || []).reduce((acc, department) => {
+          if (department?._id) {
+            acc[department._id] = department.headEmployeeId || "";
+          }
+          return acc;
+        }, {}),
+      );
+    } catch (error) {
+      console.error("Failed to load organogram data:", error);
+      toast.error("Failed to load organogram data");
+    } finally {
+      setOrganogramLoading(false);
+    }
+  };
+
+  const saveOrganogramChanges = async () => {
+    const actingUserId =
+      user?.id || user?._id || user?.userId || user?.sub || "system";
+
+    const getDepartmentKey = (departmentName) => {
+      const deptName = String(departmentName || "Unassigned").trim();
+      return `name:${deptName.toLowerCase()}`;
+    };
+
+    const managerUpdates = [];
+    organogramDepartments.forEach((departmentBucket) => {
+      const selectedManagerId =
+        departmentManagerDrafts[getDepartmentKey(departmentBucket.name)] || "";
+      const selectedManager = organogramEmployees.find(
+        (candidate) => candidate.id === selectedManagerId,
+      );
+
+      departmentBucket.employees.forEach((employee) => {
+        if ((employee.managerId || "") !== selectedManagerId) {
+          managerUpdates.push({
+            id: employee.id,
+            managerId: selectedManagerId,
+            managerName: selectedManager?.name || "",
+          });
+        }
+      });
+    });
+
+    const departmentHeadUpdates = (departments || []).filter((department) => {
+      if (!department?._id) return false;
+      return (
+        (departmentHeadDrafts[department._id] || "") !==
+        (department.headEmployeeId || "")
+      );
+    });
+
+    if (managerUpdates.length === 0 && departmentHeadUpdates.length === 0) {
+      toast("No organogram changes to save");
+      return;
+    }
+
+    setOrganogramSaving(true);
+    try {
+      for (const update of managerUpdates) {
+        await apiService.put(`/api/hr/employees/${update.id}`, {
+          managerId: update.managerId,
+          managerName: update.managerName,
+          updatedBy: actingUserId,
+        });
+      }
+
+      for (const department of departmentHeadUpdates) {
+        const selectedHeadId = departmentHeadDrafts[department._id] || "";
+        const selectedHead = organogramEmployees.find(
+          (candidate) => candidate.id === selectedHeadId,
+        );
+
+        await apiService.put(`/api/departments/${department._id}`, {
+          name: department.name,
+          code: department.code || "",
+          icon: department.icon || "fa-building",
+          color: department.color || "#3B82F6",
+          headEmployeeId: selectedHeadId,
+          headEmployeeName: selectedHead?.name || "",
+        });
+      }
+
+      await refreshDepartments();
+      await loadOrganogramData();
+      await fetchEmployees(employeePage);
+      toast.success("Organogram updated successfully");
+    } catch (error) {
+      console.error("Failed to save organogram changes:", error);
+      toast.error(
+        error?.response?.data?.message || "Failed to save organogram",
+      );
+    } finally {
+      setOrganogramSaving(false);
+    }
+  };
+
+  const organogramDepartments = useMemo(() => {
+    const grouped = new Map();
+
+    (departments || []).forEach((department) => {
+      const deptName = department?.name || "Unassigned";
+      grouped.set(deptName, {
+        department,
+        name: deptName,
+        employees: [],
+      });
+    });
+
+    organogramEmployees.forEach((employee) => {
+      const deptName = employee.department || "Unassigned";
+      if (!grouped.has(deptName)) {
+        grouped.set(deptName, {
+          department: null,
+          name: deptName,
+          employees: [],
+        });
+      }
+      grouped.get(deptName).employees.push(employee);
+    });
+
+    return Array.from(grouped.values())
+      .map((entry) => ({
+        ...entry,
+        employees: entry.employees.sort((a, b) =>
+          String(a.name || "").localeCompare(String(b.name || "")),
+        ),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [departments, organogramEmployees]);
+
   // Debounced search
   useEffect(() => {
-    const t = setTimeout(() => fetchAll(), 400);
+    if (!searchEffectInitializedRef.current) {
+      searchEffectInitializedRef.current = true;
+      return;
+    }
+
+    const t = setTimeout(() => {
+      fetchEmployees(1);
+    }, 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
 
   const approveLeave = async (id) => {
     try {
-      await apiService.post(`/api/hr/leave-requests/${id}/approve`);
-      setLeaveRequests((prev) =>
-        prev.map((l) => (l.id === id ? { ...l, status: "approved" } : l))
+      const response = await apiService.post(
+        `/api/hr/leave-requests/${id}/approve`,
       );
-      toast.success("Leave approved");
-    } catch {
-      toast.error("Failed to approve");
+      setLeaveRequests((prev) =>
+        prev.map((l) => (l.id === id ? { ...l, status: "approved" } : l)),
+      );
+      toast.success(response?.message || "Leave approved");
+      fetchAll();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to approve");
     }
   };
 
   const rejectLeave = async (id) => {
     try {
-      await apiService.post(`/api/hr/leave-requests/${id}/reject`);
-      setLeaveRequests((prev) =>
-        prev.map((l) => (l.id === id ? { ...l, status: "rejected" } : l))
+      const response = await apiService.post(
+        `/api/hr/leave-requests/${id}/reject`,
       );
-      toast.success("Leave rejected");
-    } catch {
-      toast.error("Failed to reject");
+      setLeaveRequests((prev) =>
+        prev.map((l) => (l.id === id ? { ...l, status: "rejected" } : l)),
+      );
+      toast.success(response?.message || "Leave rejected");
+      fetchAll();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to reject");
     }
   };
 
-  const employeeColumns = [
-    {
-      header: (
-        <input
-          type="checkbox"
-          checked={selectedEmployees.length === employees.length && employees.length > 0}
-          onChange={(e) => {
-            if (e.target.checked) setSelectedEmployees([...employees]);
-            else setSelectedEmployees([]);
-          }}
-          className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500"
-        />
-      ),
-      accessorKey: "select",
-      className: "w-12 px-5 py-3",
-      cellClassName: "px-5 py-3",
-      cell: (e) => (
-        <input
-          type="checkbox"
-          checked={selectedEmployees.some((emp) => emp.id === e.id)}
-          onChange={(ev) => {
-            ev.stopPropagation();
-            if (ev.target.checked) setSelectedEmployees([...selectedEmployees, e]);
-            else setSelectedEmployees(selectedEmployees.filter((emp) => emp.id !== e.id));
-          }}
-          className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500"
-        />
-      ),
-    },
-    {
-      header: "Employee",
-      accessorKey: "employee",
-      className: "px-5 py-3",
-      cellClassName: "px-5 py-3 cursor-pointer",
-      cell: (e) => (
-        <div
-          className="flex items-center gap-3"
-          onClick={() => {
-            setSelectedEmployee(e);
-            setShowEmployeeProfile(true);
-          }}
-        >
-          <div
-            className={`size-10 rounded-full border border-slate-200 dark:border-slate-700 bg-center bg-cover flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200 ${
-              e.avatar ? "" : "bg-slate-100 dark:bg-slate-700"
-            }`}
-            style={{
-              backgroundImage: e.avatar ? `url('${e.avatar}')` : "none",
+  const employeeColumns = useMemo(
+    () => [
+      {
+        header: (
+          <input
+            type="checkbox"
+            checked={
+              selectedEmployees.length === employees.length &&
+              employees.length > 0
+            }
+            onChange={(e) => {
+              if (e.target.checked) setSelectedEmployees([...employees]);
+              else setSelectedEmployees([]);
             }}
-            aria-label={e.name ? `${e.name} avatar` : "Avatar"}
-          >
-            {!e.avatar && (e.name ? e.name.charAt(0) : "?")}
-          </div>
-          <div>
-            <p className="font-semibold text-slate-900 dark:text-white">{e.name}</p>
-            <p className="text-xs text-slate-500">{e.email}</p>
-          </div>
-        </div>
-      ),
-    },
-    {
-      header: "Role",
-      accessorKey: "role",
-      className: "px-5 py-3",
-      cellClassName: "px-5 py-3 text-slate-600 dark:text-slate-300",
-    },
-    {
-      header: "Department",
-      accessorKey: "department",
-      className: "px-5 py-3 hidden sm:table-cell",
-      cellClassName: "px-5 py-3 text-slate-600 dark:text-slate-300 hidden sm:table-cell",
-    },
-    {
-      header: "Status",
-      accessorKey: "status",
-      className: "px-5 py-3",
-      cellClassName: "px-5 py-3",
-      cell: (e) => (
-        <span
-          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
-            e.status === "Active"
-              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
-              : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
-          }`}
-        >
-          <span
-            className={`size-1.5 rounded-full ${
-              e.status === "Active" ? "bg-emerald-500" : "bg-amber-500"
-            }`}
-          ></span>{" "}
-          {e.status}
-        </span>
-      ),
-    },
-    {
-      header: "Action",
-      accessorKey: "action",
-      className: "px-5 py-3 text-right",
-      cellClassName: "px-5 py-3 text-right",
-      cell: (e) => (
-        <div onClick={(event) => event.stopPropagation()}>
-          <button
+            className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500"
+          />
+        ),
+        accessorKey: "select",
+        className: "w-12 px-5 py-3",
+        cellClassName: "px-5 py-3",
+        cell: (e) => (
+          <input
+            type="checkbox"
+            checked={selectedEmployees.some((emp) => emp.id === e.id)}
+            onChange={(ev) => {
+              ev.stopPropagation();
+              if (ev.target.checked)
+                setSelectedEmployees([...selectedEmployees, e]);
+              else
+                setSelectedEmployees(
+                  selectedEmployees.filter((emp) => emp.id !== e.id),
+                );
+            }}
+            className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500"
+          />
+        ),
+      },
+      {
+        header: "Employee",
+        accessorKey: "employee",
+        className: "px-5 py-3",
+        cellClassName: "px-5 py-3 cursor-pointer",
+        cell: (e) => (
+          <div
+            className="flex items-center gap-3"
             onClick={() => {
               setSelectedEmployee(e);
+              setStartEmployeeInEditMode(false);
               setShowEmployeeProfile(true);
             }}
-            className="text-slate-400 hover:text-primary transition-colors"
-            title="View Profile"
           >
-            <i className="fa-solid fa-ellipsis-vertical text-[16px]"></i>
-          </button>
-        </div>
-      ),
-    },
+            <div
+              className={`size-10 rounded-full border border-slate-200 dark:border-slate-700 bg-center bg-cover flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200 ${e.avatar ? "" : "bg-slate-100 dark:bg-slate-700"
+                }`}
+              style={{
+                backgroundImage: e.avatar ? `url('${e.avatar}')` : "none",
+              }}
+              aria-label={e.name ? `${e.name} avatar` : "Avatar"}
+            >
+              {!e.avatar && (e.name ? e.name.charAt(0) : "?")}
+            </div>
+            <div>
+              <p className="font-semibold text-slate-900 dark:text-white">
+                {e.name}
+              </p>
+              <p className="text-xs text-slate-500">{e.email}</p>
+            </div>
+          </div>
+        ),
+      },
+      {
+        header: "Role",
+        accessorKey: "role",
+        className: "px-5 py-3",
+        cellClassName: "px-5 py-3 text-slate-600 dark:text-slate-300",
+      },
+      {
+        header: "Department",
+        accessorKey: "department",
+        className: "px-5 py-3 hidden sm:table-cell",
+        cellClassName:
+          "px-5 py-3 text-slate-600 dark:text-slate-300 hidden sm:table-cell",
+      },
+      {
+        header: "Status",
+        accessorKey: "status",
+        className: "px-5 py-3",
+        cellClassName: "px-5 py-3",
+        cell: (e) => (
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${e.status === "Active"
+              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
+              : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+              }`}
+          >
+            <span
+              className={`size-1.5 rounded-full ${e.status === "Active" ? "bg-emerald-500" : "bg-amber-500"
+                }`}
+            ></span>{" "}
+            {e.status}
+          </span>
+        ),
+      },
+      {
+        header: "Action",
+        accessorKey: "action",
+        className: "px-5 py-3 text-right w-28",
+        cellClassName: "px-5 py-3 text-right",
+        cell: (e) => (
+          <div
+            className="inline-flex items-center gap-1"
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <button
+              onClick={() => {
+                setSelectedEmployee(e);
+                setStartEmployeeInEditMode(false);
+                setShowEmployeeProfile(true);
+              }}
+              className="inline-flex items-center justify-center w-8 h-8 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
+              title="View Profile"
+              aria-label="View Profile"
+            >
+              <i className="fa-solid fa-eye"></i>
+            </button>
+            <button
+              onClick={() => {
+                setSelectedEmployee(e);
+                setStartEmployeeInEditMode(true);
+                setShowEmployeeProfile(true);
+              }}
+              className="inline-flex items-center justify-center w-8 h-8 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
+              title="Edit Employee"
+              aria-label="Edit Employee"
+            >
+              <i className="fa-solid fa-pen-to-square"></i>
+            </button>
+          </div>
+        ),
+      },
+    ],
+    [selectedEmployees, employees],
+  );
+
+  // Department CRUD handlers
+  const handleOpenDeptModal = (mode, dept = null) => {
+    setDeptModalMode(mode);
+    setEditingDept(dept);
+    if (mode === "add") {
+      setDeptForm({
+        name: "",
+        code: "",
+        icon: "fa-building",
+        color: "#3B82F6",
+      });
+    } else if (dept) {
+      setDeptForm({
+        name: dept.name || "",
+        code: dept.code || "",
+        icon: dept.icon || "fa-building",
+        color: dept.color || "#3B82F6",
+      });
+    }
+    setShowDeptModal(true);
+  };
+
+  const handleDeptSubmit = async (e) => {
+    e.preventDefault();
+    setDeptSubmitting(true);
+    try {
+      if (deptModalMode === "add") {
+        await apiService.post("/api/departments", deptForm);
+        toast.success("Department created successfully");
+      } else {
+        await apiService.put(`/api/departments/${editingDept._id}`, deptForm);
+        toast.success("Department updated successfully");
+      }
+      setShowDeptModal(false);
+      refreshDepartments();
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.message ||
+        err?.serverData?.message ||
+        `Failed to ${deptModalMode === "add" ? "create" : "update"} department`,
+      );
+    } finally {
+      setDeptSubmitting(false);
+    }
+  };
+
+  const handleDeleteDept = async (dept) => {
+    if (
+      !window.confirm(
+        `Delete department "${dept.name}"? This cannot be undone.`,
+      )
+    )
+      return;
+    setDeptDeleting(dept._id);
+    try {
+      await apiService.delete(`/api/departments/${dept._id}`);
+      toast.success("Department deleted");
+      refreshDepartments();
+    } catch (_err) {
+      toast.error("Failed to delete department");
+    } finally {
+      setDeptDeleting(null);
+    }
+  };
+
+  const deptIconOptions = [
+    "fa-building",
+    "fa-users",
+    "fa-dollar-sign",
+    "fa-cogs",
+    "fa-bullhorn",
+    "fa-gavel",
+    "fa-shield-halved",
+    "fa-laptop-code",
+    "fa-chart-line",
+    "fa-headset",
+    "fa-project-diagram",
+    "fa-truck",
+    "fa-flask",
+    "fa-graduation-cap",
+    "fa-heart-pulse",
+    "fa-scale-balanced",
   ];
 
   if (showPayroll) {
     return <Payroll onBack={() => setShowPayroll(false)} />;
+  }
+
+  if (showPayrollApprovals) {
+    return <PayrollApprovals onBack={() => setShowPayrollApprovals(false)} />;
   }
 
   if (showEmployeeProfile && selectedEmployee) {
@@ -437,14 +873,413 @@ const HRM = () => {
         onBack={() => {
           setShowEmployeeProfile(false);
           setSelectedEmployee(null);
+          setStartEmployeeInEditMode(false);
         }}
         employeeData={selectedEmployee}
+        initialEditMode={startEmployeeInEditMode}
       />
     );
   }
 
+  const renderEmployeeDirectorySection = ({ fullPage = false } = {}) => (
+    <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col">
+      <div className="p-5 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
+        <h3 className="text-slate-900 dark:text-white font-bold text-lg flex items-center gap-2">
+          <i className="fa-solid fa-people-group text-slate-400"></i>
+          Employee Directory
+          {selectedEmployees.length > 0 && (
+            <span className="ml-2 px-2 py-1 bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 text-xs font-semibold rounded">
+              {selectedEmployees.length} selected
+            </span>
+          )}
+        </h3>
+        <div className="flex gap-3">
+          {selectedEmployees.length > 0 && (
+            <>
+              <button
+                onClick={() => {
+                  if (selectedEmployees.length === 1) {
+                    setSelectedEmployee(selectedEmployees[0]);
+                    setStartEmployeeInEditMode(true);
+                    setShowEmployeeProfile(true);
+                  } else {
+                    setShowBulkEditModal(true);
+                  }
+                }}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors"
+              >
+                <i className="fa-solid fa-pen-to-square mr-2"></i>
+                {selectedEmployees.length === 1 ? "Edit Employee" : "Bulk Edit"}
+              </button>
+              <button
+                onClick={() => setSelectedEmployees([])}
+                className="px-3 py-1.5 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-200 text-sm font-semibold rounded-lg transition-colors"
+              >
+                Clear
+              </button>
+            </>
+          )}
+          {fullPage ? (
+            <button
+              onClick={() => setShowEmployeeDirectoryPage(false)}
+              className="text-primary text-sm font-bold hover:underline"
+            >
+              Back to Dashboard
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                setSearch("");
+                setShowEmployeeDirectoryPage(true);
+              }}
+              className="text-primary text-sm font-bold hover:underline"
+            >
+              View All
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="px-5 py-2 border-b border-slate-100 dark:border-slate-700">
+        <div className="relative">
+          <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+          <input
+            type="text"
+            placeholder="Search employees..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-9 pr-4 py-1.5 text-sm border border-slate-200 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+      </div>
+      <div className="overflow-x-auto overflow-y-visible">
+        <DataTable
+          columns={employeeColumns}
+          data={employees}
+          isLoading={employeesLoading}
+          emptyMessage="No employees found."
+          keyExtractor={(item) => item.id || item._id?.toString()}
+        />
+      </div>
+      <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-xs text-slate-500">
+        <span>
+          Showing{" "}
+          {employees.length === 0
+            ? 0
+            : (employeePage - 1) * EMPLOYEES_PAGE_SIZE + 1}
+          -{Math.min(employeePage * EMPLOYEES_PAGE_SIZE, totalEmployees)} of{" "}
+          {totalEmployees}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => fetchEmployees(Math.max(employeePage - 1, 1))}
+            disabled={employeesLoading || employeePage <= 1}
+            className="px-2.5 py-1 border border-slate-200 dark:border-slate-600 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Previous
+          </button>
+          <span>
+            Page {employeePage} / {employeeTotalPages}
+          </span>
+          <button
+            onClick={() =>
+              fetchEmployees(Math.min(employeePage + 1, employeeTotalPages))
+            }
+            disabled={employeesLoading || employeePage >= employeeTotalPages}
+            className="px-2.5 py-1 border border-slate-200 dark:border-slate-600 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (showEmployeeDirectoryPage) {
+    return (
+      <div className="w-full min-h-screen bg-gray-50 px-1">
+        <div className="relative flex h-auto min-h-screen w-full flex-col overflow-x-hidden">
+          <div className="flex h-full grow flex-col w-full">
+            <Breadcrumb
+              items={[
+                { label: "Home", href: "/home", icon: "fa-house" },
+                {
+                  label: "Dashboard",
+                  icon: "fa-user-tie",
+                  onClick: () => setShowEmployeeDirectoryPage(false),
+                },
+                { label: "Employee Directory", icon: "fa-people-group" },
+              ]}
+            />
+            <div className="p-2">
+              {renderEmployeeDirectorySection({ fullPage: true })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (showOrganogramPage) {
+    const getDepartmentKey = (departmentName) => {
+      const deptName = String(departmentName || "Unassigned").trim();
+      return `name:${deptName.toLowerCase()}`;
+    };
+
+    const departmentsWithManager = organogramDepartments.filter(
+      (departmentBucket) =>
+        !!departmentManagerDrafts[getDepartmentKey(departmentBucket.name)],
+    ).length;
+
+    const departmentsWithHead = organogramDepartments.filter(
+      (departmentBucket) => {
+        if (!departmentBucket.department?._id) return false;
+        return !!departmentHeadDrafts[departmentBucket.department._id];
+      },
+    ).length;
+
+    return (
+      <div className="w-full min-h-screen bg-[radial-gradient(circle_at_top_right,_#dbeafe,_#f8fafc_40%,_#eef2ff)] px-1">
+        <div className="relative flex h-auto min-h-screen w-full flex-col overflow-x-hidden">
+          <div className="flex h-full grow flex-col w-full">
+            <Breadcrumb
+              items={[
+                { label: "Home", href: "/home", icon: "fa-house" },
+                {
+                  label: "Dashboard",
+                  icon: "fa-user-tie",
+                  onClick: () => setShowOrganogramPage(false),
+                },
+                { label: "Organogram", icon: "fa-sitemap" },
+              ]}
+            />
+
+            <div className="p-2 space-y-5">
+              <div className="rounded-2xl border border-blue-100 bg-white/90 backdrop-blur shadow-[0_10px_30px_rgba(15,23,42,0.08)] p-5 md:p-6">
+                <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+                  <div className="space-y-2">
+                    <span className="inline-flex items-center gap-2 rounded-full bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1 text-xs font-bold uppercase tracking-wide">
+                      <i className="fa-solid fa-sitemap"></i>
+                      Organization Map
+                    </span>
+                    <h2 className="text-2xl md:text-3xl font-black tracking-tight text-slate-900">
+                      Organogram Configuration
+                    </h2>
+                    <p className="text-sm md:text-base text-slate-600 max-w-3xl">
+                      Set one department manager per department and optionally
+                      assign department heads. Every employee in a department
+                      reports to the selected department manager.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 md:justify-end">
+                    <button
+                      onClick={loadOrganogramData}
+                      disabled={organogramLoading || organogramSaving}
+                      className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <i className="fa-solid fa-rotate-right mr-2"></i>
+                      Refresh
+                    </button>
+                    <button
+                      onClick={saveOrganogramChanges}
+                      disabled={organogramLoading || organogramSaving}
+                      className="px-3.5 py-2 rounded-lg bg-[#137fec] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm disabled:opacity-50"
+                    >
+                      <i className="fa-solid fa-floppy-disk mr-2"></i>
+                      {organogramSaving ? "Saving..." : "Save Changes"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Departments
+                    </p>
+                    <p className="text-xl font-black text-slate-900 mt-1">
+                      {organogramDepartments.length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Managers Assigned
+                    </p>
+                    <p className="text-xl font-black text-slate-900 mt-1">
+                      {departmentsWithManager}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Heads Assigned
+                    </p>
+                    <p className="text-xl font-black text-slate-900 mt-1">
+                      {departmentsWithHead}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {organogramLoading ? (
+                <div className="rounded-2xl border border-slate-200 bg-white p-10 text-sm text-slate-500 flex items-center justify-center gap-2">
+                  <i className="fa-solid fa-spinner fa-spin"></i>
+                  Loading organogram...
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  {organogramDepartments.map((departmentBucket) => {
+                    const selectedDepartmentHead = departmentBucket.department
+                      ?._id
+                      ? departmentHeadDrafts[departmentBucket.department._id] ||
+                      ""
+                      : "";
+                    const selectedDepartmentManager =
+                      departmentManagerDrafts[
+                      getDepartmentKey(departmentBucket.name)
+                      ] || "";
+                    const selectedDepartmentManagerName =
+                      organogramEmployees.find(
+                        (employee) => employee.id === selectedDepartmentManager,
+                      )?.name || "";
+
+                    return (
+                      <div
+                        key={
+                          departmentBucket.department?._id ||
+                          departmentBucket.name
+                        }
+                        className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden"
+                      >
+                        <div className="px-4 py-4 border-b border-slate-100 flex flex-col gap-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <h3 className="text-lg font-bold text-slate-900">
+                                <i className="fa-solid fa-building mr-2 text-blue-500"></i>
+                                {departmentBucket.name}
+                              </h3>
+                              <p className="text-xs text-slate-500 mt-1">
+                                {departmentBucket.employees.length} team members
+                              </p>
+                            </div>
+                            {!selectedDepartmentManager && (
+                              <span className="text-[11px] font-semibold text-amber-700 bg-amber-100 border border-amber-200 rounded-full px-2 py-1">
+                                Manager not set
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                                Department Manager
+                              </label>
+                              <select
+                                value={selectedDepartmentManager}
+                                onChange={(event) =>
+                                  setDepartmentManagerDrafts((prev) => ({
+                                    ...prev,
+                                    [getDepartmentKey(departmentBucket.name)]:
+                                      event.target.value,
+                                  }))
+                                }
+                                className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white text-sm text-slate-900"
+                              >
+                                <option value="">No manager</option>
+                                {organogramEmployees.map((employee) => (
+                                  <option key={employee.id} value={employee.id}>
+                                    {employee.name}
+                                    {employee.department
+                                      ? ` (${employee.department})`
+                                      : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            {departmentBucket.department?._id ? (
+                              <div className="space-y-1">
+                                <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                                  Department Head
+                                </label>
+                                <select
+                                  value={selectedDepartmentHead}
+                                  onChange={(event) =>
+                                    setDepartmentHeadDrafts((prev) => ({
+                                      ...prev,
+                                      [departmentBucket.department._id]:
+                                        event.target.value,
+                                    }))
+                                  }
+                                  className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white text-sm text-slate-900"
+                                >
+                                  <option value="">Not set</option>
+                                  {departmentBucket.employees.map(
+                                    (employee) => (
+                                      <option
+                                        key={employee.id}
+                                        value={employee.id}
+                                      >
+                                        {employee.name}
+                                      </option>
+                                    ),
+                                  )}
+                                </select>
+                              </div>
+                            ) : (
+                              <div className="md:col-span-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 font-semibold">
+                                Create this department to store head assignment
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {departmentBucket.employees.length === 0 ? (
+                          <div className="px-4 py-6 text-sm text-slate-500">
+                            No employees in this department.
+                          </div>
+                        ) : (
+                          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50/60">
+                            {departmentBucket.employees.map((employee) => (
+                              <div
+                                key={employee.id}
+                                className="rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <p className="text-sm font-semibold text-slate-900">
+                                      {employee.name}
+                                    </p>
+                                    <p className="text-xs text-slate-500 mt-0.5">
+                                      {employee.jobTitle ||
+                                        employee.role ||
+                                        "Employee"}
+                                    </p>
+                                  </div>
+                                  <span className="inline-flex items-center rounded-full bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 text-[11px] font-semibold">
+                                    Reports To
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600 mt-2">
+                                  {selectedDepartmentManagerName ||
+                                    "No manager assigned"}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="bg-background-light dark:bg-background-dark text-slate-900 dark:text-white font-display min-h-screen w-full">
+    <div className="w-full min-h-screen bg-gray-50 px-1">
       <div className="relative flex h-auto min-h-screen w-full flex-col overflow-x-hidden">
         <div className="flex h-full grow flex-col w-full">
           {/* Breadcrumb */}
@@ -474,12 +1309,31 @@ const HRM = () => {
                   <i className="fa-solid fa-money-bill-wave text-[16px]"></i>
                   <span className="truncate">Payroll Processing</span>
                 </button>
+                {["Admin", "Security Admin"].includes(user?.role) && (
+                  <button
+                    onClick={() => setShowPayrollApprovals(true)}
+                    className="flex items-center justify-center gap-2 rounded-lg h-10 px-4 bg-white border border-slate-200 text-slate-700 text-sm font-bold shadow-sm hover:bg-slate-50 transition-colors"
+                  >
+                    <i className="fa-solid fa-clipboard-check text-[16px]"></i>
+                    <span className="truncate">Payroll Approvals</span>
+                  </button>
+                )}
                 <button
                   onClick={() => setShowCreateJobModal(true)}
                   className="flex items-center justify-center gap-2 rounded-lg h-10 px-4 bg-white border border-slate-200 text-slate-700 text-sm font-bold shadow-sm hover:bg-slate-50 transition-colors"
                 >
                   <i className="fa-solid fa-plus text-[16px]"></i>
                   <span className="truncate">Create Job</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setShowOrganogramPage(true);
+                    loadOrganogramData();
+                  }}
+                  className="flex items-center justify-center gap-2 rounded-lg h-10 px-4 bg-white border border-slate-200 text-slate-700 text-sm font-bold shadow-sm hover:bg-slate-50 transition-colors"
+                >
+                  <i className="fa-solid fa-sitemap text-[16px]"></i>
+                  <span className="truncate">Organogram</span>
                 </button>
                 <button
                   onClick={() => setShowAddEmployeeModal(true)}
@@ -497,19 +1351,16 @@ const HRM = () => {
                 label="Total Employees"
                 icon="group"
                 value={employeesLoading ? "…" : totalEmployees}
-                trend={2.1}
               />
               <StatCard
                 label="Open Requisitions"
                 icon="work"
                 value={openRequisitions}
-                trend={5}
               />
               <StatCard
                 label="New Hires (Mo)"
                 icon="badge"
                 value={analytics.newHires}
-                trend={12}
               />
               <StatCard
                 label="Pending Approvals"
@@ -524,53 +1375,7 @@ const HRM = () => {
               {/* Main Column */}
               <div className="lg:col-span-2 xl:col-span-3 flex flex-col gap-6">
                 {/* Employee Directory */}
-                <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden flex flex-col">
-                  <div className="p-5 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
-                    <h3 className="text-slate-900 dark:text-white font-bold text-lg flex items-center gap-2">
-                      <i className="fa-solid fa-people-group text-slate-400"></i>
-                      Employee Directory
-                      {selectedEmployees.length > 0 && (
-                        <span className="ml-2 px-2 py-1 bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 text-xs font-semibold rounded">
-                          {selectedEmployees.length} selected
-                        </span>
-                      )}
-                    </h3>
-                    <div className="flex gap-3">
-                      {selectedEmployees.length > 0 && (
-                        <>
-                          <button
-                            onClick={() => setShowBulkEditModal(true)}
-                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors"
-                          >
-                            <i className="fa-solid fa-pen-to-square mr-2"></i>
-                            Bulk Edit
-                          </button>
-                          <button
-                            onClick={() => setSelectedEmployees([])}
-                            className="px-3 py-1.5 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-200 text-sm font-semibold rounded-lg transition-colors"
-                          >
-                            Clear
-                          </button>
-                        </>
-                      )}
-                      <button
-                        onClick={() => setSearch("")}
-                        className="text-primary text-sm font-bold hover:underline"
-                      >
-                        View All
-                      </button>
-                    </div>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <DataTable
-                      columns={employeeColumns}
-                      data={employees}
-                      isLoading={employeesLoading}
-                      emptyMessage="No employees found."
-                      keyExtractor={(item) => item.id}
-                    />
-                  </div>
-                </div>
+                {renderEmployeeDirectorySection()}
 
                 {/* Recruitment */}
                 <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm p-5 flex flex-col gap-4">
@@ -631,9 +1436,13 @@ const HRM = () => {
                         No leave allocations yet
                       </div>
                     ) : (
-                      leaveAllocations.map((allocation) => (
+                      leaveAllocations.map((allocation, index) => (
                         <div
-                          key={allocation.id}
+                          key={
+                            allocation.id ||
+                            allocation._id ||
+                            `${allocation.employeeId || allocation.employeeName || "allocation"}-${allocation.year || index}`
+                          }
                           className="p-4 flex flex-col gap-2"
                         >
                           <div className="flex items-center justify-between">
@@ -694,11 +1503,9 @@ const HRM = () => {
                       {analytics.turnoverRates.map((v, idx) => (
                         <div
                           key={idx}
-                          className={`w-1/${
-                            analytics.turnoverRates.length
-                          } bg-blue-${
-                            100 + idx * 100
-                          } dark:bg-blue-900/40 rounded-t relative group`}
+                          className={`w-1/${analytics.turnoverRates.length
+                            } bg-blue-${100 + idx * 100
+                            } dark:bg-blue-900/40 rounded-t relative group`}
                           style={{
                             height: `${Math.max(10, Math.min(100, v * 20))}%`,
                           }}
@@ -728,8 +1535,15 @@ const HRM = () => {
                     </h3>
                   </div>
                   <div className="divide-y divide-slate-100 dark:divide-slate-700">
-                    {leaveRequests.map((lr) => (
-                      <div key={lr.id} className="p-4 flex flex-col gap-3">
+                    {leaveRequests.map((lr, index) => (
+                      <div
+                        key={
+                          lr.id ||
+                          lr._id ||
+                          `${lr.name || "leave"}-${lr.range || index}`
+                        }
+                        className="p-4 flex flex-col gap-3"
+                      >
                         <div className="flex items-center gap-3">
                           <div className="size-8 rounded-full bg-slate-200 dark:bg-slate-700"></div>
                           <div>
@@ -740,18 +1554,41 @@ const HRM = () => {
                               {lr.type} • {lr.range}
                             </p>
                             {!lr.verifiedSubmission && <p className="text-xs text-amber-700">Legacy request: verify identity separately; attendance will not treat this as verified leave.</p>}
+                            {(lr.currentApprover || lr.currentApproverRole) && (
+                              <p className="text-[11px] text-blue-600 mt-0.5">
+                                Awaiting: {lr.currentApprover || "Approver"}
+                                {lr.currentApproverRole
+                                  ? ` (${lr.currentApproverRole})`
+                                  : ""}
+                              </p>
+                            )}
+                            {lr.relieverName && (
+                              <p
+                                className={`text-[11px] mt-0.5 ${lr.relieverStatus === "reviewed"
+                                  ? "text-emerald-600"
+                                  : "text-amber-600"
+                                  }`}
+                              >
+                                Reliever ({lr.relieverName}):{" "}
+                                {lr.relieverStatus === "reviewed"
+                                  ? "Reviewed"
+                                  : "Pending review"}
+                              </p>
+                            )}
                           </div>
                         </div>
                         {user?.role === "Admin" && <div className="flex gap-2 w-full">
                           <button
                             onClick={() => rejectLeave(lr.id)}
-                            className="flex-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold py-1.5 rounded transition-colors"
+                            disabled={!lr.canAct}
+                            className="flex-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold py-1.5 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             Reject
                           </button>
                           <button
                             onClick={() => approveLeave(lr.id)}
-                            className="flex-1 bg-primary hover:bg-blue-600 text-white text-xs font-bold py-1.5 rounded transition-colors"
+                            disabled={!lr.canAct}
+                            className="flex-1 bg-primary hover:bg-blue-600 text-white text-xs font-bold py-1.5 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             Approve
                           </button>
@@ -811,8 +1648,15 @@ const HRM = () => {
                       Training
                     </h3>
                   </div>
-                  {training.map((t) => (
-                    <div key={t.id} className="flex gap-3 items-center">
+                  {training.map((t, index) => (
+                    <div
+                      key={
+                        t.id ||
+                        t._id ||
+                        `${t.title || t.name || "training"}-${index}`
+                      }
+                      className="flex gap-3 items-center"
+                    >
                       <div className="bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 p-2 rounded-lg">
                         <i className={`fa-solid fa-${t.icon}`}></i>
                       </div>
@@ -844,11 +1688,10 @@ const HRM = () => {
                   </p>
                   <div className="mt-2 inline-flex items-center gap-2 text-xs text-emerald-400 font-medium z-10">
                     <i
-                      className={`fa-solid ${
-                        payrollNext.runApproved
-                          ? "fa-check-circle"
-                          : "fa-exclamation-circle"
-                      } text-[16px]`}
+                      className={`fa-solid ${payrollNext.runApproved
+                        ? "fa-check-circle"
+                        : "fa-exclamation-circle"
+                        } text-[16px]`}
                     ></i>
                     {payrollNext.runApproved
                       ? "Run Approved"
@@ -857,6 +1700,214 @@ const HRM = () => {
                 </div>
               </div>
             </div>
+
+            {/* Department Management Section */}
+            <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden mb-8">
+              <div className="p-5 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
+                <h3 className="text-slate-900 dark:text-white font-bold text-lg flex items-center gap-2">
+                  <i className="fa-solid fa-sitemap text-blue-500"></i>
+                  Department Management
+                </h3>
+                <button
+                  onClick={() => handleOpenDeptModal("add")}
+                  className="flex items-center gap-2 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors shadow-sm"
+                >
+                  <i className="fa-solid fa-plus text-xs"></i>
+                  Add Department
+                </button>
+              </div>
+              <div className="p-5">
+                {departmentsLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <i className="fa-solid fa-spinner fa-spin text-blue-500 text-xl mr-3"></i>
+                    <span className="text-slate-500">
+                      Loading departments...
+                    </span>
+                  </div>
+                ) : departments.length === 0 ? (
+                  <div className="text-center py-8 text-slate-500">
+                    <i className="fa-solid fa-building text-4xl text-slate-300 mb-3"></i>
+                    <p className="text-sm">
+                      No departments yet. Create one to get started.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {departments.map((dept) => (
+                      <div
+                        key={dept._id}
+                        className="group relative flex items-center gap-3 p-4 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-blue-300 hover:shadow-md transition-all bg-white dark:bg-slate-800"
+                      >
+                        <div
+                          className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: (dept.color || "#3B82F6") + "20",
+                          }}
+                        >
+                          <i
+                            className={`fa-solid ${dept.icon || "fa-building"}`}
+                            style={{ color: dept.color || "#3B82F6" }}
+                          ></i>
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                            {dept.name}
+                          </p>
+                          {dept.code && (
+                            <p className="text-xs text-slate-500 truncate">
+                              {dept.code}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button
+                            onClick={() => handleOpenDeptModal("edit", dept)}
+                            disabled={deptDeleting === dept._id}
+                            className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors disabled:opacity-50"
+                            title="Edit"
+                          >
+                            <i className="fa-solid fa-pen text-xs"></i>
+                          </button>
+                          <button
+                            onClick={() => handleDeleteDept(dept)}
+                            disabled={deptDeleting === dept._id}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors disabled:opacity-50"
+                            title="Delete"
+                          >
+                            {deptDeleting === dept._id ? (
+                              <i className="fa-solid fa-spinner fa-spin text-xs"></i>
+                            ) : (
+                              <i className="fa-solid fa-trash-can text-xs"></i>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Department Add/Edit Modal */}
+            {showDeptModal && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 transition-opacity duration-300">
+                <div className="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden ring-1 ring-black/5">
+                  <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50">
+                    <h3 className="text-lg font-bold text-slate-900">
+                      {deptModalMode === "add"
+                        ? "Add Department"
+                        : "Edit Department"}
+                    </h3>
+                    <button
+                      onClick={() => setShowDeptModal(false)}
+                      className="rounded-full p-2 text-slate-500 hover:bg-slate-100 transition-colors"
+                    >
+                      <i className="fa-solid fa-times"></i>
+                    </button>
+                  </div>
+                  <form onSubmit={handleDeptSubmit} className="p-6 space-y-4">
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1">
+                        Department Name <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={deptForm.name}
+                        onChange={(e) =>
+                          setDeptForm({ ...deptForm, name: e.target.value })
+                        }
+                        placeholder="e.g. Engineering"
+                        className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-10 px-3 focus:outline-0 focus:ring-2 focus:ring-blue-500/50"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1">
+                        Department Code
+                      </label>
+                      <input
+                        type="text"
+                        value={deptForm.code}
+                        onChange={(e) =>
+                          setDeptForm({
+                            ...deptForm,
+                            code: e.target.value.toUpperCase(),
+                          })
+                        }
+                        placeholder="e.g. ENG"
+                        maxLength={10}
+                        className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-10 px-3 focus:outline-0 focus:ring-2 focus:ring-blue-500/50"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1">
+                        Color
+                      </label>
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="color"
+                          value={deptForm.color}
+                          onChange={(e) =>
+                            setDeptForm({ ...deptForm, color: e.target.value })
+                          }
+                          className="w-10 h-10 rounded-lg border border-slate-200 cursor-pointer p-0.5"
+                        />
+                        <span className="text-sm text-slate-500">
+                          {deptForm.color}
+                        </span>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1">
+                        Icon
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {deptIconOptions.map((icon) => (
+                          <button
+                            key={icon}
+                            type="button"
+                            onClick={() => setDeptForm({ ...deptForm, icon })}
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center border transition-all ${deptForm.icon === icon
+                              ? "border-blue-500 bg-blue-50 text-blue-600 ring-2 ring-blue-500/30"
+                              : "border-slate-200 text-slate-500 hover:border-blue-300 hover:bg-blue-50"
+                              }`}
+                          >
+                            <i className={`fa-solid ${icon} text-sm`}></i>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setShowDeptModal(false)}
+                        className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={deptSubmitting}
+                        className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                      >
+                        {deptSubmitting ? (
+                          <>
+                            <i className="fa-solid fa-spinner fa-spin"></i>
+                            {deptModalMode === "add"
+                              ? "Creating..."
+                              : "Saving..."}
+                          </>
+                        ) : deptModalMode === "add" ? (
+                          "Create Department"
+                        ) : (
+                          "Save Changes"
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
 
             {/* Add Employee Modal */}
             {showAddEmployeeModal && (
@@ -897,11 +1948,12 @@ const HRM = () => {
                               name: fullName,
                               email: employeeForm.email,
                               phone: employeeForm.phone,
+                              cug: employeeForm.cug,
                               dateOfBirth: employeeForm.dateOfBirth,
                               department: employeeForm.department,
                               jobTitle: employeeForm.jobTitle,
                               startDate: employeeForm.startDate,
-                            }
+                            },
                           );
 
                           console.log("Employee creation response:", response);
@@ -913,6 +1965,7 @@ const HRM = () => {
                             lastName: "",
                             email: "",
                             phone: "",
+                            cug: "",
                             dateOfBirth: "",
                             department: "",
                             jobTitle: "",
@@ -924,7 +1977,9 @@ const HRM = () => {
                         } catch (error) {
                           console.error("Error adding employee:", error);
                           toast.error(
-                            error.message || "Failed to add employee"
+                            error.response?.data?.message ||
+                            error.message ||
+                            "Failed to add employee",
                           );
                         } finally {
                           setEmployeeFormLoading(false);
@@ -1004,6 +2059,23 @@ const HRM = () => {
                                 setEmployeeForm({
                                   ...employeeForm,
                                   phone: e.target.value,
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 placeholder:text-slate-400 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all"
+                            />
+                          </label>
+                          <label className="flex flex-col w-full">
+                            <p className="text-slate-700 text-sm font-medium pb-2">
+                              CUG Number
+                            </p>
+                            <input
+                              type="tel"
+                              placeholder="Closed User Group number"
+                              value={employeeForm.cug}
+                              onChange={(e) =>
+                                setEmployeeForm({
+                                  ...employeeForm,
+                                  cug: e.target.value,
                                 })
                               }
                               className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 placeholder:text-slate-400 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all"
@@ -1117,7 +2189,7 @@ const HRM = () => {
                       onClick={() => {
                         const form = document.querySelector("form");
                         form?.dispatchEvent(
-                          new Event("submit", { bubbles: true })
+                          new Event("submit", { bubbles: true }),
                         );
                       }}
                       disabled={employeeFormLoading}
@@ -1306,7 +2378,7 @@ const HRM = () => {
                       onClick={() => {
                         const form = document.querySelector("form");
                         form?.dispatchEvent(
-                          new Event("submit", { bubbles: true })
+                          new Event("submit", { bubbles: true }),
                         );
                       }}
                       disabled={jobFormLoading}
@@ -1343,6 +2415,7 @@ const HRM = () => {
 
                   <div className="modal-content flex-1 overflow-y-auto p-6 md:p-8 space-y-6">
                     <form
+                      id="leave-allocation-form"
                       className="space-y-6"
                       onSubmit={async (e) => {
                         e.preventDefault();
@@ -1350,7 +2423,7 @@ const HRM = () => {
                         try {
                           await apiService.post(
                             "/api/hr/leave-allocations",
-                            leaveAllocationForm
+                            leaveAllocationForm,
                           );
                           toast.success("Leave allocation saved successfully");
                           setShowLeaveAllocationModal(false);
@@ -1367,8 +2440,14 @@ const HRM = () => {
                           });
                           fetchAll();
                         } catch (error) {
+                          const serverMessage =
+                            error?.serverData?.error ||
+                            error?.response?.data?.error ||
+                            error?.response?.data?.message;
                           toast.error(
-                            error.message || "Failed to allocate leave"
+                            serverMessage ||
+                            error.message ||
+                            "Failed to allocate leave",
                           );
                         } finally {
                           setLeaveAllocationLoading(false);
@@ -1385,7 +2464,7 @@ const HRM = () => {
                             value={leaveAllocationForm.employeeId}
                             onChange={(e) => {
                               const selectedEmp = employees.find(
-                                (emp) => emp.id === e.target.value
+                                (emp) => emp.id === e.target.value,
                               );
                               setLeaveAllocationForm({
                                 ...leaveAllocationForm,
@@ -1494,7 +2573,7 @@ const HRM = () => {
                             value={leaveAllocationForm.managerId}
                             onChange={(e) => {
                               const selectedManager = employees.find(
-                                (emp) => emp.id === e.target.value
+                                (emp) => emp.id === e.target.value,
                               );
                               setLeaveAllocationForm({
                                 ...leaveAllocationForm,
@@ -1526,9 +2605,11 @@ const HRM = () => {
                     </button>
                     <button
                       onClick={() => {
-                        const form = document.querySelector("form");
+                        const form = document.getElementById(
+                          "leave-allocation-form",
+                        );
                         form?.dispatchEvent(
-                          new Event("submit", { bubbles: true })
+                          new Event("submit", { bubbles: true }),
                         );
                       }}
                       disabled={leaveAllocationLoading}

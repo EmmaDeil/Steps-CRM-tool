@@ -7,6 +7,52 @@ import Breadcrumb from "../Breadcrumb";
 import SecuritySettings from "./SecuritySettings";
 import ApprovalSettings from "./ApprovalSettings";
 import SystemSettings from "./SystemSettings";
+import SkuItemManager from "./SkuItemManager";
+import StoreLocations from "./StoreLocations";
+
+const DEFAULT_ROLE_PERMISSIONS = {
+  userManagement: {
+    viewUsers: false,
+    editUsers: false,
+    inviteUsers: false,
+  },
+  billingFinance: {
+    viewInvoices: false,
+    manageSubscription: false,
+  },
+  systemSettings: {
+    globalConfiguration: false,
+  },
+  security: {
+    viewLogs: false,
+    exportLogs: false,
+    manageSettings: false,
+    manageNotifications: false,
+    viewAnalytics: false,
+    manageSessions: false,
+    generateReports: false,
+  },
+};
+
+const withDefaultPermissions = (permissions = {}) => ({
+  userManagement: {
+    ...DEFAULT_ROLE_PERMISSIONS.userManagement,
+    ...(permissions.userManagement || {}),
+  },
+  billingFinance: {
+    ...DEFAULT_ROLE_PERMISSIONS.billingFinance,
+    ...(permissions.billingFinance || {}),
+  },
+  systemSettings: {
+    ...DEFAULT_ROLE_PERMISSIONS.systemSettings,
+    ...(permissions.systemSettings || {}),
+  },
+  security: {
+    ...DEFAULT_ROLE_PERMISSIONS.security,
+    ...(permissions.security || {}),
+  },
+});
+
 const Admin = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -26,6 +72,10 @@ const Admin = () => {
     totalRetirementBreakdowns: 0,
   });
   const [statsLoading, setStatsLoading] = useState(true);
+  const [showRestoreModal, setShowRestoreModal] = useState(false);
+  const [restoreFile, setRestoreFile] = useState(null);
+  const [restoring, setRestoring] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
   const [serviceStatus, setServiceStatus] = useState([]);
   const [servicesLoading, setServicesLoading] = useState(true);
 
@@ -37,12 +87,17 @@ const Admin = () => {
   const [filterStatus, setFilterStatus] = useState("");
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [isAddingUser, setIsAddingUser] = useState(false);
+  const [isSavingUser, setIsSavingUser] = useState(false);
+  const [modulesLoading, setModulesLoading] = useState(false);
   const [showEditUserModal, setShowEditUserModal] = useState(false);
   const [showDeleteUserModal, setShowDeleteUserModal] = useState(false);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
+  const [statusUpdatingByUser, setStatusUpdatingByUser] = useState({});
+  const [passwordResettingByUser, setPasswordResettingByUser] = useState({});
   const [showConfigureRolesModal, setShowConfigureRolesModal] = useState(false);
   const [showPasswordField, setShowPasswordField] = useState(false);
   const [selectedRoleTab, setSelectedRoleTab] = useState("Admin");
-  const [activeDropdown, setActiveDropdown] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
   const [availableModules, setAvailableModules] = useState([]);
   const errorToastShownRef = useRef({});
@@ -65,9 +120,9 @@ const Admin = () => {
 
   const [dbRoles, setDbRoles] = useState([]);
   const [rolePermissions, setRolePermissions] = useState({
-    Admin: {},
-    Editor: {},
-    Viewer: {},
+    Admin: withDefaultPermissions(),
+    Editor: withDefaultPermissions(),
+    Viewer: withDefaultPermissions(),
   });
 
   const fetchUsers = useCallback(async () => {
@@ -79,7 +134,7 @@ const Admin = () => {
       if (searchQuery) params.append("search", searchQuery);
 
       const response = await apiService.get(`/api/users?${params.toString()}`);
-      setUsers(Array.isArray(response) ? response : []);
+      setUsers(Array.isArray(response) ? response : response?.data || []);
       // Reset error flag on success
       if (errorToastShownRef.current["users"]) {
         errorToastShownRef.current["users"] = false;
@@ -102,11 +157,53 @@ const Admin = () => {
   }, [filterRole, filterStatus, searchQuery]);
 
   const fetchModules = useCallback(async () => {
+    setModulesLoading(true);
     try {
       const response = await apiService.get("/api/modules");
-      setAvailableModules(response.data || []);
+      const modules = Array.isArray(response)
+        ? response
+        : Array.isArray(response?.data)
+          ? response.data
+          : [];
+
+      if (modules.length > 0) {
+        setAvailableModules(modules);
+      } else {
+        // Keep edit-user module assignment usable even if modules endpoint is empty.
+        setAvailableModules([
+          { id: "hrm", name: "HR Management", icon: "fa-people-group" },
+          { id: "inventory", name: "Inventory", icon: "fa-boxes-stacked" },
+          {
+            id: "finance",
+            name: "Finance & Accounting",
+            icon: "fa-chart-line",
+          },
+          {
+            id: "procurement",
+            name: "Procurement",
+            icon: "fa-cart-shopping",
+          },
+          { id: "facility", name: "Facility Management", icon: "fa-building" },
+          {
+            id: "documents",
+            name: "Document Management",
+            icon: "fa-file-alt",
+          },
+          {
+            id: "security",
+            name: "Security & Audit",
+            icon: "fa-shield-halved",
+          },
+          { id: "budget", name: "Budget", icon: "fa-wallet" },
+          { id: "assets", name: "Asset Management", icon: "fa-server" },
+          { id: "crm", name: "CRM", icon: "fa-handshake" },
+          { id: "admin", name: "Admin Panel", icon: "fa-gear" },
+        ]);
+      }
     } catch (error) {
       console.error("Error fetching modules:", error);
+    } finally {
+      setModulesLoading(false);
     }
   }, []);
 
@@ -130,18 +227,22 @@ const Admin = () => {
   const fetchRoles = useCallback(async () => {
     try {
       const res = await apiService.get("/api/admin/roles");
-      const rolesArray = res.data || [];
+      const rolesArray = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.data)
+          ? res.data
+          : [];
       setDbRoles(rolesArray);
-      
+
       const permissionsMap = {};
-      rolesArray.forEach(r => {
-        permissionsMap[r.name] = r.permissions;
+      rolesArray.forEach((r) => {
+        permissionsMap[r.name] = withDefaultPermissions(r.permissions);
       });
       // Fallback for UI if db doesn't have default roles seeded yet
       setRolePermissions({
-        Admin: permissionsMap.Admin || {},
-        Editor: permissionsMap.Editor || {},
-        Viewer: permissionsMap.Viewer || {},
+        Admin: permissionsMap.Admin || withDefaultPermissions(),
+        Editor: permissionsMap.Editor || withDefaultPermissions(),
+        Viewer: permissionsMap.Viewer || withDefaultPermissions(),
       });
     } catch (error) {
       console.error("Error fetching roles:", error);
@@ -176,10 +277,10 @@ const Admin = () => {
 
       const users = Array.isArray(usersRes) ? usersRes : [];
       const activeUsersCount = users.filter(
-        (u) => u.status === "Active"
+        (u) => u.status === "Active",
       ).length;
       const pendingUsersCount = users.filter(
-        (u) => u.status === "Pending"
+        (u) => u.status === "Pending",
       ).length;
 
       // Calculate system stats from real data
@@ -274,12 +375,21 @@ const Admin = () => {
     }
   }, [searchQuery, filterRole, filterStatus, activeView, fetchUsers]);
 
+  // Fetch modules when Edit User modal opens
+  useEffect(() => {
+    if (showEditUserModal) {
+      fetchModules();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showEditUserModal]);
+
   const handleAddUser = async () => {
     if (!newUser.fullName || !newUser.email) {
       toast.error("Please fill in all required fields");
       return;
     }
 
+    setIsAddingUser(true);
     try {
       const userData = {
         fullName: newUser.fullName,
@@ -296,12 +406,14 @@ const Admin = () => {
     } catch (error) {
       console.error("Error adding user:", error);
       toast.error(error.response?.data?.message || "Failed to add user");
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
   const handleSaveRolePermissions = async () => {
     try {
-      const roleObj = dbRoles.find(r => r.name === selectedRoleTab);
+      const roleObj = dbRoles.find((r) => r.name === selectedRoleTab);
       if (!roleObj) {
         toast.error("Could not find role definition");
         return;
@@ -337,10 +449,11 @@ const Admin = () => {
   const toggleUserOverride = (category, permission) => {
     setSelectedUser((prev) => {
       if (!prev) return prev;
-      const roleDef = rolePermissions[prev.role]?.[category]?.[permission] || false;
+      const roleDef =
+        rolePermissions[prev.role]?.[category]?.[permission] || false;
       const current = prev.permissions?.[category]?.[permission];
-      const nextVal = typeof current === 'boolean' ? !current : !roleDef;
-      
+      const nextVal = typeof current === "boolean" ? !current : !roleDef;
+
       return {
         ...prev,
         permissions: {
@@ -357,8 +470,10 @@ const Admin = () => {
   const hasUserOverride = (category, permission) => {
     if (!selectedUser) return false;
     const current = selectedUser.permissions?.[category]?.[permission];
-    if (typeof current === 'boolean') return current;
-    return rolePermissions[selectedUser.role]?.[category]?.[permission] || false;
+    if (typeof current === "boolean") return current;
+    return (
+      rolePermissions[selectedUser.role]?.[category]?.[permission] || false
+    );
   };
 
   const handleEditUser = (userId) => {
@@ -371,12 +486,11 @@ const Admin = () => {
       });
       setShowEditUserModal(true);
     }
-    setActiveDropdown(null);
   };
 
   const handleUpdateUser = async () => {
     if (!selectedUser) return;
-
+    setIsSavingUser(true);
     try {
       const updateData = {
         fullName: selectedUser.fullName,
@@ -397,6 +511,8 @@ const Admin = () => {
     } catch (error) {
       console.error("Error updating user:", error);
       toast.error("Failed to update user");
+    } finally {
+      setIsSavingUser(false);
     }
   };
 
@@ -406,12 +522,12 @@ const Admin = () => {
       setSelectedUser(user);
       setShowDeleteUserModal(true);
     }
-    setActiveDropdown(null);
   };
 
   const confirmDeleteUser = async () => {
     if (!selectedUser) return;
 
+    setIsDeletingUser(true);
     try {
       await apiService.delete(`/api/users/${selectedUser._id}`);
       toast.success("User deleted successfully");
@@ -421,6 +537,8 @@ const Admin = () => {
     } catch (error) {
       console.error("Error deleting user:", error);
       toast.error("Failed to delete user");
+    } finally {
+      setIsDeletingUser(false);
     }
   };
 
@@ -432,9 +550,10 @@ const Admin = () => {
       user.status === "Active"
         ? "Inactive"
         : user.status === "Inactive"
-        ? "Active"
-        : "Active";
+          ? "Active"
+          : "Active";
 
+    setStatusUpdatingByUser((prev) => ({ ...prev, [userId]: true }));
     try {
       await apiService.patch(`/api/users/${userId}/status`, {
         status: newStatus,
@@ -444,22 +563,25 @@ const Admin = () => {
     } catch (error) {
       console.error("Error changing status:", error);
       toast.error("Failed to change user status");
+    } finally {
+      setStatusUpdatingByUser((prev) => ({ ...prev, [userId]: false }));
     }
-    setActiveDropdown(null);
   };
 
   const handleResetPassword = async (userId) => {
     const user = users.find((u) => u._id === userId);
     if (!user) return;
 
+    setPasswordResettingByUser((prev) => ({ ...prev, [userId]: true }));
     try {
       await apiService.post(`/api/users/${userId}/reset-password`);
       toast.success(`Password reset link sent to ${user.email}`);
     } catch (error) {
       console.error("Error resetting password:", error);
       toast.error("Failed to send password reset email");
+    } finally {
+      setPasswordResettingByUser((prev) => ({ ...prev, [userId]: false }));
     }
-    setActiveDropdown(null);
   };
 
   const toggleModuleAccess = (moduleId) => {
@@ -511,28 +633,16 @@ const Admin = () => {
     fetchUsers();
   };
 
-  const toggleDropdown = (userId) => {
-    setActiveDropdown(activeDropdown === userId ? null : userId);
-  };
-
-  // Close dropdown when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (activeDropdown && !event.target.closest(".dropdown-container")) {
-        setActiveDropdown(null);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [activeDropdown]);
-
   const filteredUsers = users;
 
   const getRoleBadgeColor = (role) => {
     const colors = {
       Admin: "bg-purple-100 text-purple-700",
+      "Security Admin": "bg-red-100 text-red-700",
+      "Security Analyst": "bg-orange-100 text-orange-700",
       Editor: "bg-blue-100 text-blue-700",
       Viewer: "bg-gray-100 text-gray-700",
+      user: "bg-green-100 text-green-700",
     };
     return colors[role] || "bg-gray-100 text-gray-700";
   };
@@ -562,8 +672,10 @@ const Admin = () => {
   };
 
   const getInitials = (name) => {
+    if (!name) return "U";
     return name
       .split(" ")
+      .filter((n) => n.length > 0)
       .map((n) => n[0])
       .join("")
       .toUpperCase()
@@ -579,13 +691,6 @@ const Admin = () => {
     return descriptions[role] || "";
   };
 
-  const getModuleUrl = (moduleName) => {
-    const module = availableModules.find(
-      (m) => m.componentName === moduleName || m.name === moduleName
-    );
-    return module ? `/home/${module.id}` : "/home";
-  };
-
   if (activeView === "security") {
     return <SecuritySettings />;
   }
@@ -598,7 +703,7 @@ const Admin = () => {
             { label: "Home", href: "/home", icon: "fa-house" },
             {
               label: "Admin Controls",
-              href: getModuleUrl("Admin"),
+              onClick: () => setSearchParams({ view: "dashboard" }),
               icon: "fa-user-shield",
             },
             { label: "Approval Flow Settings", icon: "fa-clipboard-check" },
@@ -620,7 +725,7 @@ const Admin = () => {
             { label: "Home", href: "/home", icon: "fa-house" },
             {
               label: "Admin Controls",
-              href: getModuleUrl("Admin"),
+              onClick: () => setSearchParams({ view: "dashboard" }),
               icon: "fa-user-shield",
             },
             { label: "System Settings", icon: "fa-gear" },
@@ -634,24 +739,127 @@ const Admin = () => {
     );
   }
 
-  if (activeView === "logs") {
-    const actionTypes = ['Login','Logout','Failed Login','Config Update','User Created','User Updated','User Deleted','Role Changed','Access Denied','Export','API Key','Password Reset','MFA Enabled','MFA Disabled','Session Terminated','Backup','Restore','Import','Approval Flow','Approval','Attendance Check-in','Attendance Check-out','Other'];
-    const statusTypes = ['Success','Failed','Warning'];
-    const actionColors = { Login:'blue', Logout:'gray', 'Failed Login':'red', 'Config Update':'orange', 'User Created':'green', 'User Updated':'blue', 'User Deleted':'red', 'Role Changed':'purple', 'Access Denied':'red', Export:'blue', 'API Key':'purple', 'Password Reset':'orange', 'MFA Enabled':'green', 'MFA Disabled':'red', 'Session Terminated':'red', Backup:'blue', Restore:'green', Import:'blue', 'Approval Flow':'purple', Approval:'green', Other:'gray' };
-    const badgeClasses = { blue: 'bg-blue-100 text-blue-700', green: 'bg-green-100 text-green-700', red: 'bg-red-100 text-red-700', orange: 'bg-orange-100 text-orange-700', purple: 'bg-purple-100 text-purple-700', gray: 'bg-gray-100 text-gray-600' };
+  if (activeView === "sku-items") {
     return (
       <div className="min-h-screen bg-gray-50 flex flex-col">
-        <Breadcrumb items={[
-          { label: "Home", href: "/home", icon: "fa-house" },
-          { label: "Admin Controls", onClick: () => setSearchParams({ view: "dashboard" }), icon: "fa-user-shield" },
-          { label: "Audit Logs", icon: "fa-file-lines" },
-        ]} />
+        <Breadcrumb
+          items={[
+            { label: "Home", href: "/home", icon: "fa-house" },
+            {
+              label: "Admin Controls",
+              onClick: () => setSearchParams({ view: "dashboard" }),
+              icon: "fa-user-shield",
+            },
+            { label: "Item / SKU Management", icon: "fa-barcode" },
+          ]}
+        />
+        <div className="w-full max-w-8xl mx-auto px-4 sm:px-6 lg:px-4 py-8 flex-1">
+          <SkuItemManager />
+        </div>
+        <Footer variant="admin" />
+      </div>
+    );
+  }
+
+  if (activeView === "store-locations") {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col">
+        <Breadcrumb
+          items={[
+            { label: "Home", href: "/home", icon: "fa-house" },
+            {
+              label: "Admin Controls",
+              onClick: () => setSearchParams({ view: "dashboard" }),
+              icon: "fa-user-shield",
+            },
+            { label: "Store Locations", icon: "fa-warehouse" },
+          ]}
+        />
+        <div className="max-w-8xl mx-auto px-4 sm:px-6 lg:px-4 py-8 flex-1 flex flex-col">
+          <StoreLocations />
+        </div>
+        <Footer variant="admin" />
+      </div>
+    );
+  }
+
+  if (activeView === "logs") {
+    const actionTypes = [
+      "Login",
+      "Logout",
+      "Failed Login",
+      "Config Update",
+      "User Created",
+      "User Updated",
+      "User Deleted",
+      "Role Changed",
+      "Access Denied",
+      "Export",
+      "API Key",
+      "Password Reset",
+      "MFA Enabled",
+      "MFA Disabled",
+      "Session Terminated",
+      "Backup",
+      "Restore",
+      "Import",
+      "Approval Flow",
+      "Approval",
+      "Other",
+    ];
+    const statusTypes = ["Success", "Failed", "Warning"];
+    const actionColors = {
+      Login: "blue",
+      Logout: "gray",
+      "Failed Login": "red",
+      "Config Update": "orange",
+      "User Created": "green",
+      "User Updated": "blue",
+      "User Deleted": "red",
+      "Role Changed": "purple",
+      "Access Denied": "red",
+      Export: "blue",
+      "API Key": "purple",
+      "Password Reset": "orange",
+      "MFA Enabled": "green",
+      "MFA Disabled": "red",
+      "Session Terminated": "red",
+      Backup: "blue",
+      Restore: "green",
+      Import: "blue",
+      "Approval Flow": "purple",
+      Approval: "green",
+      Other: "gray",
+    };
+    const badgeClasses = {
+      blue: "bg-blue-100 text-blue-700",
+      green: "bg-green-100 text-green-700",
+      red: "bg-red-100 text-red-700",
+      orange: "bg-orange-100 text-orange-700",
+      purple: "bg-purple-100 text-purple-700",
+      gray: "bg-gray-100 text-gray-600",
+    };
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col">
+        <Breadcrumb
+          items={[
+            { label: "Home", href: "/home", icon: "fa-house" },
+            {
+              label: "Admin Controls",
+              onClick: () => setSearchParams({ view: "dashboard" }),
+              icon: "fa-user-shield",
+            },
+            { label: "Audit Logs", icon: "fa-file-lines" },
+          ]}
+        />
         <div className="w-full max-w-8xl mx-auto px-4 sm:px-6 lg:px-4 py-8 flex-1">
           {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
             <div>
               <h1 className="text-2xl font-bold text-gray-900">Audit Logs</h1>
-              <p className="text-sm text-gray-500 mt-1">{logPagination.total} total events recorded</p>
+              <p className="text-sm text-gray-500 mt-1">
+                {logPagination.total} total events recorded
+              </p>
             </div>
           </div>
 
@@ -659,19 +867,33 @@ const Admin = () => {
           <div className="bg-white border border-gray-200 rounded-xl p-4 mb-6 flex flex-wrap gap-3 items-center">
             <select
               value={logFilterAction}
-              onChange={e => { setLogFilterAction(e.target.value); setLogPage(1); }}
+              onChange={(e) => {
+                setLogFilterAction(e.target.value);
+                setLogPage(1);
+              }}
               className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none"
             >
               <option value="">All Actions</option>
-              {actionTypes.map(a => <option key={a} value={a}>{a}</option>)}
+              {actionTypes.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
             </select>
             <select
               value={logFilterStatus}
-              onChange={e => { setLogFilterStatus(e.target.value); setLogPage(1); }}
+              onChange={(e) => {
+                setLogFilterStatus(e.target.value);
+                setLogPage(1);
+              }}
               className="px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none w-40"
             >
               <option value="">All Statuses</option>
-              {statusTypes.map(s => <option key={s} value={s}>{s}</option>)}
+              {statusTypes.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
             </select>
             <button
               onClick={() => fetchLogs()}
@@ -680,7 +902,11 @@ const Admin = () => {
               <i className="fa-solid fa-magnifying-glass"></i> Filter
             </button>
             <button
-              onClick={() => { setLogFilterAction(""); setLogFilterStatus(""); setLogPage(1); }}
+              onClick={() => {
+                setLogFilterAction("");
+                setLogFilterStatus("");
+                setLogPage(1);
+              }}
               className="px-3 py-2 border border-gray-200 rounded-lg text-sm hover:bg-gray-50 transition-colors text-gray-600"
             >
               Clear
@@ -697,13 +923,16 @@ const Admin = () => {
               <div className="flex flex-col items-center justify-center py-20 text-gray-400">
                 <i className="fa-solid fa-file-lines text-5xl mb-4"></i>
                 <p className="font-medium">No audit logs found</p>
-                <p className="text-sm">Logs will appear here as users interact with the system</p>
+                <p className="text-sm">
+                  Logs will appear here as users interact with the system
+                </p>
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 border-b border-gray-200">
                     <tr>
+<<<<<<< HEAD
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Timestamp</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Actor</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Action</th>
@@ -711,46 +940,86 @@ const Admin = () => {
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Check-in location</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Status</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">IP</th>
+=======
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                        Timestamp
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                        Actor
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                        Action
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                        Description
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                        Status
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                        IP
+                      </th>
+>>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {logs.map((log, i) => (
-                      <tr key={log._id || i} className="hover:bg-gray-50 transition-colors">
+                      <tr
+                        key={log._id || i}
+                        className="hover:bg-gray-50 transition-colors"
+                      >
                         <td className="px-4 py-3 text-gray-500 font-mono text-xs whitespace-nowrap">
                           {new Date(log.timestamp).toLocaleString()}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
                             <div className="w-7 h-7 rounded-full bg-blue-600 text-white text-xs flex items-center justify-center font-bold shrink-0">
-                              {log.actor?.initials || '?'}
+                              {log.actor?.initials || "?"}
                             </div>
                             <div>
-                              <p className="font-medium text-gray-800 text-xs">{log.actor?.userName || 'System'}</p>
-                              <p className="text-gray-400 text-[10px]">{log.actor?.userEmail}</p>
+                              <p className="font-medium text-gray-800 text-xs">
+                                {log.actor?.userName || "System"}
+                              </p>
+                              <p className="text-gray-400 text-[10px]">
+                                {log.actor?.userEmail}
+                              </p>
                             </div>
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${badgeClasses[actionColors[log.action] || 'gray']}`}>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-xs font-semibold ${badgeClasses[actionColors[log.action] || "gray"]}`}
+                          >
                             {log.action}
                           </span>
                         </td>
+<<<<<<< HEAD
                         <td className="px-4 py-3 text-gray-700 max-w-xs truncate">{log.description}</td>
                         <td className="px-4 py-3 text-gray-700 text-xs">
                           {log.attendanceLocation?.status === 'available'
                             ? `${log.attendanceLocation.latitude}, ${log.attendanceLocation.longitude} (±${log.attendanceLocation.accuracy} m)`
                             : log.attendanceLocation?.status === 'unavailable' ? 'Unavailable' : '—'}
+=======
+                        <td className="px-4 py-3 text-gray-700 max-w-xs truncate">
+                          {log.description}
+>>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
                         </td>
                         <td className="px-4 py-3">
-                          <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                            log.status === 'Success' ? 'bg-green-100 text-green-700' :
-                            log.status === 'Failed' ? 'bg-red-100 text-red-700' :
-                            'bg-amber-100 text-amber-700'
-                          }`}>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                              log.status === "Success"
+                                ? "bg-green-100 text-green-700"
+                                : log.status === "Failed"
+                                  ? "bg-red-100 text-red-700"
+                                  : "bg-amber-100 text-amber-700"
+                            }`}
+                          >
                             {log.status}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-gray-500 font-mono text-xs">{log.ipAddress}</td>
+                        <td className="px-4 py-3 text-gray-500 font-mono text-xs">
+                          {log.ipAddress}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -762,17 +1031,21 @@ const Admin = () => {
           {/* Pagination */}
           {logPagination.pages > 1 && (
             <div className="flex items-center justify-between mt-4">
-              <p className="text-sm text-gray-500">Page {logPage} of {logPagination.pages}</p>
+              <p className="text-sm text-gray-500">
+                Page {logPage} of {logPagination.pages}
+              </p>
               <div className="flex gap-2">
                 <button
-                  onClick={() => setLogPage(p => Math.max(1, p - 1))}
+                  onClick={() => setLogPage((p) => Math.max(1, p - 1))}
                   disabled={logPage === 1}
                   className="px-3 py-1.5 border border-gray-200 rounded-lg text-sm disabled:opacity-40 hover:bg-gray-50 transition-colors"
                 >
                   <i className="fa-solid fa-chevron-left"></i>
                 </button>
                 <button
-                  onClick={() => setLogPage(p => Math.min(logPagination.pages, p + 1))}
+                  onClick={() =>
+                    setLogPage((p) => Math.min(logPagination.pages, p + 1))
+                  }
                   disabled={logPage === logPagination.pages}
                   className="px-3 py-1.5 border border-gray-200 rounded-lg text-sm disabled:opacity-40 hover:bg-gray-50 transition-colors"
                 >
@@ -795,7 +1068,7 @@ const Admin = () => {
             { label: "Home", href: "/home", icon: "fa-house" },
             {
               label: "Admin Controls",
-              href: getModuleUrl("Admin"),
+              onClick: () => setSearchParams({ view: "dashboard" }),
               icon: "fa-user-shield",
             },
             { label: "User Management", icon: "fa-users" },
@@ -916,7 +1189,7 @@ const Admin = () => {
                       <td className="px-6 py-4">
                         <span
                           className={`px-3 py-1 rounded-full text-sm font-medium ${getRoleBadgeColor(
-                            user.role
+                            user.role,
                           )}`}
                         >
                           {user.role}
@@ -925,53 +1198,58 @@ const Admin = () => {
                       <td className="px-6 py-4">
                         {getStatusBadge(user.status)}
                       </td>
-                      <td className="px-6 py-4 text-right">
-                        <div className="relative dropdown-container">
+                      <td className="px-6 py-4">
+                        <div className="flex flex-wrap justify-end gap-2">
                           <button
-                            onClick={() => toggleDropdown(user._id)}
-                            className="text-gray-600 hover:text-gray-900 px-3 py-1 rounded hover:bg-gray-100 transition-colors"
+                            onClick={() => handleEditUser(user._id)}
+                            className="px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors flex items-center gap-1.5"
                           >
-                            <i className="fa-solid fa-ellipsis-vertical"></i>
+                            <i className="fa-solid fa-pen-to-square"></i>
+                            Edit
                           </button>
-
-                          {/* Dropdown Menu */}
-                          {activeDropdown === user._id && (
-                            <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50">
-                              <div className="py-1">
-                                <button
-                                  onClick={() => handleEditUser(user._id)}
-                                  className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2"
-                                >
-                                  <i className="fa-solid fa-pen-to-square w-4"></i>
-                                  Edit User
-                                </button>
-                                <button
-                                  onClick={() => handleChangeStatus(user._id)}
-                                  className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2"
-                                >
-                                  <i className="fa-solid fa-toggle-on w-4"></i>
-                                  {user.status === "Active"
-                                    ? "Deactivate"
-                                    : "Activate"}
-                                </button>
-                                <button
-                                  onClick={() => handleResetPassword(user._id)}
-                                  className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2"
-                                >
-                                  <i className="fa-solid fa-key w-4"></i>
-                                  Reset Password
-                                </button>
-                                <div className="border-t border-gray-200 my-1"></div>
-                                <button
-                                  onClick={() => handleDeleteUser(user._id)}
-                                  className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50 flex items-center gap-2"
-                                >
-                                  <i className="fa-solid fa-trash w-4"></i>
-                                  Delete User
-                                </button>
-                              </div>
-                            </div>
-                          )}
+                          <button
+                            onClick={() => handleChangeStatus(user._id)}
+                            disabled={!!statusUpdatingByUser[user._id]}
+                            className="px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
+                          >
+                            {statusUpdatingByUser[user._id] ? (
+                              <>
+                                <i className="fa-solid fa-spinner fa-spin"></i>
+                                Updating...
+                              </>
+                            ) : (
+                              <>
+                                <i className="fa-solid fa-toggle-on"></i>
+                                {user.status === "Active"
+                                  ? "Deactivate"
+                                  : "Activate"}
+                              </>
+                            )}
+                          </button>
+                          <button
+                            onClick={() => handleResetPassword(user._id)}
+                            disabled={!!passwordResettingByUser[user._id]}
+                            className="px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
+                          >
+                            {passwordResettingByUser[user._id] ? (
+                              <>
+                                <i className="fa-solid fa-spinner fa-spin"></i>
+                                Sending...
+                              </>
+                            ) : (
+                              <>
+                                <i className="fa-solid fa-key"></i>
+                                Reset Password
+                              </>
+                            )}
+                          </button>
+                          <button
+                            onClick={() => handleDeleteUser(user._id)}
+                            className="px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-md transition-colors flex items-center gap-1.5"
+                          >
+                            <i className="fa-solid fa-trash"></i>
+                            Delete
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1110,9 +1388,13 @@ const Admin = () => {
                 </button>
                 <button
                   onClick={handleAddUser}
-                  className="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors"
+                  disabled={isAddingUser}
+                  className="w-full sm:w-auto px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
-                  Add User
+                  {isAddingUser && (
+                    <i className="fa-solid fa-circle-notch fa-spin"></i>
+                  )}
+                  {isAddingUser ? "Adding User..." : "Add User"}
                 </button>
               </div>
             </div>
@@ -1186,8 +1468,11 @@ const Admin = () => {
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="Admin">Admin</option>
+                      <option value="Security Admin">Security Admin</option>
+                      <option value="Security Analyst">Security Analyst</option>
                       <option value="Editor">Editor</option>
                       <option value="Viewer">Viewer</option>
+                      <option value="user">User</option>
                     </select>
                   </div>
 
@@ -1217,9 +1502,14 @@ const Admin = () => {
                     Module Access Permissions
                   </label>
                   <div className="border border-gray-200 rounded-lg max-h-64 overflow-y-auto">
-                    {availableModules.length === 0 ? (
+                    {modulesLoading ? (
+                      <div className="p-6 text-center text-gray-500">
+                        <i className="fa-solid fa-spinner fa-spin text-blue-500 text-xl mb-2 block"></i>
+                        <p className="text-sm">Loading modules...</p>
+                      </div>
+                    ) : availableModules.length === 0 ? (
                       <div className="p-4 text-center text-gray-500">
-                        <p>Loading modules...</p>
+                        <p className="text-sm">No modules available</p>
                       </div>
                     ) : (
                       <div className="divide-y divide-gray-200">
@@ -1272,54 +1562,85 @@ const Admin = () => {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="font-medium text-gray-900">View Logs</p>
-                        <p className="text-sm text-gray-600">Access to system audit logs</p>
+                        <p className="text-sm text-gray-600">
+                          Access to system audit logs
+                        </p>
                       </div>
                       <button
-                        onClick={() => toggleUserOverride("security", "viewLogs")}
+                        onClick={() =>
+                          toggleUserOverride("security", "viewLogs")
+                        }
                         className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                          hasUserOverride("security", "viewLogs") ? "bg-blue-600" : "bg-gray-200"
+                          hasUserOverride("security", "viewLogs")
+                            ? "bg-blue-600"
+                            : "bg-gray-200"
                         }`}
                       >
-                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          hasUserOverride("security", "viewLogs") ? "translate-x-6" : "translate-x-1"
-                        }`} />
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                            hasUserOverride("security", "viewLogs")
+                              ? "translate-x-6"
+                              : "translate-x-1"
+                          }`}
+                        />
                       </button>
                     </div>
 
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="font-medium text-gray-900">Export Logs</p>
-                        <p className="text-sm text-gray-600">Download audit logs report</p>
+                        <p className="text-sm text-gray-600">
+                          Download audit logs report
+                        </p>
                       </div>
                       <button
-                        onClick={() => toggleUserOverride("security", "exportLogs")}
+                        onClick={() =>
+                          toggleUserOverride("security", "exportLogs")
+                        }
                         className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                          hasUserOverride("security", "exportLogs") ? "bg-blue-600" : "bg-gray-200"
+                          hasUserOverride("security", "exportLogs")
+                            ? "bg-blue-600"
+                            : "bg-gray-200"
                         }`}
                       >
-                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          hasUserOverride("security", "exportLogs") ? "translate-x-6" : "translate-x-1"
-                        }`} />
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                            hasUserOverride("security", "exportLogs")
+                              ? "translate-x-6"
+                              : "translate-x-1"
+                          }`}
+                        />
                       </button>
                     </div>
 
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="font-medium text-gray-900">Manage Settings</p>
-                        <p className="text-sm text-gray-600">Global configuration access</p>
+                        <p className="font-medium text-gray-900">
+                          Manage Settings
+                        </p>
+                        <p className="text-sm text-gray-600">
+                          Global configuration access
+                        </p>
                       </div>
                       <button
-                        onClick={() => toggleUserOverride("security", "manageSettings")}
+                        onClick={() =>
+                          toggleUserOverride("security", "manageSettings")
+                        }
                         className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                          hasUserOverride("security", "manageSettings") ? "bg-blue-600" : "bg-gray-200"
+                          hasUserOverride("security", "manageSettings")
+                            ? "bg-blue-600"
+                            : "bg-gray-200"
                         }`}
                       >
-                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          hasUserOverride("security", "manageSettings") ? "translate-x-6" : "translate-x-1"
-                        }`} />
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                            hasUserOverride("security", "manageSettings")
+                              ? "translate-x-6"
+                              : "translate-x-1"
+                          }`}
+                        />
                       </button>
                     </div>
-
                   </div>
                   <p className="text-xs text-gray-500 mt-2">
                     Override role defaults explicitly for this user
@@ -1336,9 +1657,17 @@ const Admin = () => {
                 </button>
                 <button
                   onClick={handleUpdateUser}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors"
+                  disabled={isSavingUser}
+                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 disabled:cursor-not-allowed text-white rounded-lg font-medium transition-colors"
                 >
-                  Save Changes
+                  {isSavingUser ? (
+                    <>
+                      <i className="fa-solid fa-spinner fa-spin text-sm"></i>
+                      Saving...
+                    </>
+                  ) : (
+                    "Save Changes"
+                  )}
                 </button>
               </div>
             </div>
@@ -1378,15 +1707,24 @@ const Admin = () => {
                 <div className="flex gap-3">
                   <button
                     onClick={() => setShowDeleteUserModal(false)}
-                    className="flex-1 px-4 py-2 text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 rounded-lg font-medium transition-colors"
+                    disabled={isDeletingUser}
+                    className="flex-1 px-4 py-2 text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 rounded-lg font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     Cancel
                   </button>
                   <button
                     onClick={confirmDeleteUser}
-                    className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors"
+                    disabled={isDeletingUser}
+                    className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors disabled:bg-red-400 disabled:cursor-not-allowed"
                   >
-                    Delete User
+                    {isDeletingUser ? (
+                      <span className="inline-flex items-center gap-2">
+                        <i className="fa-solid fa-spinner fa-spin text-sm"></i>
+                        Deleting...
+                      </span>
+                    ) : (
+                      "Delete User"
+                    )}
                   </button>
                 </div>
               </div>
@@ -1526,7 +1864,7 @@ const Admin = () => {
                             togglePermission(
                               selectedRoleTab,
                               "userManagement",
-                              "viewUsers"
+                              "viewUsers",
                             )
                           }
                           className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
@@ -1561,7 +1899,7 @@ const Admin = () => {
                             togglePermission(
                               selectedRoleTab,
                               "userManagement",
-                              "editUsers"
+                              "editUsers",
                             )
                           }
                           className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
@@ -1596,7 +1934,7 @@ const Admin = () => {
                             togglePermission(
                               selectedRoleTab,
                               "userManagement",
-                              "inviteUsers"
+                              "inviteUsers",
                             )
                           }
                           className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
@@ -1642,7 +1980,7 @@ const Admin = () => {
                             togglePermission(
                               selectedRoleTab,
                               "billingFinance",
-                              "viewInvoices"
+                              "viewInvoices",
                             )
                           }
                           className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
@@ -1677,7 +2015,7 @@ const Admin = () => {
                             togglePermission(
                               selectedRoleTab,
                               "billingFinance",
-                              "manageSubscription"
+                              "manageSubscription",
                             )
                           }
                           className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
@@ -1723,7 +2061,7 @@ const Admin = () => {
                             togglePermission(
                               selectedRoleTab,
                               "systemSettings",
-                              "globalConfiguration"
+                              "globalConfiguration",
                             )
                           }
                           className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
@@ -1770,7 +2108,7 @@ const Admin = () => {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="w-full min-h-screen bg-gray-50 px-1">
       <Breadcrumb
         items={[
           { label: "Home", href: "/home", icon: "fa-house" },
@@ -1822,27 +2160,62 @@ const Admin = () => {
             System Settings
           </button>
           <button
+            onClick={() => setSearchParams({ view: "sku-items" })}
+            className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-[#111418] rounded-lg font-medium flex items-center gap-2 transition-colors"
+          >
+            <i className="fa-solid fa-barcode"></i>
+            Item / SKU Management
+          </button>
+          <button
+            onClick={() => setSearchParams({ view: "store-locations" })}
+            className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-[#111418] rounded-lg font-medium flex items-center gap-2 transition-colors"
+          >
+            <i className="fa-solid fa-warehouse"></i>
+            Store Locations
+          </button>
+          <button
+            disabled={backingUp}
             onClick={async () => {
               const toastId = toast.loading("Starting backup...");
+              setBackingUp(true);
               try {
-                const response = await apiService.get('/api/admin/backup', { responseType: 'blob' });
-                const blob = new Blob([response.data], { type: 'application/json' });
+                const blob = await apiService.get("/api/admin/backup", {
+                  responseType: "blob",
+                });
                 const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
+                const a = document.createElement("a");
                 a.href = url;
-                a.download = `backup-${new Date().toISOString().slice(0,10)}.json`;
+                a.download = `backup-${new Date().toISOString().slice(0, 10)}.json`;
                 a.click();
                 URL.revokeObjectURL(url);
                 toast.success("Backup downloaded!", { id: toastId });
               } catch (e) {
                 console.error(e);
                 toast.error("Backup failed", { id: toastId });
+              } finally {
+                setBackingUp(false);
               }
             }}
+            className="px-4 py-2 bg-gray-200 hover:bg-gray-300 disabled:bg-gray-300 disabled:cursor-not-allowed text-[#111418] rounded-lg font-medium flex items-center gap-2 transition-colors"
+          >
+            {backingUp ? (
+              <>
+                <i className="fa-solid fa-spinner fa-spin"></i>
+                Backing up...
+              </>
+            ) : (
+              <>
+                <i className="fa-solid fa-database"></i>
+                Backup Data
+              </>
+            )}
+          </button>
+          <button
+            onClick={() => setShowRestoreModal(true)}
             className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-[#111418] rounded-lg font-medium flex items-center gap-2 transition-colors"
           >
-            <i className="fa-solid fa-database"></i>
-            Backup Data
+            <i className="fa-solid fa-upload"></i>
+            Restore Data
           </button>
         </div>
 
@@ -2016,8 +2389,8 @@ const Admin = () => {
                           service.status === "online"
                             ? "bg-green-500"
                             : service.status === "warning"
-                            ? "bg-yellow-500"
-                            : "bg-red-500"
+                              ? "bg-yellow-500"
+                              : "bg-red-500"
                         }`}
                       ></div>
                       <div>
@@ -2048,7 +2421,7 @@ const Admin = () => {
           <h2 className="text-2xl font-bold text-[#111418] mb-6">
             Administration Modules
           </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {/* User Management */}
             <div
               onClick={() => setSearchParams({ view: "users" })}
@@ -2097,17 +2470,19 @@ const Admin = () => {
               </p>
             </div>
 
-            {/* Reports */}
+            {/* Reports & Logs */}
             <div
-              onClick={() => navigate("/admin?tab=reports")}
+              onClick={() => setSearchParams({ view: "logs" })}
               className="bg-white rounded-lg p-6 border border-gray-200 hover:shadow-lg transition-all cursor-pointer hover:border-orange-400"
             >
               <div className="w-12 h-12 bg-orange-100 rounded-lg flex items-center justify-center mb-4">
                 <i className="fa-solid fa-chart-bar text-orange-600 text-xl"></i>
               </div>
-              <h3 className="text-lg font-bold text-[#111418] mb-2">Reports</h3>
+              <h3 className="text-lg font-bold text-[#111418] mb-2">
+                Reports & Logs
+              </h3>
               <p className="text-sm text-gray-600">
-                Generate and export detailed system and performance reports.
+                View audit logs, system reports, and activity history.
               </p>
             </div>
 
@@ -2119,9 +2494,27 @@ const Admin = () => {
               <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center mb-4">
                 <i className="fa-solid fa-clipboard-check text-blue-600 text-xl"></i>
               </div>
-              <h3 className="text-lg font-bold text-[#111418] mb-2">Approval Flow</h3>
+              <h3 className="text-lg font-bold text-[#111418] mb-2">
+                Approval Flow
+              </h3>
               <p className="text-sm text-gray-600">
                 Manage your pending approvals and expense requests.
+              </p>
+            </div>
+
+            {/* Item / SKU Management */}
+            <div
+              onClick={() => setSearchParams({ view: "sku-items" })}
+              className="bg-white rounded-lg p-6 border border-gray-200 hover:shadow-lg transition-all cursor-pointer hover:border-teal-400"
+            >
+              <div className="w-12 h-12 bg-teal-100 rounded-lg flex items-center justify-center mb-4">
+                <i className="fa-solid fa-barcode text-teal-600 text-xl"></i>
+              </div>
+              <h3 className="text-lg font-bold text-[#111418] mb-2">
+                Item / SKU Management
+              </h3>
+              <p className="text-sm text-gray-600">
+                Manage inventory items, SKU codes, and stock tracking.
               </p>
             </div>
           </div>
@@ -2129,6 +2522,129 @@ const Admin = () => {
 
         <Footer variant="admin" />
       </div>
+
+      {/* Restore Data Modal */}
+      {showRestoreModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-md">
+            <div className="flex items-center justify-between p-6 border-b border-gray-200">
+              <h2 className="text-lg font-bold text-[#111418] flex items-center gap-2">
+                <i className="fa-solid fa-upload text-orange-500"></i>
+                Restore Data
+              </h2>
+              <button
+                onClick={() => {
+                  setShowRestoreModal(false);
+                  setRestoreFile(null);
+                }}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <i className="fa-solid fa-times text-xl"></i>
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
+                <div className="flex gap-3">
+                  <i className="fa-solid fa-triangle-exclamation text-amber-500 mt-0.5"></i>
+                  <div>
+                    <p className="text-sm font-semibold text-amber-800">
+                      Warning
+                    </p>
+                    <p className="text-sm text-amber-700 mt-1">
+                      Restoring will replace all existing data (except audit
+                      logs) with the data from the backup file. This action
+                      cannot be undone.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Select backup file (.json)
+                </label>
+                <input
+                  type="file"
+                  accept=".json"
+                  onChange={(e) => setRestoreFile(e.target.files[0] || null)}
+                  className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                />
+              </div>
+
+              {restoreFile && (
+                <div className="text-sm text-gray-600 bg-gray-50 rounded-lg p-3">
+                  <p>
+                    <span className="font-medium">File:</span>{" "}
+                    {restoreFile.name}
+                  </p>
+                  <p>
+                    <span className="font-medium">Size:</span>{" "}
+                    {(restoreFile.size / 1024).toFixed(1)} KB
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-200">
+              <button
+                onClick={() => {
+                  setShowRestoreModal(false);
+                  setRestoreFile(null);
+                }}
+                className="px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium transition-colors"
+                disabled={restoring}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  if (!restoreFile) return;
+                  const toastId = toast.loading("Restoring data...");
+                  setRestoring(true);
+                  try {
+                    const text = await restoreFile.text();
+                    const backup = JSON.parse(text);
+
+                    if (!backup.collections) {
+                      throw new Error("Invalid backup file format");
+                    }
+
+                    const data = await apiService.post(
+                      "/api/admin/restore",
+                      backup,
+                    );
+
+                    toast.success(
+                      `Restored ${data.restored.length} collections successfully!`,
+                      { id: toastId },
+                    );
+                    setShowRestoreModal(false);
+                    setRestoreFile(null);
+                  } catch (e) {
+                    console.error(e);
+                    toast.error(e.message || "Restore failed", { id: toastId });
+                  } finally {
+                    setRestoring(false);
+                  }
+                }}
+                disabled={!restoreFile || restoring}
+                className="px-4 py-2 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-lg font-medium transition-colors flex items-center gap-2"
+              >
+                {restoring ? (
+                  <>
+                    <i className="fa-solid fa-spinner fa-spin"></i>
+                    Restoring...
+                  </>
+                ) : (
+                  <>
+                    <i className="fa-solid fa-upload"></i>
+                    Restore
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

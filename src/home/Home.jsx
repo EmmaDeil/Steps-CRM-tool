@@ -1,4 +1,11 @@
-import React, { useEffect, useMemo, useState, Suspense, lazy } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  Suspense,
+  lazy,
+} from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
 import { useAppContext } from "../context/useAppContext";
@@ -6,6 +13,29 @@ import Navbar from "../components/Navbar";
 import Breadcrumb from "../components/Breadcrumb";
 import { apiService } from "../services/api";
 import Footer from "../components/Footer";
+import ModuleLoader from "../components/common/ModuleLoader";
+import ChangePasswordModal from "../components/auth/ChangePasswordModal";
+import { CreateTicketModal } from "../components/modules/FM";
+
+const ModuleLoadingState = ({ moduleName = "Module", subtitle }) => {
+  return <ModuleLoader moduleName={moduleName} subtitle={subtitle} />;
+};
+
+const ModuleEntryGate = ({ moduleId, moduleName, children }) => {
+  const [isEntering, setIsEntering] = useState(true);
+
+  useEffect(() => {
+    setIsEntering(true);
+    const timer = setTimeout(() => setIsEntering(false), 220);
+    return () => clearTimeout(timer);
+  }, [moduleId, moduleName]);
+
+  if (isEntering) {
+    return <ModuleLoadingState moduleName={moduleName} />;
+  }
+
+  return children;
+};
 
 // Custom Error Boundary for Module Loading
 class ModuleErrorBoundary extends React.Component {
@@ -32,23 +62,27 @@ class ModuleErrorBoundary extends React.Component {
 
   render() {
     if (this.state.hasError) {
-      if (!this.state.reloadAttempted) {
-        return (
-          <div className="flex-1 flex items-center justify-center px-4 py-10">
-            <div className="text-center">
-              <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
-              <h3 className="text-lg font-bold mb-2 text-[#111418]">
-                Module Loading Error
-              </h3>
-              <p className="text-sm text-[#617589] mb-2">
-                Reloading to find the module...
-              </p>
-            </div>
+      return (
+        <div className="min-h-[50vh] flex items-center justify-center px-4 py-10">
+          <div className="max-w-md w-full rounded-xl border border-red-200 bg-red-50 p-6 text-center">
+            <h3 className="text-lg font-bold text-red-800 mb-2">
+              Failed To Load Module
+            </h3>
+            <p className="text-sm text-red-700 mb-4">
+              {this.props.moduleName || "This module"} encountered an error
+              while loading.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-md border border-red-300 text-red-800 hover:bg-red-100"
+            >
+              <i className="fa-solid fa-rotate-right text-xs"></i>
+              Retry Loading
+            </button>
           </div>
-        );
-      }
-
-      return this.props.fallback;
+        </div>
+      );
     }
 
     return this.props.children;
@@ -59,19 +93,29 @@ class ModuleErrorBoundary extends React.Component {
 const loadModuleComponent = (componentName) => {
   if (!componentName) return null;
 
-  // Fallback mapping for renamed/legacy component names
-  const componentMapping = {
-    FinanceReports: "Finance",
-    Admin: "Admin",
-    "Admin Controls": "Admin",
-    AdminControls: "Admin",
-    AdminControl: "Admin",
-    SignatureManagement: "DocSign",
-    Security: "PhysicalSecurity",
-    Budget: "Budget",
+  const normalizedComponentName = String(componentName)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+
+  // Aliases keep old DB module names working after component renames.
+  const componentAliasMap = {
+    financereports: "Finance",
+    finance: "Finance",
+    financemodule: "Finance",
+    financemodules: "Finance",
+    admincontrols: "Admin",
+    admincontrol: "Admin",
+    signaturemanagement: "DocSign",
+    security: "PhysicalSecurity",
+    materialrequest: "MaterialRequests",
+    materialrequests: "MaterialRequests",
+    materialrequestmodule: "MaterialRequests",
+    sales: "Sales",
+    salesmodule: "Sales",
   };
 
-  const finalComponentName = componentMapping[componentName] || componentName;
+  const finalComponentName =
+    componentAliasMap[normalizedComponentName] || componentName;
 
   try {
     return lazy(() =>
@@ -104,11 +148,13 @@ const iconMap = {
   Attendance: { icon: "fa-id-badge", color: "emerald" },
   HRM: { icon: "fa-people-group", color: "rose" },
   Security: { icon: "fa-lock", color: "red" },
+  "Incident Reporting": { icon: "fa-triangle-exclamation", color: "red" },
   DocSign: { icon: "fa-pen-fancy", color: "pink" },
   // "": { icon: "fa-pen-fancy", color: "pink" },
   Admin: { icon: "fa-sliders", color: "gray" },
   Policy: { icon: "fa-file-shield", color: "gray" },
   Budget: { icon: "fa-wallet", color: "blue" },
+  Sales: { icon: "fa-handshake", color: "emerald" },
 };
 
 export default function Home() {
@@ -121,6 +167,7 @@ export default function Home() {
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [showCreateTicketModal, setShowCreateTicketModal] = useState(false);
   // Removed unused statCards state
 
   useEffect(() => {
@@ -150,34 +197,78 @@ export default function Home() {
     return modules.filter((m) => m.name.toLowerCase().includes(q));
   }, [modules, search]);
 
+  const getModuleRouteId = useCallback((module) => {
+    if (!module) return "";
+    return String(module.id ?? module._id ?? "");
+  }, []);
+
   const handleOpenModule = (moduleId) => {
-    // Special handling for DocSign module - navigate to main module
-    const module = modules.find((m) => String(m.id) === String(moduleId));
-    if (
-      module &&
-      (module.componentName === "DocSign" || module.name === "DocSign")
-    ) {
-      navigate("/home/9");
-    } else {
-      navigate(`/home/${moduleId}`);
-    }
+    navigate(`/home/${moduleId}`);
   };
 
   // Memoize module component to prevent remount on parent re-render
-  const mid = id ? parseInt(id, 10) : null;
+  const moduleRouteId = id ? String(id) : "";
   const found = useMemo(() => {
-    return mid !== null
-      ? (modules || []).find((m) => String(m.id) === String(mid))
-      : null;
-  }, [mid, modules]);
+    if (!moduleRouteId) return null;
+
+    return (
+      (modules || []).find((m) => getModuleRouteId(m) === moduleRouteId) || null
+    );
+  }, [moduleRouteId, modules, getModuleRouteId]);
 
   const ModuleComp = useMemo(() => {
-    return found ? loadModuleComponent(found.componentName) : null;
+    if (!found) return null;
+    return loadModuleComponent(found.componentName || found.name);
   }, [found]);
+
+  const requestedModuleName = useMemo(() => {
+    if (found?.name) return found.name;
+
+    const matchedModule = (modules || []).find(
+      (m) => getModuleRouteId(m) === moduleRouteId,
+    );
+    return matchedModule?.name || "Module";
+  }, [found, moduleRouteId, modules, getModuleRouteId]);
+
+  // Auto-retry fetching modules when server comes back online
+  useEffect(() => {
+    if (!error || !id) return;
+    const interval = setInterval(async () => {
+      try {
+        const modsRes = await apiService.get("/api/modules");
+        const mods = modsRes || [];
+        if (mods.length > 0) {
+          setModules(mods);
+          setError(null);
+          setLoading(false);
+        }
+      } catch {
+        // Still offline, keep retrying
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [error, id]);
 
   // ===== MODULE DETAIL VIEW =====
   if (id) {
-    // Module not found
+    // Still loading or server error — show spinner instead of "not found"
+    if (loading || (error && modules.length === 0)) {
+      return (
+        <div className="min-h-screen flex flex-col">
+          <Navbar user={user} />
+          <div className="flex-1 relative">
+            <ModuleLoadingState
+              moduleName={requestedModuleName}
+              subtitle={
+                error ? "Waiting for server connection..." : "Please wait"
+              }
+            />
+          </div>
+        </div>
+      );
+    }
+
+    // Module genuinely not found (modules loaded but ID doesn't match)
     if (!found) {
       return (
         <div className="min-h-screen flex flex-col">
@@ -234,45 +325,14 @@ export default function Home() {
         <div className="min-h-screen flex flex-col">
           <Navbar user={user} />
           <div className="flex-1">
-            <ModuleErrorBoundary
-              fallback={
-                <div className="flex-1 flex items-center justify-center px-4 py-10">
-                  <div className="text-center max-w-md">
-                    <h3 className="text-xl font-bold mb-2 text-[#111418]">
-                      ⚠️ Module Not Available
-                    </h3>
-                    <p className="text-sm text-[#617589] mb-4">
-                      The <strong>{found.name}</strong> module could not be
-                      loaded. This may be because the component file is missing
-                      or there's a build issue.
-                    </p>
-                    <div className="flex gap-3 justify-center">
-                      <button
-                        className="inline-flex items-center gap-1 px-4 py-2 text-sm font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
-                        onClick={() => window.location.reload()}
-                      >
-                        <i className="fa-solid fa-rotate-right text-base"></i>
-                        Try Again
-                      </button>
-                      <button
-                        className="inline-flex items-center gap-1 px-4 py-2 text-sm font-semibold rounded-md border border-blue-600 text-blue-700 hover:bg-blue-50"
-                        onClick={() => navigate("/home")}
-                      >
-                        <i className="fa-solid fa-home text-base"></i>
-                        Back to Home
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              }
-            >
+            <ModuleErrorBoundary moduleName={found.name}>
               <Suspense
                 key={id}
-                fallback={
-                  <div className="p-4 text-center">Loading module...</div>
-                }
+                fallback={<ModuleLoadingState moduleName={found.name} />}
               >
-                <ModuleComp />
+                <ModuleEntryGate moduleId={id} moduleName={found.name}>
+                  <ModuleComp />
+                </ModuleEntryGate>
               </Suspense>
             </ModuleErrorBoundary>
           </div>
@@ -281,24 +341,18 @@ export default function Home() {
     }
 
     // Module not available
+    console.warn(
+      `Module component could not be resolved for: ${found?.name || "Unknown"}`,
+      found,
+    );
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar user={user} />
-        <div className="flex-1 flex items-center justify-center px-4 py-10">
-          <div className="inline-block rounded-md border border-yellow-300 bg-yellow-50 text-yellow-800 px-6 py-4 text-center">
-            <h3 className="text-lg font-bold mb-2">⚠️ Module Not Available</h3>
-            <p className="text-sm mb-3 text-[#617589]">
-              The <strong>{found.name}</strong> module is currently under
-              development.
-            </p>
-            <button
-              className="inline-flex items-center gap-1 px-4 py-2 text-sm font-semibold rounded-md border border-blue-600 text-blue-700 hover:bg-blue-50"
-              onClick={() => navigate("/home")}
-            >
-              <i className="fa-solid fa-home text-base"></i>
-              Back to Home
-            </button>
-          </div>
+        <div className="flex-1 relative">
+          <ModuleLoadingState
+            moduleName={found.name}
+            subtitle="Loading module..."
+          />
         </div>
       </div>
     );
@@ -328,7 +382,7 @@ export default function Home() {
             />
           </div>
           <h1 className="text-3xl md:text-5xl font-black text-[#111418] mb-4 tracking-tight">
-            Welcome back{user?.firstName ? `, ${user.firstName}` : ""}
+            Welcome{user?.firstName ? `, ${user.firstName}` : ""}
           </h1>
           <p className="text-lg text-[#617589]">
             Select a module to launch your workspace.
@@ -336,14 +390,14 @@ export default function Home() {
         </div>
 
         {/* Modules Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 w-full max-w-6xl">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 w-full max-w-6xl rounded-xl border border-[#dbe0e6] p-6 bg-white shadow-sm">
           {loading &&
             Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={i}
-                className="relative flex flex-col items-center p-8 bg-white rounded-2xl border border-[#dbe0e6] shadow-sm h-[260px]"
+                className="relative flex flex-col items-center p-8 bg-transparent rounded-2xl border border-[#dbe0e6] shadow-sm h-[260px]"
               >
-                <div className="size-24 rounded-2xl bg-gray-100 mb-6" />
+                <div className="size-24 rounded-full bg-gray-100 mb-6" />
                 <div className="h-4 w-40 bg-gray-200 rounded-full mb-2" />
                 <div className="h-3 w-24 bg-gray-200 rounded-full" />
               </div>
@@ -391,15 +445,26 @@ export default function Home() {
                 }[icon.color] ||
                 "from-gray-50 to-gray-100 text-gray-600 border-gray-100";
 
+              const canAccess = hasModuleAccess(m.name);
+
               return (
                 <button
-                  key={m.id}
-                  onClick={() => handleOpenModule(m.id)}
+                  key={getModuleRouteId(m) || m.name}
+                  onClick={() => handleOpenModule(getModuleRouteId(m))}
                   aria-label={`Open ${m.name} module`}
-                  className="group relative flex flex-col items-center p-8 bg-white rounded-2xl border border-[#dbe0e6] shadow-sm h-[260px] hover:shadow-xl transition-shadow"
+                  className={`group relative flex flex-col items-center p-2 bg-transparent rounded-2xl border border-[#dbe0e6] shadow-sm h-[200px] transition-shadow ${canAccess
+                      ? "hover:shadow-xl"
+                      : "opacity-50 cursor-not-allowed grayscale"
+                    }`}
                 >
+                  {/* Lock badge for denied modules */}
+                  {!canAccess && (
+                    <span className="absolute top-2 right-2 bg-gray-200 text-gray-500 rounded-full w-6 h-6 flex items-center justify-center z-10">
+                      <i className="fa-solid fa-lock text-xs"></i>
+                    </span>
+                  )}
                   <div
-                    className={`size-24 rounded-2xl bg-gradient-to-br ${colorClass} flex items-center justify-center mb-6 shadow-sm border`}
+                    className={`size-20 bg-gradient-to-br ${colorClass} flex items-center justify-center mb-6 shadow-sm border rounded-full border-transparent group-hover:border-current transition-colors`}
                   >
                     <i className={`fa-solid ${icon.icon} text-5xl p-3`}></i>
                   </div>
@@ -407,10 +472,15 @@ export default function Home() {
                     {m.name}
                   </h3>
                   <p className="text-sm text-[#617589] text-center">
-                    Click to access this module
+                    {/* Click to access this module */}
                   </p>
-                  <div className="mt-2 py-1 px-3 bg-blue-50 text-blue-700 text-xs font-semibold rounded-full">
-                    Explore
+                  <div
+                    className={`mt-4 py-1 px-3 text-xs font-semibold rounded-full ${canAccess
+                        ? "bg-blue-50 text-blue-700"
+                        : "bg-gray-100 text-gray-400"
+                      }`}
+                  >
+                    {canAccess ? "Explore" : "No Access"}
                   </div>
                 </button>
               );
@@ -419,6 +489,29 @@ export default function Home() {
       </main>
 
       <Footer variant="default" company="Ladeil Innovataion Ltd" />
+
+      <button
+        type="button"
+        onClick={() => setShowCreateTicketModal(true)}
+        aria-label="Create maintenance ticket"
+        title="Create maintenance ticket"
+        className="fixed bottom-6 right-6 z-40 flex size-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg shadow-blue-900/25 transition hover:scale-105 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-300"
+      >
+        <i className="fa-solid fa-plus text-xl" aria-hidden="true"></i>
+      </button>
+
+      {showCreateTicketModal && (
+        <CreateTicketModal
+          onClose={() => setShowCreateTicketModal(false)}
+          onSuccess={() => setShowCreateTicketModal(false)}
+        />
+      )}
+
+      {/* Mandatory Password Change Modal for Temporary Password Logins */}
+      <ChangePasswordModal
+        isOpen={!!user?.mustChangePassword}
+        onSuccess={() => window.location.reload()}
+      />
     </div>
   );
 }

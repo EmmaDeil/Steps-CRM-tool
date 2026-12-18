@@ -1,9 +1,11 @@
-import { createContext, useState, useEffect, useCallback } from "react";
+import { createContext, useState, useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import apiService from "../services/api";
 import { toast } from "react-hot-toast";
 
 const AuthContext = createContext(null);
+
+const ACTIVITY_WRITE_INTERVAL_MS = 15000;
 
 // Session configuration
 const SESSION_CONFIG = {
@@ -21,16 +23,28 @@ export const AuthProvider = ({ children }) => {
     }
   });
   const [loading, setLoading] = useState(true);
+<<<<<<< HEAD
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [sessionConfig, setSessionConfig] = useState(SESSION_CONFIG);
+=======
+  const [isAuthenticated, setIsAuthenticated] = useState(
+    !!localStorage.getItem("authToken"),
+  );
+  const [_sessionConfig, setSessionConfig] = useState(SESSION_CONFIG);
+  const lastActivityWriteRef = useRef(0);
+>>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
 
   // Update last activity timestamp
   const updateActivity = useCallback(() => {
-    if (isAuthenticated) {
-      const now = Date.now();
-      setSessionConfig((prev) => ({ ...prev, lastActivity: now }));
-      localStorage.setItem("lastActivity", now.toString());
-    }
+    if (!isAuthenticated) return;
+
+    const now = Date.now();
+    const elapsed = now - lastActivityWriteRef.current;
+    if (elapsed < ACTIVITY_WRITE_INTERVAL_MS) return;
+
+    lastActivityWriteRef.current = now;
+    setSessionConfig((prev) => ({ ...prev, lastActivity: now }));
+    localStorage.setItem("lastActivity", now.toString());
   }, [isAuthenticated]);
 
   // Track user activity to maintain session
@@ -38,7 +52,7 @@ export const AuthProvider = ({ children }) => {
     if (isAuthenticated) {
       const events = ["mousedown", "keydown", "scroll", "touchstart"];
       events.forEach((event) => {
-        document.addEventListener(event, updateActivity);
+        document.addEventListener(event, updateActivity, { passive: true });
       });
 
       return () => {
@@ -54,6 +68,36 @@ export const AuthProvider = ({ children }) => {
     checkAuth();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Re-fetch user permissions every 60 seconds so Admin-granted/revoked access
+  // takes effect without requiring the user to re-login.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    const permissionsInterval = setInterval(async () => {
+      try {
+        const response = await apiService.get("/api/auth/verify");
+        if (response.success && response.data?.user) {
+          // Only update the user object — don't touch token or other session state
+          setUser((prev) => ({
+            ...prev,
+            ...response.data.user,
+          }));
+        }
+      } catch (error) {
+        // If the server explicitly rejected the token (401) or deactivated the account (403), log out immediately
+        if (error.response?.status === 401 || error.response?.status === 403) {
+          setUser(null);
+          setIsAuthenticated(false);
+          localStorage.removeItem("authToken");
+          localStorage.removeItem("authUser");
+        }
+        // Otherwise, silently ignore network blips
+      }
+    }, 60000); // every 60 seconds
+
+    return () => clearInterval(permissionsInterval);
+  }, [isAuthenticated]);
 
   const checkAuth = async () => {
     try {
@@ -76,9 +120,12 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem("authUser");
       }
     } catch (error) {
-      // Only clear auth on explicit server rejection, not network errors
-      if (error.response?.status === 401) {
-        console.error("Auth check failed - unauthorized:", error);
+      // Clear auth on explicit server rejection (401) or deactivated account (403)
+      if (error.response?.status === 401 || error.response?.status === 403) {
+        console.error(
+          "Auth check failed - unauthorized or deactivated:",
+          error,
+        );
         setUser(null);
         setIsAuthenticated(false);
         localStorage.removeItem("authUser");
@@ -98,7 +145,33 @@ export const AuthProvider = ({ children }) => {
         password,
       });
       if (response && response.success) {
+<<<<<<< HEAD
         // Authentication uses an HTTP-only secure cookie set by the server
+=======
+        // Check if MFA verification is needed
+        if (response.mfaRequired) {
+          return {
+            success: true,
+            mfaRequired: true,
+            mfaPendingToken: response.data.mfaPendingToken,
+          };
+        }
+
+        // Check if MFA setup is required by org policy
+        if (response.mfaSetupRequired) {
+          localStorage.setItem("authToken", response.data.token);
+          localStorage.setItem("authUser", JSON.stringify(response.data.user));
+          localStorage.setItem("rememberMe", rememberMe.toString());
+          setUser(response.data.user);
+          setIsAuthenticated(true);
+          setSessionConfig((prev) => ({ ...prev, rememberMe }));
+          updateActivity();
+          return { success: true, mfaSetupRequired: true };
+        }
+
+        // Normal login — store token
+        localStorage.setItem("authToken", response.data.token);
+>>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
         localStorage.setItem("authUser", JSON.stringify(response.data.user));
         localStorage.setItem("rememberMe", rememberMe.toString());
 
@@ -116,6 +189,40 @@ export const AuthProvider = ({ children }) => {
       return {
         success: false,
         error: serverMsg || error.message || "Login failed",
+      };
+    }
+  };
+
+  const verifyMfa = async (mfaPendingToken, code, rememberMe = false) => {
+    try {
+      const response = await apiService.post("/api/auth/mfa-verify", {
+        mfaPendingToken,
+        code,
+      });
+      if (response && response.success) {
+        localStorage.setItem("authToken", response.data.token);
+        localStorage.setItem("authUser", JSON.stringify(response.data.user));
+        localStorage.setItem("rememberMe", rememberMe.toString());
+        setUser(response.data.user);
+        setIsAuthenticated(true);
+        setSessionConfig((prev) => ({ ...prev, rememberMe }));
+        updateActivity();
+        return {
+          success: true,
+          usedBackupCode: response.usedBackupCode,
+          remainingBackupCodes: response.remainingBackupCodes,
+        };
+      }
+      return {
+        success: false,
+        error: response?.error || "MFA verification failed",
+      };
+    } catch (error) {
+      console.error("MFA verify error:", error);
+      const serverMsg = error.serverData?.error || error.serverData?.message;
+      return {
+        success: false,
+        error: serverMsg || error.message || "MFA verification failed",
       };
     }
   };
@@ -139,16 +246,8 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const logout = async (skipConfirmation = false) => {
+  const logout = async (_skipConfirmation = false) => {
     try {
-      // Optional: Add confirmation for explicit logout
-      if (!skipConfirmation && sessionConfig.rememberMe) {
-        const confirmed = window.confirm(
-          "Are you sure you want to logout? You will need to login again."
-        );
-        if (!confirmed) return { cancelled: true };
-      }
-
       // Notify backend of logout
       await apiService.post("/api/auth/logout");
 
@@ -209,8 +308,8 @@ export const AuthProvider = ({ children }) => {
     user,
     loading,
     isAuthenticated,
-    sessionConfig,
     login,
+    verifyMfa,
     signup,
     logout,
     forceLogout,

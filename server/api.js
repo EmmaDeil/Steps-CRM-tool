@@ -6,6 +6,9 @@ const LeaveAllocation = require('./models/LeaveAllocation');
 const LeaveRequest = require('./models/LeaveRequest');
 const TravelRequest = require('./models/TravelRequest');
 const UserModel = require('./models/User');
+const EmployeeModel = require('./models/Employee');
+const mongoose = require('mongoose');
+const { buildApprovalChain } = require('./utils/approvalRuleHelper');
 
 async function getModules() {
   return ModuleModel.find().sort({ id: 1 }).lean();
@@ -56,18 +59,61 @@ async function getLeaveAllocations(query = {}) {
 }
 
 async function createLeaveAllocation(data) {
+  const employeeId = String(data.employeeId || '').trim();
+  const managerId = String(data.managerId || '').trim();
+  const parsedYear = Number.parseInt(data.year, 10);
+  const year = Number.isNaN(parsedYear) ? new Date().getFullYear() : parsedYear;
+
+  if (!employeeId) throw new Error('employeeId is required');
+  if (!managerId) throw new Error('managerId is required');
+
+  const buildEmployeeLookupQuery = (id) => {
+    const query = [{ employeeId: id }];
+    if (mongoose.isValidObjectId(id)) {
+      query.unshift({ _id: id });
+    }
+    return { $or: query };
+  };
+
+  const [employee, manager] = await Promise.all([
+    EmployeeModel.findOne(buildEmployeeLookupQuery(employeeId)).lean(),
+    EmployeeModel.findOne(buildEmployeeLookupQuery(managerId)).lean(),
+  ]);
+
+  const payload = {
+    ...data,
+    employeeId,
+    managerId,
+    year,
+    employeeName:
+      String(data.employeeName || '').trim() ||
+      [employee?.firstName, employee?.lastName].filter(Boolean).join(' ').trim() ||
+      employee?.name ||
+      '',
+    managerName:
+      String(data.managerName || '').trim() ||
+      [manager?.firstName, manager?.lastName].filter(Boolean).join(' ').trim() ||
+      manager?.name ||
+      '',
+    managerEmail: String(data.managerEmail || '').trim() || manager?.email || '',
+    updatedAt: new Date(),
+  };
+
+  if (!payload.employeeName) throw new Error('employeeName is required');
+  if (!payload.managerName) throw new Error('managerName is required');
+
   // Update existing if same employee and year, else create new
   const existing = await LeaveAllocation.findOne({ 
-    employeeId: data.employeeId, 
-    year: data.year 
+    employeeId: payload.employeeId,
+    year: payload.year,
   });
   
   if (existing) {
-    Object.assign(existing, data, { updatedAt: new Date() });
+    Object.assign(existing, payload);
     return existing.save();
   }
   
-  return LeaveAllocation.create(data);
+  return LeaveAllocation.create(payload);
 }
 
 async function updateLeaveUsage(employeeId, year, leaveType, daysUsed) {
@@ -86,7 +132,31 @@ async function getLeaveRequests(query = {}) {
 }
 
 async function createLeaveRequest(data) {
-  return LeaveRequest.create(data);
+  const requestData = { ...data };
+  
+  // Calculate duration for rule matching
+  const duration = requestData.days || 1;
+  requestData.duration = duration;
+  
+  // Try to build approval chain from rules
+  const approvalInfo = await buildApprovalChain('Leave Requests', requestData);
+  
+  // If rule-based approval is available, use it
+  if (approvalInfo.usesRuleBasedApproval && approvalInfo.approvalChain.length > 0) {
+    requestData.usesRuleBasedApproval = true;
+    requestData.approvalRuleId = approvalInfo.rule._id;
+    requestData.approvalChain = approvalInfo.approvalChain;
+    requestData.currentApprovalLevel = 1;
+    requestData.status = 'pending_manager';
+    
+    // Get first approver from chain
+    const firstApprover = approvalInfo.approvalChain[0];
+    requestData.managerId = firstApprover.approverId;
+    requestData.managerName = firstApprover.approverName;
+    requestData.managerEmail = firstApprover.approverEmail;
+  }
+  
+  return LeaveRequest.create(requestData);
 }
 
 async function updateLeaveRequestStatus(id, status, comments, approverType) {
@@ -130,7 +200,33 @@ async function getTravelRequests(query = {}) {
 }
 
 async function createTravelRequest(data) {
-  return TravelRequest.create(data);
+  const requestData = { ...data };
+  
+  // Calculate duration for rule matching
+  const fromDate = new Date(requestData.fromDate);
+  const toDate = new Date(requestData.toDate);
+  const duration = Math.ceil((toDate - fromDate) / (1000 * 60 * 60 * 24)) + 1;
+  requestData.duration = duration;
+  
+  // Try to build approval chain from rules
+  const approvalInfo = await buildApprovalChain('Travel Requests', requestData);
+  
+  // If rule-based approval is available, use it
+  if (approvalInfo.usesRuleBasedApproval && approvalInfo.approvalChain.length > 0) {
+    requestData.usesRuleBasedApproval = true;
+    requestData.approvalRuleId = approvalInfo.rule._id;
+    requestData.approvalChain = approvalInfo.approvalChain;
+    requestData.currentApprovalLevel = 1;
+    requestData.status = 'pending_manager';
+    
+    // Get first approver from chain
+    const firstApprover = approvalInfo.approvalChain[0];
+    requestData.managerId = firstApprover.approverId;
+    requestData.managerName = firstApprover.approverName;
+    requestData.managerEmail = firstApprover.approverEmail;
+  }
+  
+  return TravelRequest.create(requestData);
 }
 
 async function updateTravelRequestStatus(id, status, comments, approverType) {

@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
 import webSocketService from "../../services/websocket";
+import AuditLogDetail from "../common/AuditLogDetail";
 
 const SecuritySettings = () => {
   // eslint-disable-next-line no-unused-vars
@@ -85,15 +86,21 @@ const SecuritySettings = () => {
   const [activeSessions, setActiveSessions] = useState([]);
   const [analyticsData, setAnalyticsData] = useState(null);
 
+  const unwrapResponse = (response) => response?.data ?? response;
+
   // Fetch security settings
   const fetchSecuritySettings = useCallback(async () => {
     setSettingsLoading(true);
     try {
       const response = await apiService.get("/api/security/settings");
-      if (response.data) {
-        setPasswordPolicy(response.data.passwordPolicy);
-        setMfaSettings(response.data.mfaSettings);
-        setSessionControl(response.data.sessionControl);
+      const data = unwrapResponse(response);
+      if (data) {
+        setPasswordPolicy((prev) => data.passwordPolicy || prev);
+        setMfaSettings((prev) => data.mfaSettings || prev);
+        setSessionControl((prev) => ({
+          ...prev,
+          ...(data.sessionControl || {}),
+        }));
       }
     } catch (error) {
       console.error("Error fetching security settings:", error);
@@ -107,9 +114,8 @@ const SecuritySettings = () => {
   const fetchNotificationRules = useCallback(async () => {
     try {
       const response = await apiService.get("/api/security/notification-rules");
-      if (response.data) {
-        setNotificationRules(response.data.rules || []);
-      }
+      const data = unwrapResponse(response);
+      setNotificationRules(data?.rules || []);
     } catch (error) {
       console.error("Error fetching notification rules:", error);
     }
@@ -119,9 +125,8 @@ const SecuritySettings = () => {
   const fetchSettingsHistory = useCallback(async () => {
     try {
       const response = await apiService.get("/api/security/settings-history");
-      if (response.data) {
-        setSettingsHistory(response.data.history || []);
-      }
+      const data = unwrapResponse(response);
+      setSettingsHistory(data?.history || []);
     } catch (error) {
       console.error("Error fetching settings history:", error);
     }
@@ -131,9 +136,8 @@ const SecuritySettings = () => {
   const fetchActiveSessions = useCallback(async () => {
     try {
       const response = await apiService.get("/api/security/active-sessions");
-      if (response.data) {
-        setActiveSessions(response.data.sessions || []);
-      }
+      const data = unwrapResponse(response);
+      setActiveSessions(data?.sessions || []);
     } catch (error) {
       console.error("Error fetching active sessions:", error);
       toast.error("Failed to load active sessions");
@@ -144,9 +148,8 @@ const SecuritySettings = () => {
   const fetchAnalytics = useCallback(async () => {
     try {
       const response = await apiService.get("/api/security/analytics");
-      if (response.data) {
-        setAnalyticsData(response.data);
-      }
+      const data = unwrapResponse(response);
+      setAnalyticsData(data || null);
     } catch (error) {
       console.error("Error fetching analytics:", error);
       toast.error("Failed to load analytics data");
@@ -157,10 +160,11 @@ const SecuritySettings = () => {
   const fetchActiveUsers = useCallback(async () => {
     try {
       const response = await apiService.get("/api/security/active-users");
-      if (response.data) {
+      const data = unwrapResponse(response);
+      if (data) {
         setSessionControl((prev) => ({
           ...prev,
-          activeUsers: response.data.count,
+          activeUsers: data.count,
         }));
       }
     } catch (error) {
@@ -228,7 +232,7 @@ const SecuritySettings = () => {
               startDate = new Date(yesterday.setHours(0, 0, 0, 0));
               params.append(
                 "endDate",
-                new Date(yesterday.setHours(23, 59, 59, 999)).toISOString()
+                new Date(yesterday.setHours(23, 59, 59, 999)).toISOString(),
               );
               break;
             }
@@ -260,12 +264,13 @@ const SecuritySettings = () => {
       }
 
       const response = await apiService.get(
-        `/api/audit-logs?${params.toString()}`
+        `/api/audit-logs?${params.toString()}`,
       );
-      if (response) {
-        setActivityLogs(response.logs || []);
-        if (response.pagination) {
-          setPagination(response.pagination);
+      const data = unwrapResponse(response);
+      if (data) {
+        setActivityLogs(data.logs || []);
+        if (data.pagination) {
+          setPagination(data.pagination);
         }
       }
     } catch (error) {
@@ -329,7 +334,7 @@ const SecuritySettings = () => {
         // Show toast notification for important events
         if (newLog.status === "Failed" || newLog.action === "Access Denied") {
           toast.error(
-            `Security Alert: ${newLog.action} - ${newLog.actor.userName}`
+            `Security Alert: ${newLog.action} - ${newLog.actor.userName}`,
           );
         }
       });
@@ -405,12 +410,11 @@ const SecuritySettings = () => {
       if (statusFilter && statusFilter !== "All Statuses")
         params.append("status", statusFilter);
 
-      const response = await fetch(
-        `${
-          apiService.defaults.baseURL
-        }/api/audit-logs/export?${params.toString()}`
+      const response = await apiService.get(
+        `/api/audit-logs/export?${params.toString()}`,
+        { responseType: "blob" },
       );
-      const blob = await response.blob();
+      const blob = unwrapResponse(response);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -462,15 +466,12 @@ const SecuritySettings = () => {
     }
 
     try {
-      const response = await fetch(
-        `${apiService.defaults.baseURL}/api/audit-logs/export`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ logIds: selectedLogs }),
-        }
+      const response = await apiService.post(
+        "/api/audit-logs/export",
+        { logIds: selectedLogs },
+        { responseType: "blob" },
       );
-      const blob = await response.blob();
+      const blob = unwrapResponse(response);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -542,7 +543,7 @@ const SecuritySettings = () => {
   const handlePanicLogout = async () => {
     if (
       !window.confirm(
-        "Are you sure you want to log out ALL users? This action cannot be undone."
+        "Are you sure you want to log out ALL users? This action cannot be undone.",
       )
     ) {
       return;
@@ -563,9 +564,10 @@ const SecuritySettings = () => {
     try {
       const response = await apiService.post(
         "/api/security/notification-rules",
-        rule
+        rule,
       );
-      setNotificationRules((prev) => [...prev, response.data.rule]);
+      const data = unwrapResponse(response);
+      setNotificationRules((prev) => [...prev, data.rule]);
       toast.success("Notification rule added");
     } catch (error) {
       console.error("Error adding notification rule:", error);
@@ -578,7 +580,7 @@ const SecuritySettings = () => {
     try {
       await apiService.delete(`/api/security/notification-rules/${ruleId}`);
       setNotificationRules((prev) =>
-        prev.filter((rule) => rule._id !== ruleId)
+        prev.filter((rule) => rule._id !== ruleId),
       );
       toast.success("Notification rule deleted");
     } catch (error) {
@@ -625,7 +627,7 @@ const SecuritySettings = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="w-full min-h-screen bg-gray-50 px-1">
       <Breadcrumb
         items={[
           { label: "Home", href: "/home", icon: "fa-house" },
@@ -772,6 +774,13 @@ const SecuritySettings = () => {
                   >
                     Manage Providers
                   </button>
+                  <button
+                    onClick={() => setShow2FAWizard(true)}
+                    className="w-full mt-2 px-4 py-2 bg-blue-600 text-white hover:bg-blue-700 rounded-lg font-medium transition-colors text-sm"
+                  >
+                    <i className="fa-solid fa-shield-halved mr-2"></i>Setup My
+                    2FA
+                  </button>
                 </div>
               </div>
 
@@ -810,17 +819,29 @@ const SecuritySettings = () => {
                     </div>
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-gray-600">Active Users</span>
-                      <span className="font-semibold text-gray-900">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-green-700 bg-green-50 px-2 py-0.5 rounded-full text-xs">
+                        <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse"></span>
                         {sessionControl.activeUsers} Online
                       </span>
                     </div>
                   </div>
 
                   <button
-                    onClick={() => setShowSessionModal(true)}
-                    className="w-full mt-4 px-4 py-2 text-blue-600 hover:bg-blue-50 rounded-lg font-medium transition-colors text-sm"
+                    onClick={() => {
+                      setShowSessionManagement(true);
+                      fetchActiveSessions();
+                    }}
+                    className="w-full mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors text-sm flex items-center justify-center gap-2"
                   >
+                    <i className="fa-solid fa-users"></i>
                     View Active Sessions
+                  </button>
+                  <button
+                    onClick={() => setShowSessionModal(true)}
+                    className="w-full mt-2 px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg font-medium transition-colors text-sm border border-gray-200"
+                  >
+                    <i className="fa-solid fa-gear mr-1"></i>
+                    Configure Settings
                   </button>
                 </div>
               </div>
@@ -1151,7 +1172,7 @@ const SecuritySettings = () => {
                       <td className="px-6 py-4">
                         <span
                           className={`text-sm font-medium ${getActionColor(
-                            log.actionColor
+                            log.actionColor,
                           )}`}
                         >
                           {log.action}
@@ -1170,7 +1191,7 @@ const SecuritySettings = () => {
                       <td className="px-6 py-4">
                         <span
                           className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${getStatusColor(
-                            log.status
+                            log.status,
                           )}`}
                         >
                           <i
@@ -1278,7 +1299,7 @@ const SecuritySettings = () => {
 
       {/* Log Details Modal */}
       {showLogDetailsModal && selectedLog && (
-        <LogDetailsModal
+        <AuditLogDetail
           log={selectedLog}
           onClose={() => setShowLogDetailsModal(false)}
         />
@@ -1360,10 +1381,11 @@ const SecuritySettings = () => {
 
               const response = await apiService.get(
                 `/api/audit-logs/export/${format}?${params.toString()}`,
-                { responseType: "blob" }
+                { responseType: "blob" },
               );
 
-              const blob = new Blob([response.data]);
+              const payload = response?.data ?? response;
+              const blob = new Blob([payload]);
               const url = window.URL.createObjectURL(blob);
               const link = document.createElement("a");
               link.href = url;
@@ -1397,14 +1419,15 @@ const SecuritySettings = () => {
                 "/api/security/compliance-report",
                 {
                   type: reportType,
-                }
+                },
               );
+              const payload = response?.data ?? response;
 
               toast.dismiss();
               toast.success("Compliance report generated successfully");
 
               // Download the report
-              const blob = new Blob([JSON.stringify(response.data, null, 2)]);
+              const blob = new Blob([JSON.stringify(payload, null, 2)]);
               const url = window.URL.createObjectURL(blob);
               const link = document.createElement("a");
               link.href = url;
@@ -1431,15 +1454,9 @@ const SecuritySettings = () => {
         <TwoFAWizardModal
           isOpen={show2FAWizard}
           onClose={() => setShow2FAWizard(false)}
-          onComplete={async (config) => {
-            try {
-              await apiService.post("/api/security/2fa-setup", config);
-              toast.success("2FA setup completed successfully");
-              setShow2FAWizard(false);
-            } catch (error) {
-              console.error("Error setting up 2FA:", error);
-              toast.error("Failed to setup 2FA");
-            }
+          onComplete={() => {
+            toast.success("2FA setup completed successfully");
+            setShow2FAWizard(false);
           }}
         />
       )}
@@ -1450,9 +1467,22 @@ const SecuritySettings = () => {
 // Password Policy Modal Component
 const PasswordPolicyModal = ({ passwordPolicy, onClose, onSave }) => {
   const [formData, setFormData] = useState(passwordPolicy);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const handleSave = () => {
-    onSave(formData);
+  const isDirty =
+    formData.enabled !== passwordPolicy.enabled ||
+    formData.minLength !== passwordPolicy.minLength ||
+    formData.specialChars !== passwordPolicy.specialChars ||
+    formData.expiry !== passwordPolicy.expiry;
+
+  const handleSave = async () => {
+    if (!isDirty || isSaving) return;
+    setIsSaving(true);
+    try {
+      await onSave(formData);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -1551,15 +1581,20 @@ const PasswordPolicyModal = ({ passwordPolicy, onClose, onSave }) => {
         <div className="p-6 bg-gray-50 border-t border-gray-200 flex justify-end gap-3">
           <button
             onClick={onClose}
-            className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 font-medium"
+            disabled={isSaving}
+            className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Cancel
           </button>
           <button
             onClick={handleSave}
-            className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium"
+            disabled={!isDirty || isSaving}
+            className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
-            Save Changes
+            {isSaving && (
+              <i className="fa-solid fa-circle-notch fa-spin text-sm"></i>
+            )}
+            {isSaving ? "Saving..." : "Save Changes"}
           </button>
         </div>
       </div>
@@ -1570,6 +1605,92 @@ const PasswordPolicyModal = ({ passwordPolicy, onClose, onSave }) => {
 // MFA Settings Modal Component
 const MFASettingsModal = ({ mfaSettings, onClose, onSave }) => {
   const [formData, setFormData] = useState(mfaSettings);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Test OTP state
+  const [showTestOTP, setShowTestOTP] = useState(false);
+  const [testOTPSent, setTestOTPSent] = useState(false);
+  const [testOTPCode, setTestOTPCode] = useState("");
+  const [testMaskedTarget, setTestMaskedTarget] = useState("");
+  const [isSendingTest, setIsSendingTest] = useState(false);
+  const [isVerifyingTest, setIsVerifyingTest] = useState(false);
+
+  const isDirty =
+    formData.enabled !== mfaSettings.enabled ||
+    formData.method !== mfaSettings.method ||
+    formData.enforcement !== mfaSettings.enforcement ||
+    formData.gracePeriod !== mfaSettings.gracePeriod;
+
+  const isOTPMethod = formData.method === "Email" || formData.method === "SMS";
+
+  const methodInfoMap = {
+    Email: {
+      icon: "fa-envelope",
+      color: "blue",
+      message:
+        "A 6-digit code will be sent to each user's registered email address when they log in.",
+    },
+    SMS: {
+      icon: "fa-mobile-screen",
+      color: "green",
+      message:
+        "A 6-digit code will be sent via SMS to each user's registered phone number when they log in.",
+    },
+    "Authenticator App": {
+      icon: "fa-key",
+      color: "purple",
+      message:
+        "TOTP-based authenticator apps (Google Authenticator, Authy, etc.) are supported.",
+    },
+  };
+
+  const currentInfo =
+    methodInfoMap[formData.method] || methodInfoMap["Authenticator App"];
+
+  const handleSave = async () => {
+    if (!isDirty || isSaving) return;
+    setIsSaving(true);
+    try {
+      await onSave(formData);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSendTestOTP = async () => {
+    setIsSendingTest(true);
+    setTestOTPSent(false);
+    setTestOTPCode("");
+    try {
+      const response = await apiService.post("/api/mfa/send-otp", {});
+      const payload = response?.data ?? response;
+      setTestMaskedTarget(payload.maskedTarget || "");
+      setTestOTPSent(true);
+      toast.success(`OTP sent to ${payload.maskedTarget}`);
+    } catch (error) {
+      const msg = error?.response?.data?.message || "Failed to send test OTP";
+      toast.error(msg);
+    } finally {
+      setIsSendingTest(false);
+    }
+  };
+
+  const handleVerifyTestOTP = async () => {
+    if (!testOTPCode.trim()) return;
+    setIsVerifyingTest(true);
+    try {
+      await apiService.post("/api/mfa/verify-otp", { code: testOTPCode });
+      toast.success("✅ OTP verified successfully! Delivery is working.");
+      setTestOTPSent(false);
+      setTestOTPCode("");
+      setShowTestOTP(false);
+    } catch (error) {
+      const msg = error?.response?.data?.message || "OTP verification failed";
+      toast.error(msg);
+    } finally {
+      setIsVerifyingTest(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -1589,6 +1710,7 @@ const MFASettingsModal = ({ mfaSettings, onClose, onSave }) => {
         </div>
 
         <div className="p-6 space-y-6">
+          {/* Enable toggle */}
           <div>
             <label className="flex items-center gap-3 mb-4">
               <input
@@ -1605,6 +1727,7 @@ const MFASettingsModal = ({ mfaSettings, onClose, onSave }) => {
             </label>
           </div>
 
+          {/* Authentication Method */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Authentication Method
@@ -1616,13 +1739,142 @@ const MFASettingsModal = ({ mfaSettings, onClose, onSave }) => {
               }
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              <option>Authenticator App</option>
-              <option>SMS</option>
-              <option>Email</option>
-              <option>Hardware Token</option>
+              <option value="Authenticator App">Authenticator App</option>
+              <option value="Email">Email OTP</option>
+              <option value="SMS">SMS OTP</option>
             </select>
+
+            {/* Info banner */}
+            <div
+              className={`mt-3 flex items-start gap-3 p-3 rounded-lg ${
+                currentInfo.color === "blue"
+                  ? "bg-blue-50 border border-blue-200"
+                  : currentInfo.color === "green"
+                    ? "bg-green-50 border border-green-200"
+                    : "bg-purple-50 border border-purple-200"
+              }`}
+            >
+              <i
+                className={`fa-solid ${currentInfo.icon} mt-0.5 ${
+                  currentInfo.color === "blue"
+                    ? "text-blue-500"
+                    : currentInfo.color === "green"
+                      ? "text-green-500"
+                      : "text-purple-500"
+                }`}
+              ></i>
+              <p
+                className={`text-sm ${
+                  currentInfo.color === "blue"
+                    ? "text-blue-700"
+                    : currentInfo.color === "green"
+                      ? "text-green-700"
+                      : "text-purple-700"
+                }`}
+              >
+                {currentInfo.message}
+              </p>
+            </div>
           </div>
 
+          {/* Test OTP (only for Email/SMS) */}
+          {isOTPMethod && (
+            <div className="border border-dashed border-gray-300 rounded-lg p-4">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <i className="fa-solid fa-flask text-gray-500 text-sm"></i>
+                  <span className="text-sm font-medium text-gray-700">
+                    Test OTP Delivery
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    setShowTestOTP(!showTestOTP);
+                    setTestOTPSent(false);
+                    setTestOTPCode("");
+                  }}
+                  className="text-xs text-blue-600 hover:underline"
+                >
+                  {showTestOTP ? "Hide" : "Send a test"}
+                </button>
+              </div>
+              <p className="text-xs text-gray-500">
+                Verify that OTP delivery is working before saving.
+              </p>
+
+              {showTestOTP && (
+                <div className="mt-4 space-y-3">
+                  {!testOTPSent ? (
+                    <button
+                      onClick={handleSendTestOTP}
+                      disabled={isSendingTest}
+                      className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                    >
+                      {isSendingTest ? (
+                        <>
+                          <i className="fa-solid fa-circle-notch fa-spin"></i>
+                          Sending...
+                        </>
+                      ) : (
+                        <>
+                          <i
+                            className={`fa-solid ${
+                              formData.method === "SMS"
+                                ? "fa-mobile-screen"
+                                : "fa-paper-plane"
+                            }`}
+                          ></i>
+                          Send Test OTP via {formData.method}
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <>
+                      <p className="text-sm text-green-700 bg-green-50 p-2 rounded">
+                        <i className="fa-solid fa-check-circle mr-1"></i>
+                        Code sent to <strong>{testMaskedTarget}</strong>. Enter
+                        it below to verify.
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={testOTPCode}
+                          onChange={(e) =>
+                            setTestOTPCode(
+                              e.target.value.replace(/\D/g, "").slice(0, 6),
+                            )
+                          }
+                          placeholder="Enter 6-digit code"
+                          maxLength={6}
+                          className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono tracking-widest"
+                        />
+                        <button
+                          onClick={handleVerifyTestOTP}
+                          disabled={testOTPCode.length !== 6 || isVerifyingTest}
+                          className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                        >
+                          {isVerifyingTest ? (
+                            <i className="fa-solid fa-circle-notch fa-spin"></i>
+                          ) : (
+                            "Verify"
+                          )}
+                        </button>
+                      </div>
+                      <button
+                        onClick={handleSendTestOTP}
+                        disabled={isSendingTest}
+                        className="text-xs text-blue-600 hover:underline"
+                      >
+                        Resend code
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Enforcement Policy */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Enforcement Policy
@@ -1640,6 +1892,7 @@ const MFASettingsModal = ({ mfaSettings, onClose, onSave }) => {
             </select>
           </div>
 
+          {/* Grace Period */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Grace Period
@@ -1662,15 +1915,20 @@ const MFASettingsModal = ({ mfaSettings, onClose, onSave }) => {
         <div className="p-6 bg-gray-50 border-t border-gray-200 flex justify-end gap-3">
           <button
             onClick={onClose}
-            className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 font-medium"
+            disabled={isSaving}
+            className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Cancel
           </button>
           <button
-            onClick={() => onSave(formData)}
-            className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium"
+            onClick={handleSave}
+            disabled={!isDirty || isSaving}
+            className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
-            Save Changes
+            {isSaving && (
+              <i className="fa-solid fa-circle-notch fa-spin text-sm"></i>
+            )}
+            {isSaving ? "Saving..." : "Save Changes"}
           </button>
         </div>
       </div>
@@ -1686,6 +1944,21 @@ const SessionControlModal = ({
   onPanicLogout,
 }) => {
   const [formData, setFormData] = useState(sessionControl);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const isDirty =
+    formData.idleTimeout !== sessionControl.idleTimeout ||
+    formData.concurrentSessions !== sessionControl.concurrentSessions;
+
+  const handleSave = async () => {
+    if (!isDirty || isSaving) return;
+    setIsSaving(true);
+    try {
+      await onSave(formData);
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -1755,11 +2028,13 @@ const SessionControlModal = ({
               <span className="text-sm font-medium text-gray-700">
                 Active Users
               </span>
-              <span className="text-2xl font-bold text-blue-600">
+              <span className="inline-flex items-center gap-1.5 text-2xl font-bold text-blue-600">
                 {sessionControl.activeUsers}
               </span>
             </div>
-            <p className="text-xs text-gray-500">Currently logged in users</p>
+            <p className="text-xs text-gray-500">
+              Currently active users in the system
+            </p>
           </div>
 
           <div className="bg-red-50 border-2 border-red-300 p-4 rounded-lg">
@@ -1784,15 +2059,20 @@ const SessionControlModal = ({
         <div className="p-6 bg-gray-50 border-t border-gray-200 flex justify-end gap-3">
           <button
             onClick={onClose}
-            className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 font-medium"
+            disabled={isSaving}
+            className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Cancel
           </button>
           <button
-            onClick={() => onSave(formData)}
-            className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium"
+            onClick={handleSave}
+            disabled={!isDirty || isSaving}
+            className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
-            Save Changes
+            {isSaving && (
+              <i className="fa-solid fa-circle-notch fa-spin text-sm"></i>
+            )}
+            {isSaving ? "Saving..." : "Save Changes"}
           </button>
         </div>
       </div>
@@ -1800,6 +2080,7 @@ const SessionControlModal = ({
   );
 };
 
+<<<<<<< HEAD
 // Log Details Modal Component
 const LogDetailsModal = ({ log, onClose }) => {
   return (
@@ -1929,6 +2210,9 @@ const LogDetailsModal = ({ log, onClose }) => {
     </div>
   );
 };
+=======
+// Old LogDetailsModal replaced with enhanced AuditLogDetail component (see imports)
+>>>>>>> 39acb89ffbfeb229d6f5b634db998d230486d680
 
 // Custom Date Range Modal Component
 const CustomDateRangeModal = ({
@@ -2363,65 +2647,59 @@ const SessionManagementModal = ({
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3 flex-1">
-                      <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-bold text-lg">
+                      <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-bold text-lg flex-shrink-0">
                         {session.userName?.charAt(0)?.toUpperCase() || "U"}
                       </div>
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2 mb-1">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-1 flex-wrap">
                           <h3 className="font-semibold text-gray-900">
                             {session.userName}
                           </h3>
-                          <span className="px-2 py-0.5 bg-green-100 text-green-700 text-xs font-medium rounded-full">
+                          <span className="px-2 py-0.5 bg-green-100 text-green-700 text-xs font-medium rounded-full flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse"></span>
                             Active
                           </span>
+                          {session.role && (
+                            <span className="px-2 py-0.5 bg-blue-100 text-blue-700 text-xs font-medium rounded-full">
+                              {session.role}
+                            </span>
+                          )}
                         </div>
-                        <p className="text-sm text-gray-600">
+                        <p className="text-sm text-gray-600 truncate">
                           {session.userEmail}
                         </p>
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-3 text-sm">
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mt-3 text-sm">
+                          {session.department && (
+                            <div>
+                              <span className="text-gray-500">Department:</span>
+                              <p className="text-gray-900 font-medium">
+                                {session.department}
+                              </p>
+                            </div>
+                          )}
+                          {session.jobTitle && (
+                            <div>
+                              <span className="text-gray-500">Job Title:</span>
+                              <p className="text-gray-900 font-medium">
+                                {session.jobTitle}
+                              </p>
+                            </div>
+                          )}
                           <div>
-                            <span className="text-gray-500">IP Address:</span>
-                            <p className="font-mono text-gray-900">
-                              {session.ipAddress}
-                            </p>
-                          </div>
-                          <div>
-                            <span className="text-gray-500">Location:</span>
-                            <p className="text-gray-900">
-                              {session.location || "Unknown"}
-                            </p>
-                          </div>
-                          <div>
-                            <span className="text-gray-500">Device:</span>
-                            <p className="text-gray-900">
-                              {session.device || "Unknown"}
-                            </p>
-                          </div>
-                          <div>
-                            <span className="text-gray-500">
-                              Last Activity:
-                            </span>
-                            <p className="text-gray-900">
+                            <span className="text-gray-500">Last Active:</span>
+                            <p className="text-gray-900 font-medium">
                               {session.lastActivity}
                             </p>
                           </div>
-                        </div>
-                        <div className="mt-2">
-                          <span className="text-gray-500 text-sm">
-                            Browser:
-                          </span>
-                          <p className="text-xs text-gray-600 font-mono">
-                            {session.userAgent}
-                          </p>
                         </div>
                       </div>
                     </div>
                     <button
                       onClick={() => onKillSession(session.id)}
-                      className="ml-4 px-4 py-2 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg font-medium flex items-center gap-2 transition-colors"
+                      className="ml-4 px-4 py-2 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg font-medium flex items-center gap-2 transition-colors flex-shrink-0"
                     >
                       <i className="fa-solid fa-ban"></i>
-                      Kill Session
+                      Remove
                     </button>
                   </div>
                 </div>
@@ -2595,7 +2873,7 @@ const AnalyticsDashboardModal = ({ isOpen, onClose, data }) => {
                 {actionStats?.slice(0, 8).map((stat, idx) => {
                   const total = actionStats.reduce(
                     (sum, s) => sum + s.count,
-                    0
+                    0,
                   );
                   const percentage = ((stat.count / total) * 100).toFixed(1);
                   return (
@@ -3034,39 +3312,59 @@ const ComplianceReportsModal = ({ isOpen, onClose, onGenerate }) => {
 // 2FA Setup Wizard Modal Component
 const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
   const [step, setStep] = useState(1);
-  const [method, setMethod] = useState("");
-  const [phoneNumber, setPhoneNumber] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [qrCode, setQrCode] = useState("");
+  const [secret, setSecret] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
+  const [backupCodes, setBackupCodes] = useState([]);
+  const [error, setError] = useState("");
+  const codeInputRef = useRef(null);
 
   if (!isOpen) return null;
 
-  const methods = [
-    {
-      id: "app",
-      name: "Authenticator App",
-      icon: "fa-mobile-screen",
-      description: "Use Google Authenticator or similar app",
-    },
-    {
-      id: "sms",
-      name: "SMS Text Message",
-      icon: "fa-message",
-      description: "Receive codes via text message",
-    },
-    {
-      id: "email",
-      name: "Email",
-      icon: "fa-envelope",
-      description: "Receive codes via email",
-    },
-  ];
-
-  const handleNext = () => {
-    if (step < 3) setStep(step + 1);
-    else {
-      onComplete({ method, phoneNumber });
-      onClose();
+  const handleSetup = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await apiService.post("/api/auth/mfa-setup");
+      const payload = response?.data ?? response;
+      const mfaData = payload?.data || payload;
+      setQrCode(mfaData.qrCode);
+      setSecret(mfaData.secret);
+      setStep(2);
+    } catch (err) {
+      setError(err.response?.data?.message || "Failed to initialize MFA setup");
+    } finally {
+      setLoading(false);
     }
+  };
+
+  const handleVerify = async () => {
+    if (verificationCode.length !== 6) {
+      setError("Please enter a 6-digit code");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const response = await apiService.post("/api/auth/mfa-confirm", {
+        code: verificationCode,
+      });
+      const payload = response?.data ?? response;
+      const mfaData = payload?.data || payload;
+      setBackupCodes(mfaData.backupCodes || []);
+      setStep(3);
+    } catch (err) {
+      setError(err.response?.data?.message || "Invalid verification code");
+      setVerificationCode("");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleComplete = () => {
+    onComplete?.();
+    onClose();
   };
 
   return (
@@ -3094,7 +3392,7 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
                       : "bg-blue-500 text-white"
                   }`}
                 >
-                  {s}
+                  {step > s ? <i className="fa-solid fa-check text-sm"></i> : s}
                 </div>
                 {s < 3 && (
                   <div
@@ -3109,137 +3407,172 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
         </div>
 
         <div className="p-6 flex-1 overflow-y-auto">
-          {/* Step 1: Choose Method */}
+          {error && (
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
+              <i className="fa-solid fa-exclamation-circle mr-2"></i>
+              {error}
+            </div>
+          )}
+
+          {/* Step 1: Introduction */}
           {step === 1 && (
             <div>
               <h3 className="text-lg font-bold text-gray-900 mb-2">
-                Choose Your 2FA Method
+                Set Up Authenticator App
               </h3>
               <p className="text-gray-600 mb-6">
-                Select how you'd like to receive verification codes
+                Two-factor authentication adds an extra layer of security by
+                requiring a verification code from your authenticator app when
+                signing in.
               </p>
 
-              <div className="space-y-3">
-                {methods.map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => setMethod(m.id)}
-                    className={`w-full p-4 rounded-lg border-2 transition-all text-left ${
-                      method === m.id
-                        ? "border-blue-500 bg-blue-50"
-                        : "border-gray-200 hover:border-gray-300"
-                    }`}
-                  >
-                    <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
-                        <i
-                          className={`fa-solid ${m.icon} text-blue-600 text-xl`}
-                        ></i>
-                      </div>
-                      <div className="flex-1">
-                        <h4 className="font-bold text-gray-900">{m.name}</h4>
-                        <p className="text-sm text-gray-600">{m.description}</p>
-                      </div>
-                      {method === m.id && (
-                        <i className="fa-solid fa-check-circle text-blue-600 text-xl"></i>
-                      )}
+              <div className="space-y-4">
+                <div className="p-4 rounded-lg border-2 border-blue-500 bg-blue-50">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
+                      <i className="fa-solid fa-mobile-screen text-blue-600 text-xl"></i>
                     </div>
-                  </button>
-                ))}
+                    <div className="flex-1">
+                      <h4 className="font-bold text-gray-900">
+                        Authenticator App
+                      </h4>
+                      <p className="text-sm text-gray-600">
+                        Use Google Authenticator, Authy, or similar TOTP app
+                      </p>
+                    </div>
+                    <i className="fa-solid fa-check-circle text-blue-600 text-xl"></i>
+                  </div>
+                </div>
+
+                <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
+                  <div className="flex gap-3">
+                    <i className="fa-solid fa-info-circle text-amber-600 text-lg mt-0.5"></i>
+                    <div>
+                      <p className="text-sm font-medium text-amber-900">
+                        Before you begin
+                      </p>
+                      <p className="text-xs text-amber-700 mt-1">
+                        Make sure you have an authenticator app installed on
+                        your phone (e.g., Google Authenticator, Authy, Microsoft
+                        Authenticator).
+                      </p>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           )}
 
-          {/* Step 2: Setup */}
+          {/* Step 2: Scan QR Code */}
           {step === 2 && (
             <div>
               <h3 className="text-lg font-bold text-gray-900 mb-2">
-                Setup Your 2FA
+                Scan QR Code
               </h3>
-
-              {method === "app" && (
-                <div className="text-center">
-                  <div className="bg-white border-4 border-gray-200 rounded-lg p-8 inline-block mb-4">
-                    <div className="w-48 h-48 bg-gray-100 flex items-center justify-center rounded">
-                      <i className="fa-solid fa-qrcode text-gray-400 text-6xl"></i>
-                    </div>
-                  </div>
-                  <p className="text-gray-600 mb-4">
-                    Scan this QR code with your authenticator app
-                  </p>
-                  <p className="text-sm text-gray-500 font-mono bg-gray-100 p-3 rounded">
-                    Manual Key: ABCD-EFGH-IJKL-MNOP
-                  </p>
-                </div>
-              )}
-
-              {method === "sms" && (
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Phone Number
-                  </label>
-                  <input
-                    type="tel"
-                    value={phoneNumber}
-                    onChange={(e) => setPhoneNumber(e.target.value)}
-                    placeholder="+1 (555) 123-4567"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <p className="text-sm text-gray-500 mt-2">
-                    We'll send a verification code to this number
-                  </p>
-                </div>
-              )}
-
-              {method === "email" && (
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-6 text-center">
-                  <i className="fa-solid fa-envelope text-blue-600 text-4xl mb-4"></i>
-                  <p className="text-gray-700 font-medium mb-2">
-                    Verification email will be sent to:
-                  </p>
-                  <p className="text-blue-600 font-bold">user@example.com</p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Step 3: Verify */}
-          {step === 3 && (
-            <div>
-              <h3 className="text-lg font-bold text-gray-900 mb-2">
-                Verify Your Setup
-              </h3>
-              <p className="text-gray-600 mb-6">
-                Enter the verification code to complete setup
+              <p className="text-gray-600 mb-4">
+                Open your authenticator app and scan the QR code below
               </p>
 
-              <div className="max-w-sm mx-auto">
+              <div className="text-center">
+                {qrCode ? (
+                  <div className="bg-white border-4 border-gray-200 rounded-lg p-4 inline-block mb-4">
+                    <img src={qrCode} alt="MFA QR Code" className="w-48 h-48" />
+                  </div>
+                ) : (
+                  <div className="bg-white border-4 border-gray-200 rounded-lg p-8 inline-block mb-4">
+                    <div className="w-48 h-48 bg-gray-100 flex items-center justify-center rounded">
+                      <i className="fa-solid fa-spinner fa-spin text-gray-400 text-4xl"></i>
+                    </div>
+                  </div>
+                )}
+                <p className="text-gray-600 mb-3 text-sm">
+                  Can't scan? Enter this key manually:
+                </p>
+                <div className="inline-flex items-center gap-2 bg-gray-100 px-4 py-2 rounded-lg">
+                  <code className="text-sm font-mono font-bold text-gray-800 tracking-wider">
+                    {secret}
+                  </code>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(secret);
+                      toast.success("Key copied to clipboard");
+                    }}
+                    className="text-blue-600 hover:text-blue-800"
+                    title="Copy key"
+                  >
+                    <i className="fa-solid fa-copy"></i>
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-6">
                 <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Verification Code
+                  Enter Verification Code
                 </label>
                 <input
+                  ref={codeInputRef}
                   type="text"
                   value={verificationCode}
-                  onChange={(e) => setVerificationCode(e.target.value)}
-                  placeholder="123456"
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/\D/g, "").slice(0, 6);
+                    setVerificationCode(val);
+                  }}
+                  placeholder="000000"
                   maxLength="6"
                   className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-center text-2xl font-mono tracking-widest"
                 />
                 <p className="text-sm text-gray-500 mt-2 text-center">
-                  Enter the 6-digit code
+                  Enter the 6-digit code from your authenticator app
                 </p>
               </div>
+            </div>
+          )}
 
-              <div className="mt-6 bg-green-50 border border-green-200 rounded-lg p-4">
+          {/* Step 3: Backup Codes */}
+          {step === 3 && (
+            <div>
+              <h3 className="text-lg font-bold text-gray-900 mb-2">
+                Save Your Backup Codes
+              </h3>
+              <p className="text-gray-600 mb-4">
+                Store these codes in a safe place. Each code can be used once if
+                you lose access to your authenticator app.
+              </p>
+
+              <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-4">
+                <div className="grid grid-cols-2 gap-2">
+                  {backupCodes.map((code, i) => (
+                    <div
+                      key={i}
+                      className="font-mono text-sm bg-white px-3 py-2 rounded border border-gray-200 text-center"
+                    >
+                      {code}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(backupCodes.join("\n"));
+                  toast.success("Backup codes copied to clipboard");
+                }}
+                className="w-full px-4 py-2 text-blue-600 hover:bg-blue-50 rounded-lg font-medium transition-colors text-sm border border-blue-200"
+              >
+                <i className="fa-solid fa-copy mr-2"></i>Copy All Codes
+              </button>
+
+              <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-4">
                 <div className="flex gap-3">
                   <i className="fa-solid fa-shield-halved text-green-600 text-xl"></i>
                   <div>
                     <p className="text-sm font-medium text-green-900">
-                      Enhanced Security
+                      2FA is Now Active
                     </p>
                     <p className="text-xs text-green-700 mt-1">
-                      Two-factor authentication adds an extra layer of security
-                      to your account.
+                      Your account is now protected with two-factor
+                      authentication. You'll need your authenticator app code
+                      each time you sign in.
                     </p>
                   </div>
                 </div>
@@ -3250,18 +3583,57 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
 
         <div className="p-6 bg-gray-50 border-t border-gray-200 flex justify-between">
           <button
-            onClick={() => (step > 1 ? setStep(step - 1) : onClose())}
+            onClick={() => {
+              if (step === 3) {
+                handleComplete();
+              } else {
+                onClose();
+              }
+            }}
             className="px-6 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium"
           >
-            {step === 1 ? "Cancel" : "Back"}
+            {step === 3 ? "Done" : "Cancel"}
           </button>
-          <button
-            onClick={handleNext}
-            disabled={step === 1 && !method}
-            className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {step === 3 ? "Complete Setup" : "Next"}
-          </button>
+          {step === 1 && (
+            <button
+              onClick={handleSetup}
+              disabled={loading}
+              className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {loading ? (
+                <>
+                  <i className="fa-solid fa-spinner fa-spin mr-2"></i>Setting
+                  up...
+                </>
+              ) : (
+                "Begin Setup"
+              )}
+            </button>
+          )}
+          {step === 2 && (
+            <button
+              onClick={handleVerify}
+              disabled={loading || verificationCode.length !== 6}
+              className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {loading ? (
+                <>
+                  <i className="fa-solid fa-spinner fa-spin mr-2"></i>
+                  Verifying...
+                </>
+              ) : (
+                "Verify & Enable"
+              )}
+            </button>
+          )}
+          {step === 3 && (
+            <button
+              onClick={handleComplete}
+              className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 font-medium"
+            >
+              <i className="fa-solid fa-check mr-2"></i>Complete Setup
+            </button>
+          )}
         </div>
       </div>
     </div>

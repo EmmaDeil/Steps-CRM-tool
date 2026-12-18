@@ -34,6 +34,8 @@ const Payroll = ({ onBack }) => {
   const [deductions, setDeductions] = useState({
     taxRate: 10,
     pensionRate: 8,
+    employerPensionRate: 10,
+    usePayeBrackets: false,
     healthInsurance: 0,
     otherDeductions: 0,
   });
@@ -60,8 +62,8 @@ const Payroll = ({ onBack }) => {
           const draft = response.data;
           const shouldLoad = window.confirm(
             `Found a securely saved draft from ${new Date(
-              draft.updatedAt || draft.createdAt
-            ).toLocaleString()}. Would you like to load it?`
+              draft.updatedAt || draft.createdAt,
+            ).toLocaleString()}. Would you like to load it?`,
           );
 
           if (shouldLoad) {
@@ -96,36 +98,31 @@ const Payroll = ({ onBack }) => {
   const fetchEmployees = async () => {
     try {
       setLoading(true);
-      const response = await apiService.get("/api/hr/employees");
-      const employeeData = Array.isArray(response)
-        ? response
-        : response.data || [];
+      // Use the /prepare endpoint which reads salary data from employee profiles
+      const params = selectedPeriod.paymentSchedule
+        ? `?paymentSchedule=${encodeURIComponent(selectedPeriod.paymentSchedule)}`
+        : "";
+      const response = await apiService.get(`/api/payroll/prepare${params}`);
+      const employeeData = response?.data || response || [];
 
-      // Transform employee data for payroll
-      const payrollEmployees = employeeData.map((emp) => {
-        const regularHours = 80.0;
-        const overtime = 0.0;
-        const commission = 0.0;
-        const grossPay =
-          regularHours * payRates.regularRate +
-          overtime * payRates.overtimeRate +
-          commission;
-
-        return {
-          id: emp._id || emp.id,
-          name:
-            `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email,
-          initials: getInitials(emp.firstName, emp.lastName),
-          color: getRandomColor(),
-          regularHours,
-          overtime,
-          commission,
-          grossPay,
-          status: "Ready",
-          statusColor: "green",
-          department: emp.department,
-        };
-      });
+      const payrollEmployees = (Array.isArray(employeeData) ? employeeData : []).map((emp) => ({
+        id: emp.id || emp._id,
+        name: emp.name,
+        initials: getInitials(...(emp.name || "").split(" ")),
+        color: getRandomColor(),
+        department: emp.department || "",
+        paySchedule: emp.paySchedule || null,
+        baseSalary: emp.baseSalary || 0,
+        bonus: emp.bonus || 0,
+        allowances: emp.allowances || 0,
+        regularHours: emp.regularHours || 0,
+        overtime: emp.overtime || 0,
+        commission: emp.commission || 0,
+        grossPay: emp.grossPay || 0,
+        status: emp.status || "Incomplete",
+        statusColor: emp.status === "Ready" ? "green" : "amber",
+        warning: emp.status === "Incomplete",
+      }));
 
       setEmployees(payrollEmployees);
     } catch (error) {
@@ -148,9 +145,9 @@ const Payroll = ({ onBack }) => {
     return colors[Math.floor(Math.random() * colors.length)];
   };
 
-  // Calculate employees with missing hours
+  // Calculate employees with missing/incomplete salary info
   const getMissingHoursCount = () => {
-    return employees.filter((emp) => emp.regularHours < 80).length;
+    return employees.filter((emp) => emp.status === "Incomplete" || emp.warning).length;
   };
 
   // Calculate end date based on start date and payment schedule
@@ -206,9 +203,12 @@ const Payroll = ({ onBack }) => {
   const handleEditEmployee = (employee) => {
     setEditingEmployee({
       ...employee,
-      tempRegularHours: employee.regularHours,
+      tempBaseSalary: employee.baseSalary,
+      tempBonus: employee.bonus,
+      tempAllowances: employee.allowances,
       tempOvertime: employee.overtime,
       tempCommission: employee.commission,
+      tempPersonalDeductions: employee.personalDeductions || 0,
     });
     setShowEditModal(true);
   };
@@ -219,25 +219,31 @@ const Payroll = ({ onBack }) => {
 
     const updatedEmployees = employees.map((emp) => {
       if (emp.id === editingEmployee.id) {
-        const regularHours = parseFloat(editingEmployee.tempRegularHours) || 0;
+        const baseSalary = parseFloat(editingEmployee.tempBaseSalary) || 0;
+        const bonus = parseFloat(editingEmployee.tempBonus) || 0;
+        const allowances = parseFloat(editingEmployee.tempAllowances) || 0;
         const overtime = parseFloat(editingEmployee.tempOvertime) || 0;
         const commission = parseFloat(editingEmployee.tempCommission) || 0;
+        const personalDeductions =
+          parseFloat(editingEmployee.tempPersonalDeductions) || 0;
 
-        // Calculate gross pay using configurable rates
-        const grossPay =
-          regularHours * payRates.regularRate +
-          overtime * payRates.overtimeRate +
-          commission;
+        // Salary-based gross pay: base + bonus + allowances + overtime adjustment
+        const overtimePay = overtime * payRates.overtimeRate;
+        const grossPay = baseSalary + bonus + allowances + overtimePay + commission;
+        const isReady = baseSalary > 0;
 
         return {
           ...emp,
-          regularHours,
+          baseSalary,
+          bonus,
+          allowances,
           overtime,
           commission,
+          personalDeductions,
           grossPay,
-          status: regularHours >= 80 ? "Ready" : "Incomplete",
-          statusColor: regularHours >= 80 ? "green" : "amber",
-          warning: regularHours < 80,
+          status: isReady ? "Ready" : "Incomplete",
+          statusColor: isReady ? "green" : "amber",
+          warning: !isReady,
         };
       }
       return emp;
@@ -246,7 +252,7 @@ const Payroll = ({ onBack }) => {
     setEmployees(updatedEmployees);
     setShowEditModal(false);
     setEditingEmployee(null);
-    toast.success("Employee details updated successfully");
+    toast.success("Employee payroll details updated!");
   };
 
   // Cancel edit
@@ -294,19 +300,33 @@ const Payroll = ({ onBack }) => {
   };
 
   const handleSubmitPayroll = async () => {
+    // Block submission while any employee is missing salary information
+    const incomplete = employees.filter((e) => e.status === "Incomplete" || e.warning);
+    if (incomplete.length > 0) {
+      toast.error(
+        `${incomplete.length} employee(s) have no base salary set — fix them in Review Earnings before submitting`,
+      );
+      setCurrentStep(2);
+      return;
+    }
+
     try {
       setLoading(true);
       await apiService.post("/api/payroll/submit", {
         period: selectedPeriod,
         employees: employees,
         deductions: deductions,
-        payRates: payRates
+        payRates: payRates,
       });
       toast.success("Payroll validated and submitted for approval!");
       setCurrentStep(5);
     } catch (error) {
       console.error("Error submitting payroll:", error);
-      toast.error("Failed to submit payroll via server");
+      toast.error(
+        error?.response?.data?.message ||
+        error?.serverData?.message ||
+        "Failed to submit payroll via server",
+      );
     } finally {
       setLoading(false);
     }
@@ -391,13 +411,44 @@ const Payroll = ({ onBack }) => {
     "December",
   ];
 
+  // Shared deduction math (flat-rate preview — server recomputes authoritatively on save,
+  // including PAYE brackets when enabled)
+  const periodMonths =
+    selectedPeriod.paymentSchedule === "Weekly"
+      ? 12 / 52
+      : selectedPeriod.paymentSchedule === "Bi-weekly"
+        ? 12 / 26
+        : selectedPeriod.paymentSchedule === "Semi-monthly"
+          ? 0.5
+          : 1;
+
+  const calcEmployeeDeductions = (emp) => {
+    const gross = emp.grossPay || 0;
+    const tax = (gross * (deductions.taxRate || 0)) / 100;
+    const pension = (gross * (deductions.pensionRate || 0)) / 100;
+    return (
+      tax +
+      pension +
+      (deductions.healthInsurance || 0) +
+      (deductions.otherDeductions || 0) +
+      (emp.personalDeductions || 0) +
+      (emp.advanceDeduction || 0)
+    );
+  };
+
+  const totalDeductionsPreview = employees.reduce(
+    (sum, emp) => sum + calcEmployeeDeductions(emp),
+    0,
+  );
+  const netPayablePreview = totalGrossPay - totalDeductionsPreview;
+
   const years = Array.from(
     { length: 5 },
-    (_, i) => new Date().getFullYear() - i
+    (_, i) => new Date().getFullYear() - i,
   );
 
   return (
-    <div className="flex flex-col min-h-screen bg-slate-50 dark:bg-background-dark">
+    <div className="w-full min-h-screen bg-gray-50 px-1 flex flex-col">
       <Breadcrumb
         items={[
           { label: "Home", href: "/home", icon: "fa-house" },
@@ -424,9 +475,8 @@ const Payroll = ({ onBack }) => {
                 className="flex items-center gap-2 h-10 px-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
               >
                 <i
-                  className={`fa-solid ${
-                    hideAmounts ? "fa-eye" : "fa-eye-slash"
-                  }`}
+                  className={`fa-solid ${hideAmounts ? "fa-eye" : "fa-eye-slash"
+                    }`}
                 ></i>
                 <span className="hidden sm:inline">
                   {hideAmounts ? "Show" : "Hide"} Amounts
@@ -471,13 +521,12 @@ const Payroll = ({ onBack }) => {
                     className="flex flex-col items-center gap-2 z-10"
                   >
                     <div
-                      className={`size-8 rounded-full flex items-center justify-center font-bold ring-4 ring-white dark:ring-slate-800 ${
-                        step.completed
-                          ? "bg-blue-600 text-white"
-                          : step.active
+                      className={`size-8 rounded-full flex items-center justify-center font-bold ring-4 ring-white dark:ring-slate-800 ${step.completed
+                        ? "bg-blue-600 text-white"
+                        : step.active
                           ? "bg-blue-600 text-white shadow-lg shadow-blue-600/30"
                           : "bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
-                      }`}
+                        }`}
                     >
                       {step.completed ? (
                         <i className="fa-solid fa-check text-sm"></i>
@@ -486,13 +535,11 @@ const Payroll = ({ onBack }) => {
                       )}
                     </div>
                     <span
-                      className={`text-xs font-${
-                        step.active ? "bold" : "medium"
-                      } hidden sm:block ${
-                        step.active
+                      className={`text-xs font-${step.active ? "bold" : "medium"
+                        } hidden sm:block ${step.active
                           ? "text-slate-900 dark:text-white"
                           : "text-gray-500"
-                      }`}
+                        }`}
                     >
                       {step.label}
                     </span>
@@ -579,15 +626,14 @@ const Payroll = ({ onBack }) => {
                           key={schedule}
                           type="button"
                           onClick={() => handleScheduleChange(schedule)}
-                          className={`px-4 py-3 rounded-lg border-2 font-medium text-sm transition-all ${
-                            selectedPeriod.paymentSchedule === schedule
-                              ? "border-blue-600 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 shadow-sm"
-                              : "border-gray-200 dark:border-gray-700 bg-white dark:bg-slate-800 text-gray-700 dark:text-gray-300 hover:border-blue-300 dark:hover:border-blue-700"
-                          }`}
+                          className={`px-4 py-3 rounded-lg border-2 font-medium text-sm transition-all ${selectedPeriod.paymentSchedule === schedule
+                            ? "border-blue-600 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 shadow-sm"
+                            : "border-gray-200 dark:border-gray-700 bg-white dark:bg-slate-800 text-gray-700 dark:text-gray-300 hover:border-blue-300 dark:hover:border-blue-700"
+                            }`}
                         >
                           {schedule}
                         </button>
-                      )
+                      ),
                     )}
                   </div>
                   <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
@@ -702,12 +748,12 @@ const Payroll = ({ onBack }) => {
                       <p className="font-medium text-slate-900 dark:text-white">
                         {selectedPeriod.startDate
                           ? new Date(
-                              selectedPeriod.startDate
-                            ).toLocaleDateString("en-US", {
-                              year: "numeric",
-                              month: "short",
-                              day: "numeric",
-                            })
+                            selectedPeriod.startDate,
+                          ).toLocaleDateString("en-US", {
+                            year: "numeric",
+                            month: "short",
+                            day: "numeric",
+                          })
                           : "Not set"}
                       </p>
                     </div>
@@ -716,13 +762,13 @@ const Payroll = ({ onBack }) => {
                       <p className="font-medium text-slate-900 dark:text-white">
                         {selectedPeriod.endDate
                           ? new Date(selectedPeriod.endDate).toLocaleDateString(
-                              "en-US",
-                              {
-                                year: "numeric",
-                                month: "short",
-                                day: "numeric",
-                              }
-                            )
+                            "en-US",
+                            {
+                              year: "numeric",
+                              month: "short",
+                              day: "numeric",
+                            },
+                          )
                           : "Not set"}
                       </p>
                     </div>
@@ -806,17 +852,20 @@ const Payroll = ({ onBack }) => {
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-gray-50 dark:bg-gray-800/50 border-b border-gray-200 dark:border-gray-700">
-                          <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider w-[240px]">
+                          <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider w-[220px]">
                             Employee
                           </th>
                           <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider">
-                            Reg. Hours
+                            Pay Schedule
                           </th>
                           <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider">
-                            Overtime
+                            Base Salary
                           </th>
                           <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider">
-                            Commission
+                            Bonus
+                          </th>
+                          <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider">
+                            Allowances
                           </th>
                           <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider">
                             Gross Pay
@@ -833,17 +882,16 @@ const Payroll = ({ onBack }) => {
                         {currentEmployees.map((employee) => (
                           <tr
                             key={employee.id}
-                            className={`hover:bg-blue-50/50 dark:hover:bg-blue-900/10 transition-colors ${
-                              employee.warning
-                                ? "bg-amber-50/50 dark:bg-amber-900/10"
-                                : ""
-                            }`}
+                            className={`hover:bg-blue-50/50 dark:hover:bg-blue-900/10 transition-colors ${employee.warning
+                              ? "bg-amber-50/50 dark:bg-amber-900/10"
+                              : ""
+                              }`}
                           >
                             <td className="px-6 py-4">
                               <div className="flex items-center gap-3">
                                 <div
                                   className={`size-8 rounded-full ${getColorClasses(
-                                    employee.color
+                                    employee.color,
                                   )} flex items-center justify-center text-xs font-bold`}
                                 >
                                   {employee.initials}
@@ -852,46 +900,39 @@ const Payroll = ({ onBack }) => {
                                   <p className="text-sm font-bold text-slate-900 dark:text-white">
                                     {employee.name}
                                   </p>
-                                  <p className="text-xs text-gray-500 font-mono">
-                                    ID: {employee.id}
+                                  <p className="text-xs text-gray-500">
+                                    {employee.department || "—"}
                                   </p>
                                 </div>
                               </div>
                             </td>
-                            <td className="px-6 py-4 font-mono text-sm text-gray-700 dark:text-gray-300">
-                              {employee.warning ? (
-                                <>
-                                  <span className="text-amber-600 font-bold">
-                                    {employee.regularHours.toFixed(2)}
-                                  </span>
-                                  <span className="text-xs text-gray-400 ml-1">
-                                    /80
-                                  </span>
-                                </>
+                            <td className="px-6 py-4 text-sm text-gray-600 dark:text-gray-300">
+                              {employee.paySchedule ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-xs font-medium">
+                                  {employee.paySchedule}
+                                </span>
                               ) : (
-                                employee.regularHours.toFixed(2)
+                                <span className="text-gray-400 text-xs">Not set</span>
                               )}
                             </td>
                             <td className="px-6 py-4 font-mono text-sm text-gray-700 dark:text-gray-300">
-                              {employee.overtime.toFixed(2)}
+                              {hideAmounts ? "****" : formatCurrency(employee.baseSalary)}
                             </td>
                             <td className="px-6 py-4 font-mono text-sm text-gray-700 dark:text-gray-300">
-                              {hideAmounts
-                                ? "****"
-                                : formatCurrency(employee.commission)}
+                              {hideAmounts ? "****" : formatCurrency(employee.bonus)}
+                            </td>
+                            <td className="px-6 py-4 font-mono text-sm text-gray-700 dark:text-gray-300">
+                              {hideAmounts ? "****" : formatCurrency(employee.allowances)}
                             </td>
                             <td className="px-6 py-4 font-mono text-sm font-bold text-slate-900 dark:text-white">
-                              {hideAmounts
-                                ? "****"
-                                : formatCurrency(employee.grossPay)}
+                              {hideAmounts ? "****" : formatCurrency(employee.grossPay)}
                             </td>
                             <td className="px-6 py-4">
                               <span
-                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                                  employee.statusColor === "green"
-                                    ? "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-                                    : "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
-                                }`}
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${employee.statusColor === "green"
+                                  ? "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+                                  : "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                                  }`}
                               >
                                 {employee.status}
                               </span>
@@ -899,15 +940,14 @@ const Payroll = ({ onBack }) => {
                             <td className="px-6 py-4 text-right">
                               <button
                                 onClick={() => handleEditEmployee(employee)}
-                                className={`p-1 rounded transition-colors ${
-                                  employee.warning
-                                    ? "text-blue-600 hover:text-blue-700 bg-blue-100/50"
-                                    : "text-gray-400 hover:text-blue-600 hover:bg-gray-100 dark:hover:bg-gray-700"
-                                }`}
+                                className={`p-1 rounded transition-colors ${employee.warning
+                                  ? "text-amber-600 hover:text-amber-700 bg-amber-100/50"
+                                  : "text-gray-400 hover:text-blue-600 hover:bg-gray-100 dark:hover:bg-gray-700"
+                                  }`}
                                 title={
                                   employee.warning
-                                    ? "Complete time logs"
-                                    : "Edit employee details"
+                                    ? "Salary is missing – click to update"
+                                    : "Edit payroll details"
                                 }
                               >
                                 <i className="fa-solid fa-pen-to-square text-lg"></i>
@@ -922,7 +962,10 @@ const Payroll = ({ onBack }) => {
                   {/* Pagination */}
                   <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
                     <p className="text-sm text-gray-500">
-                      Showing {employees.length === 0 ? 0 : indexOfFirstItem + 1}-{Math.min(indexOfLastItem, employees.length)} of {employees.length} employees
+                      Showing{" "}
+                      {employees.length === 0 ? 0 : indexOfFirstItem + 1}-
+                      {Math.min(indexOfLastItem, employees.length)} of{" "}
+                      {employees.length} employees
                     </p>
                     <div className="flex gap-2">
                       <button
@@ -937,7 +980,9 @@ const Payroll = ({ onBack }) => {
                       </span>
                       <button
                         onClick={handleNextPage}
-                        disabled={currentPage === totalPages || employees.length === 0}
+                        disabled={
+                          currentPage === totalPages || employees.length === 0
+                        }
                         className="px-3 py-1 rounded-md border border-gray-200 dark:border-gray-700 text-sm font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                       >
                         Next
@@ -956,25 +1001,52 @@ const Payroll = ({ onBack }) => {
                 Configure Deductions
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl">
+                <div className="md:col-span-2 flex items-center justify-between p-4 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-800 rounded-lg">
+                  <div>
+                    <p className="text-sm font-bold text-indigo-900 dark:text-indigo-200">
+                      Use Nigerian PAYE Brackets
+                    </p>
+                    <p className="text-xs text-indigo-700 dark:text-indigo-300">
+                      Graduated tax (7%–24%) with Consolidated Relief Allowance, instead of the flat rate below
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeductions({
+                        ...deductions,
+                        usePayeBrackets: !deductions.usePayeBrackets,
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${deductions.usePayeBrackets ? "bg-indigo-600" : "bg-gray-300"
+                      }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${deductions.usePayeBrackets ? "translate-x-6" : "translate-x-1"
+                        }`}
+                    />
+                  </button>
+                </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Tax Rate (%)
+                    Tax Rate (%) {deductions.usePayeBrackets && <span className="text-xs text-indigo-500">(ignored — PAYE brackets active)</span>}
                   </label>
                   <input
                     type="number"
                     value={deductions.taxRate}
+                    disabled={deductions.usePayeBrackets}
                     onChange={(e) =>
                       setDeductions({
                         ...deductions,
                         taxRate: parseFloat(e.target.value),
                       })
                     }
-                    className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
                   />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Pension Rate (%)
+                    Pension Rate (%, employee)
                   </label>
                   <input
                     type="number"
@@ -990,7 +1062,23 @@ const Payroll = ({ onBack }) => {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Health Insurance ({formatCurrency(0)})
+                    Employer Pension (%, company expense)
+                  </label>
+                  <input
+                    type="number"
+                    value={deductions.employerPensionRate}
+                    onChange={(e) =>
+                      setDeductions({
+                        ...deductions,
+                        employerPensionRate: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    Health Insurance (flat, per employee)
                   </label>
                   <input
                     type="number"
@@ -1006,7 +1094,7 @@ const Payroll = ({ onBack }) => {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Other Deductions ({formatCurrency(0)})
+                    Other Deductions (flat, per employee)
                   </label>
                   <input
                     type="number"
@@ -1023,30 +1111,27 @@ const Payroll = ({ onBack }) => {
               </div>
               <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
-                  <p className="text-xs text-gray-500 mb-1">Total Tax</p>
+                  <p className="text-xs text-gray-500 mb-1">
+                    Total Tax {deductions.usePayeBrackets && "(PAYE — computed on submit)"}
+                  </p>
                   <p className="text-lg font-bold text-slate-900 dark:text-white">
-                    {formatCurrency((totalGrossPay * deductions.taxRate) / 100)}
+                    {deductions.usePayeBrackets
+                      ? "Auto"
+                      : formatCurrency((totalGrossPay * deductions.taxRate) / 100)}
                   </p>
                 </div>
                 <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
-                  <p className="text-xs text-gray-500 mb-1">Total Pension</p>
+                  <p className="text-xs text-gray-500 mb-1">Total Pension (employee)</p>
                   <p className="text-lg font-bold text-slate-900 dark:text-white">
                     {formatCurrency(
-                      (totalGrossPay * deductions.pensionRate) / 100
+                      (totalGrossPay * deductions.pensionRate) / 100,
                     )}
                   </p>
                 </div>
                 <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
                   <p className="text-xs text-gray-500 mb-1">Net Payable</p>
                   <p className="text-lg font-bold text-blue-600 dark:text-blue-400">
-                    {formatCurrency(
-                      totalGrossPay -
-                        (totalGrossPay *
-                          (deductions.taxRate + deductions.pensionRate)) /
-                          100 -
-                        deductions.healthInsurance -
-                        deductions.otherDeductions
-                    )}
+                    {formatCurrency(netPayablePreview)}
                   </p>
                 </div>
               </div>
@@ -1074,13 +1159,7 @@ const Payroll = ({ onBack }) => {
                       Total Deductions
                     </p>
                     <p className="text-2xl font-bold text-red-900 dark:text-red-200">
-                      {formatCurrency(
-                        (totalGrossPay *
-                          (deductions.taxRate + deductions.pensionRate)) /
-                          100 +
-                          deductions.healthInsurance +
-                          deductions.otherDeductions
-                      )}
+                      {formatCurrency(totalDeductionsPreview)}
                     </p>
                   </div>
                   <div className="p-4 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800">
@@ -1088,14 +1167,7 @@ const Payroll = ({ onBack }) => {
                       Net Payable
                     </p>
                     <p className="text-2xl font-bold text-green-900 dark:text-green-200">
-                      {formatCurrency(
-                        totalGrossPay -
-                          (totalGrossPay *
-                            (deductions.taxRate + deductions.pensionRate)) /
-                            100 -
-                          deductions.healthInsurance -
-                          deductions.otherDeductions
-                      )}
+                      {formatCurrency(netPayablePreview)}
                     </p>
                   </div>
                 </div>
@@ -1264,7 +1336,7 @@ const Payroll = ({ onBack }) => {
               <div className="flex items-center gap-3">
                 <div
                   className={`size-10 rounded-full ${getColorClasses(
-                    editingEmployee.color
+                    editingEmployee.color,
                   )} flex items-center justify-center text-sm font-bold`}
                 >
                   {editingEmployee.initials}
@@ -1288,173 +1360,213 @@ const Payroll = ({ onBack }) => {
 
             {/* Modal Body */}
             <div className="p-6 space-y-6">
-              {/* Warning if hours incomplete */}
-              {editingEmployee.regularHours < 80 && (
+              {/* Warning if no base salary */}
+              {!parseFloat(editingEmployee.tempBaseSalary) && (
                 <div className="bg-amber-50 dark:bg-amber-900/20 rounded-lg border border-amber-200 dark:border-amber-800 p-4">
                   <div className="flex items-start gap-3">
                     <i className="fa-solid fa-triangle-exclamation text-amber-600 dark:text-amber-400"></i>
                     <div>
                       <h4 className="text-sm font-bold text-amber-900 dark:text-amber-200">
-                        Incomplete Time Logs
+                        Base Salary Missing
                       </h4>
                       <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">
-                        This employee has less than 80 regular hours. Please
-                        update time logs or add a note.
+                        This employee has no base salary on their profile. Enter it below or update it in the employee profile.
                       </p>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* Regular Hours */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Regular Hours
-                  <span className="text-gray-500 font-normal ml-2">
-                    (Standard: 80 hours)
-                  </span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    max="160"
-                    value={editingEmployee.tempRegularHours}
-                    onChange={(e) =>
-                      setEditingEmployee({
-                        ...editingEmployee,
-                        tempRegularHours: e.target.value,
-                      })
-                    }
-                    className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono text-lg"
-                  />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500">
-                    hrs
-                  </span>
+              {/* Pay Schedule (read-only, from profile) */}
+              {editingEmployee.paySchedule && (
+                <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+                  <i className="fa-solid fa-calendar-days"></i>
+                  <span>Pay Schedule: <strong className="text-slate-900 dark:text-white">{editingEmployee.paySchedule}</strong></span>
                 </div>
-                {parseFloat(editingEmployee.tempRegularHours) < 80 && (
-                  <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
-                    <i className="fa-solid fa-info-circle mr-1"></i>
-                    {80 - parseFloat(editingEmployee.tempRegularHours)} hours
-                    short of standard
-                  </p>
-                )}
-              </div>
+              )}
 
-              {/* Overtime Hours */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Overtime Hours
-                  <span className="text-gray-500 font-normal ml-2">
-                    (1.5x pay rate)
-                  </span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    max="40"
-                    value={editingEmployee.tempOvertime}
-                    onChange={(e) =>
-                      setEditingEmployee({
-                        ...editingEmployee,
-                        tempOvertime: e.target.value,
-                      })
-                    }
-                    className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono text-lg"
-                  />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500">
-                    hrs
-                  </span>
+              {/* Salary Breakdown */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Base Salary */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    Base Salary
+                    <span className="text-xs text-gray-400 font-normal ml-1">(from profile)</span>
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">₦</span>
+                    <input
+                      type="number"
+                      step="1000"
+                      min="0"
+                      value={editingEmployee.tempBaseSalary}
+                      onChange={(e) =>
+                        setEditingEmployee({ ...editingEmployee, tempBaseSalary: e.target.value })
+                      }
+                      className="w-full pl-7 pr-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                  </div>
                 </div>
-              </div>
 
-              {/* Commission */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Commission / Bonus
-                  <span className="text-gray-500 font-normal ml-2">
-                    (Optional)
-                  </span>
-                </label>
-                <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500">
-                    ₦
-                  </span>
-                  <input
-                    type="number"
-                    step="1000"
-                    min="0"
-                    value={editingEmployee.tempCommission}
-                    onChange={(e) =>
-                      setEditingEmployee({
-                        ...editingEmployee,
-                        tempCommission: e.target.value,
-                      })
-                    }
-                    className="w-full pl-8 pr-4 py-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono text-lg"
-                  />
+                {/* Bonus */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    Bonus
+                    <span className="text-xs text-gray-400 font-normal ml-1">(from profile)</span>
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">₦</span>
+                    <input
+                      type="number"
+                      step="500"
+                      min="0"
+                      value={editingEmployee.tempBonus}
+                      onChange={(e) =>
+                        setEditingEmployee({ ...editingEmployee, tempBonus: e.target.value })
+                      }
+                      className="w-full pl-7 pr-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                  </div>
+                </div>
+
+                {/* Allowances */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                    Allowances
+                    <span className="text-xs text-gray-400 font-normal ml-1">(from profile)</span>
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">₦</span>
+                    <input
+                      type="number"
+                      step="500"
+                      min="0"
+                      value={editingEmployee.tempAllowances}
+                      onChange={(e) =>
+                        setEditingEmployee({ ...editingEmployee, tempAllowances: e.target.value })
+                      }
+                      className="w-full pl-7 pr-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                  </div>
                 </div>
               </div>
 
-              {/* Calculated Gross Pay Preview */}
+              {/* Optional adjustments */}
+              <div className="border-t border-gray-100 dark:border-gray-700 pt-5">
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-4">Optional Adjustments</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Overtime */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      Overtime Hours
+                      <span className="text-gray-400 font-normal ml-1 text-xs">(× ₦{payRates.overtimeRate}/hr)</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={editingEmployee.tempOvertime}
+                        onChange={(e) =>
+                          setEditingEmployee({ ...editingEmployee, tempOvertime: e.target.value })
+                        }
+                        className="w-full px-4 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono"
+                      />
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 text-xs">hrs</span>
+                    </div>
+                  </div>
+
+                  {/* Extra Commission */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      Extra Commission
+                      <span className="text-gray-400 font-normal ml-1 text-xs">(one-time)</span>
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">₦</span>
+                      <input
+                        type="number"
+                        step="1000"
+                        min="0"
+                        value={editingEmployee.tempCommission}
+                        onChange={(e) =>
+                          setEditingEmployee({ ...editingEmployee, tempCommission: e.target.value })
+                        }
+                        className="w-full pl-7 pr-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Personal Deductions */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                      Personal Deductions
+                      <span className="text-gray-400 font-normal ml-1 text-xs">(loans, union dues, etc.)</span>
+                    </label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">₦</span>
+                      <input
+                        type="number"
+                        step="500"
+                        min="0"
+                        value={editingEmployee.tempPersonalDeductions}
+                        onChange={(e) =>
+                          setEditingEmployee({ ...editingEmployee, tempPersonalDeductions: e.target.value })
+                        }
+                        className="w-full pl-7 pr-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Advance Deduction (auto) */}
+                  {(editingEmployee.advanceDeduction || 0) > 0 && (
+                    <div className="md:col-span-2 flex items-center gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-800 dark:text-amber-200">
+                      <i className="fa-solid fa-hand-holding-dollar"></i>
+                      <span>
+                        Salary advance repayment of{" "}
+                        <strong>{formatCurrency(editingEmployee.advanceDeduction)}</strong>{" "}
+                        will be automatically deducted from this employee's net pay.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Live Gross Pay Preview */}
               <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800 p-4">
-                <h4 className="text-sm font-bold text-blue-900 dark:text-blue-200 mb-3">
-                  Gross Pay Calculation
-                </h4>
+                <h4 className="text-sm font-bold text-blue-900 dark:text-blue-200 mb-3">Gross Pay Breakdown</h4>
                 <div className="space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-blue-800 dark:text-blue-300">
-                      Regular:{" "}
-                      {parseFloat(
-                        editingEmployee.tempRegularHours || 0
-                      ).toFixed(2)}{" "}
-                      hrs × ₦{payRates.regularRate}
-                    </span>
-                    <span className="font-mono text-blue-900 dark:text-blue-100">
-                      {formatCurrency(
-                        parseFloat(editingEmployee.tempRegularHours || 0) *
-                          payRates.regularRate
-                      )}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-blue-800 dark:text-blue-300">
-                      Overtime:{" "}
-                      {parseFloat(editingEmployee.tempOvertime || 0).toFixed(2)}{" "}
-                      hrs × ₦{payRates.overtimeRate}
-                    </span>
-                    <span className="font-mono text-blue-900 dark:text-blue-100">
-                      {formatCurrency(
-                        parseFloat(editingEmployee.tempOvertime || 0) *
-                          payRates.overtimeRate
-                      )}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-blue-800 dark:text-blue-300">
-                      Commission/Bonus
-                    </span>
-                    <span className="font-mono text-blue-900 dark:text-blue-100">
-                      {formatCurrency(
-                        parseFloat(editingEmployee.tempCommission || 0)
-                      )}
-                    </span>
-                  </div>
+                  {[[
+                    "Base Salary",
+                    parseFloat(editingEmployee.tempBaseSalary || 0)
+                  ], [
+                    "Bonus",
+                    parseFloat(editingEmployee.tempBonus || 0)
+                  ], [
+                    "Allowances",
+                    parseFloat(editingEmployee.tempAllowances || 0)
+                  ], [
+                    `Overtime (${parseFloat(editingEmployee.tempOvertime || 0).toFixed(1)} hrs)`,
+                    parseFloat(editingEmployee.tempOvertime || 0) * payRates.overtimeRate
+                  ], [
+                    "Extra Commission",
+                    parseFloat(editingEmployee.tempCommission || 0)
+                  ]].map(([label, amount]) => amount > 0 ? (
+                    <div key={label} className="flex justify-between">
+                      <span className="text-blue-800 dark:text-blue-300">{label}</span>
+                      <span className="font-mono text-blue-900 dark:text-blue-100">{formatCurrency(amount)}</span>
+                    </div>
+                  ) : null)}
                   <div className="h-px bg-blue-200 dark:bg-blue-700"></div>
                   <div className="flex justify-between font-bold">
-                    <span className="text-blue-900 dark:text-blue-100">
-                      Total Gross Pay
-                    </span>
+                    <span className="text-blue-900 dark:text-blue-100">Total Gross Pay</span>
                     <span className="font-mono text-lg text-blue-900 dark:text-blue-100">
                       {formatCurrency(
-                        parseFloat(editingEmployee.tempRegularHours || 0) *
-                          payRates.regularRate +
-                          parseFloat(editingEmployee.tempOvertime || 0) *
-                            payRates.overtimeRate +
-                          parseFloat(editingEmployee.tempCommission || 0)
+                        parseFloat(editingEmployee.tempBaseSalary || 0) +
+                        parseFloat(editingEmployee.tempBonus || 0) +
+                        parseFloat(editingEmployee.tempAllowances || 0) +
+                        parseFloat(editingEmployee.tempOvertime || 0) * payRates.overtimeRate +
+                        parseFloat(editingEmployee.tempCommission || 0)
                       )}
                     </span>
                   </div>

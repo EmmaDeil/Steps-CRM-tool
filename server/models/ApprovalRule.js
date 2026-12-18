@@ -9,6 +9,7 @@ const approvalLevelSchema = new mongoose.Schema({
     type: String,
     required: true,
     enum: [
+      "Manager",
       "Direct Manager",
       "Department Head",
       "Finance Manager",
@@ -29,6 +30,7 @@ const approvalRuleSchema = new mongoose.Schema(
         "Refund Requests",
         "Purchase Orders",
         "Material Requests",
+        "Travel Requests",
       ],
     },
     condition: {
@@ -51,7 +53,7 @@ const approvalRuleSchema = new mongoose.Schema(
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
+      required: false, // Made optional to allow system-created rules
     },
   },
   { timestamps: true }

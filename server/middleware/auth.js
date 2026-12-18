@@ -4,8 +4,8 @@ const UserModel = require('../models/User');
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET;
 
-if (!JWT_SECRET) {
-  throw new Error('JWT_SECRET must be set in the server environment');
+if (!JWT_SECRET || !JWT_REFRESH_SECRET) {
+  throw new Error('JWT_SECRET and JWT_REFRESH_SECRET must be set in environment variables');
 }
 
 // Enhanced token generation with additional claims
@@ -20,6 +20,32 @@ const generateToken = (userId, userRole, expiresIn = '7d') => {
     JWT_SECRET,
     { expiresIn }
   );
+};
+
+// Generate a short-lived MFA-pending token (not a full access token)
+const generateMfaPendingToken = (userId) => {
+  return jwt.sign(
+    {
+      userId,
+      type: 'mfa-pending',
+      iat: Math.floor(Date.now() / 1000),
+    },
+    JWT_SECRET,
+    { expiresIn: '5m' }
+  );
+};
+
+// Verify an MFA-pending token
+const verifyMfaPendingToken = (token) => {
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (decoded.type !== 'mfa-pending') {
+      return { valid: false, error: 'Invalid token type' };
+    }
+    return { valid: true, userId: decoded.userId };
+  } catch (error) {
+    return { valid: false, error: error.message };
+  }
 };
 
 // Generate refresh token (longer expiry)
@@ -145,8 +171,11 @@ const verifyRefreshToken = (token) => {
 
 module.exports = {
   authMiddleware,
+  verifyToken: authMiddleware, // Alias for compatibility
   requireRole,
   generateToken,
+  generateMfaPendingToken,
+  verifyMfaPendingToken,
   generateRefreshToken,
   verifyRefreshToken,
   JWT_SECRET,

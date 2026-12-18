@@ -1,17 +1,20 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import Breadcrumb from "../Breadcrumb";
 import { formatCurrency } from "../../services/currency";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
 import { useAuth } from "../../context/useAuth";
+import { useDepartments } from "../../context/useDepartments";
 import { validateEmployeeProfile, validateFile } from "../../utils/validation";
 
 const EmployeeProfile = ({
   onBack,
   fromProfile = false,
   employeeData = null,
+  initialEditMode = false,
 }) => {
-  const { currentUser } = useAuth();
+  const { user: currentUser } = useAuth();
+  const { departments, loading: departmentsLoading } = useDepartments();
   const [activeTab, setActiveTab] = useState("overview");
   const [employee, setEmployee] = useState(null);
   const [editingEmployee, setEditingEmployee] = useState(null);
@@ -23,16 +26,36 @@ const EmployeeProfile = ({
   const [validationErrors, setValidationErrors] = useState({});
   const [activityLog, setActivityLog] = useState([]);
   const [showActivityLog, setShowActivityLog] = useState(false);
+  const [leaveAllocation, setLeaveAllocation] = useState(null);
+  const [managerOptions, setManagerOptions] = useState([]);
+  const [locationOptions, setLocationOptions] = useState([]);
+  const [orgEmployees, setOrgEmployees] = useState([]);
+  const [uploadingDocument, setUploadingDocument] = useState(false);
+  const [deletingDocumentIndex, setDeletingDocumentIndex] = useState(null);
+  const documentInputRef = useRef(null);
+
+  // MFA state
+  const [mfaStatus, setMfaStatus] = useState(null);
+  const [mfaSetup, setMfaSetup] = useState(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaBackupCodes, setMfaBackupCodes] = useState(null);
+  const [mfaLoading, setMfaLoading] = useState(false);
+  const [disablePassword, setDisablePassword] = useState("");
+  const [isResendingEmail, setIsResendingEmail] = useState(false);
 
   // Determine if current user is HR admin
   const isHR = currentUser?.role === "HR" || currentUser?.role === "Admin";
   // Determine if viewing own profile
   const isOwnProfile = !employeeData || employee?._id === currentUser?._id;
+  const isSelfProfileFromAvatar = isOwnProfile && fromProfile;
 
   const tabs = [
     { id: "overview", label: "Overview" },
     { id: "personal", label: "Personal" },
     { id: "employment", label: "Employment" },
+    ...(isOwnProfile && fromProfile
+      ? [{ id: "security", label: "Security" }]
+      : []),
     ...(isHR ? [{ id: "activity", label: "Activity Log" }] : []),
   ];
 
@@ -58,6 +81,29 @@ const EmployeeProfile = ({
         if (response && response.data) {
           setEmployee(response.data);
           setPreviewUrl(response.data.avatar || response.data.profilePicture);
+          if (initialEditMode) {
+            setEditingEmployee({ ...response.data });
+            setIsEditing(true);
+          }
+
+          // Fetch leave allocation for current year
+          // Use the resolved employee _id (not the original empId which may be a User _id)
+          try {
+            const year = new Date().getFullYear();
+            const resolvedEmpId =
+              response.data._id || response.data.id || empId;
+            const allocRes = await apiService.get(
+              `/api/hr/leave-allocations?employeeId=${resolvedEmpId}&year=${year}`,
+            );
+            const allocData = allocRes?.data;
+            if (Array.isArray(allocData) && allocData.length > 0) {
+              setLeaveAllocation(allocData[0]);
+            } else if (allocData && !Array.isArray(allocData)) {
+              setLeaveAllocation(allocData);
+            }
+          } catch (allocErr) {
+            console.error("Error fetching leave allocation:", allocErr);
+          }
         } else {
           setEmployee(null);
           toast.error("Employee data not found");
@@ -72,7 +118,7 @@ const EmployeeProfile = ({
     };
 
     fetchEmployeeData();
-  }, [employeeData, fromProfile, currentUser?._id]);
+  }, [employeeData, fromProfile, currentUser?._id, initialEditMode]);
 
   // Fetch activity log for employee
   useEffect(() => {
@@ -81,7 +127,7 @@ const EmployeeProfile = ({
 
       try {
         const response = await apiService.get(
-          `/api/hr/employees/${employee._id}/activity`
+          `/api/hr/employees/${employee._id}/activity`,
         );
         if (response && response.data) {
           setActivityLog(response.data);
@@ -96,21 +142,94 @@ const EmployeeProfile = ({
     }
   }, [employee?._id, showActivityLog]);
 
+  useEffect(() => {
+    const fetchEditOptions = async () => {
+      try {
+        const [employeesRes, locationsRes] = await Promise.all([
+          apiService.get("/api/hr/employees", { timeout: 30000 }),
+          apiService.get("/api/store-locations"),
+        ]);
+
+        const employeeRows = Array.isArray(employeesRes)
+          ? employeesRes
+          : Array.isArray(employeesRes?.data)
+            ? employeesRes.data
+            : [];
+
+        setManagerOptions(employeeRows);
+        setLocationOptions(Array.isArray(locationsRes) ? locationsRes : []);
+      } catch (error) {
+        console.error("Error fetching profile edit options:", error);
+      }
+    };
+
+    if (isHR) {
+      fetchEditOptions();
+    }
+  }, [isHR]);
+
+  useEffect(() => {
+    const fetchOrgEmployees = async () => {
+      try {
+        const employeesRes = await apiService.get("/api/hr/employees", {
+          timeout: 30000,
+        });
+        const employeeRows = Array.isArray(employeesRes)
+          ? employeesRes
+          : Array.isArray(employeesRes?.data)
+            ? employeesRes.data
+            : [];
+        setOrgEmployees(employeeRows);
+      } catch (error) {
+        console.error("Error fetching organogram employees:", error);
+        setOrgEmployees([]);
+      }
+    };
+
+    if (employee?._id) {
+      fetchOrgEmployees();
+    }
+  }, [employee?._id]);
+
+  const departmentOptions = useMemo(() => {
+    const list = departments.map((dept) => dept.name || dept.code).filter(Boolean);
+    const current = editingEmployee?.department || employee?.department;
+    if (current && !list.includes(current)) {
+      list.unshift(current);
+    }
+    return list;
+  }, [departments, editingEmployee?.department, employee?.department]);
+  const availableManagerOptions = managerOptions.filter(
+    (option) => (option?._id || option?.id) !== (employee?._id || employee?.id),
+  );
+  const availableLocationOptions = locationOptions.map(
+    (location) => location.name || location.code,
+  );
+  const currentEmployeeId = String(employee?._id || employee?.id || "");
+  const currentManager = orgEmployees.find(
+    (option) =>
+      String(option?._id || option?.id || "") ===
+      String(employee?.managerId || ""),
+  );
+  const directReports = orgEmployees.filter(
+    (option) => String(option?.managerId || "") === currentEmployeeId,
+  );
+
   // Different breadcrumb configurations based on context
   const breadcrumbItems = fromProfile
     ? [
-        {
-          label: "Home",
-          icon: "fa-home",
-          href: "/home",
-        },
-        { label: "My Profile", icon: "fa-user-circle" },
-      ]
+      {
+        label: "Home",
+        icon: "fa-home",
+        href: "/home",
+      },
+      { label: "My Profile", icon: "fa-user-circle" },
+    ]
     : [
-        { label: "Home", icon: "fa-home", onClick: onBack },
-        { label: "HR Management", icon: "fa-users-gear", onClick: onBack },
-        { label: employee?.name || "Employee", icon: "fa-id-card" },
-      ];
+      { label: "Home", icon: "fa-home", onClick: onBack },
+      { label: "HR Management", icon: "fa-users-gear", onClick: onBack },
+      { label: employee?.name || "Employee", icon: "fa-id-card" },
+    ];
 
   const handleEditClick = () => {
     setEditingEmployee({
@@ -149,6 +268,141 @@ const EmployeeProfile = ({
     }
   };
 
+  const handleDocumentUpload = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file || !employee?._id) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("Document must be smaller than 10MB");
+      event.target.value = "";
+      return;
+    }
+
+    try {
+      setUploadingDocument(true);
+
+      const fileData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+
+      const existingDocuments = Array.isArray(employee.documents)
+        ? employee.documents
+        : [];
+      const newDocument = {
+        name: file.name,
+        type: file.type || "File",
+        fileData,
+        url: fileData,
+        fileSize: file.size,
+        uploadedAt: new Date().toISOString(),
+        uploadedBy: currentUser?._id || "system",
+      };
+      const updatedDocuments = [newDocument, ...existingDocuments];
+
+      const response = await apiService.put(
+        `/api/hr/employees/${employee._id}`,
+        {
+          documents: updatedDocuments,
+          updatedBy: currentUser?._id || "system",
+        },
+      );
+
+      const updatedEmployee = response?.data || response;
+      if (updatedEmployee?._id || updatedEmployee?.id) {
+        setEmployee(updatedEmployee);
+      } else {
+        setEmployee((prev) => ({
+          ...prev,
+          documents: updatedDocuments,
+        }));
+      }
+
+      toast.success("Document uploaded successfully");
+    } catch (error) {
+      console.error("Error uploading document:", error);
+      toast.error("Failed to upload document");
+    } finally {
+      setUploadingDocument(false);
+      event.target.value = "";
+    }
+  };
+
+  const getDocumentUrl = (doc) => doc?.url || doc?.fileData || "";
+
+  const handleViewDocument = (doc) => {
+    const url = getDocumentUrl(doc);
+    if (!url) {
+      toast.error("Document URL is not available");
+      return;
+    }
+
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const handleDownloadDocument = (doc, index) => {
+    const url = getDocumentUrl(doc);
+    if (!url) {
+      toast.error("Document URL is not available");
+      return;
+    }
+
+    const fileName = doc?.name || doc?.title || `document-${index + 1}`;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleDeleteDocument = async (indexToDelete) => {
+    if (!employee?._id) return;
+
+    const existingDocuments = Array.isArray(employee.documents)
+      ? employee.documents
+      : [];
+    if (indexToDelete < 0 || indexToDelete >= existingDocuments.length) {
+      return;
+    }
+
+    try {
+      setDeletingDocumentIndex(indexToDelete);
+      const updatedDocuments = existingDocuments.filter(
+        (_, index) => index !== indexToDelete,
+      );
+
+      const response = await apiService.put(
+        `/api/hr/employees/${employee._id}`,
+        {
+          documents: updatedDocuments,
+          updatedBy: currentUser?._id || "system",
+        },
+      );
+
+      const updatedEmployee = response?.data || response;
+      if (updatedEmployee?._id || updatedEmployee?.id) {
+        setEmployee(updatedEmployee);
+      } else {
+        setEmployee((prev) => ({
+          ...prev,
+          documents: updatedDocuments,
+        }));
+      }
+
+      toast.success("Document deleted successfully");
+    } catch (error) {
+      console.error("Error deleting document:", error);
+      toast.error("Failed to delete document");
+    } finally {
+      setDeletingDocumentIndex(null);
+    }
+  };
+
   const handleSaveChanges = async () => {
     if (!editingEmployee) return;
 
@@ -157,7 +411,8 @@ const EmployeeProfile = ({
 
     if (!isValid) {
       setValidationErrors(errors);
-      toast.error("Please fix the validation errors");
+      const firstError = Object.values(errors)[0];
+      toast.error(firstError || "Please fix the validation errors");
       // Add shake animation to error fields
       Object.keys(errors).forEach((field) => {
         const element = document.querySelector(`[name="${field}"]`);
@@ -173,44 +428,65 @@ const EmployeeProfile = ({
       setSaving(true);
       setValidationErrors({});
 
-      // Use FormData for file upload
-      const formData = new FormData();
-      formData.append("name", editingEmployee.name);
-      formData.append("email", editingEmployee.email);
-      formData.append("phone", editingEmployee.phone || "");
-      formData.append("dateOfBirth", editingEmployee.dateOfBirth || "");
-      formData.append("address", editingEmployee.address || "");
-      formData.append(
-        "emergencyContact",
-        JSON.stringify(editingEmployee.emergencyContact || {})
-      );
-      formData.append("updatedBy", currentUser?._id || "unknown");
+      const payload = {
+        email: editingEmployee.email,
+        phone: editingEmployee.phone || "",
+        dateOfBirth: editingEmployee.dateOfBirth || "",
+        address: editingEmployee.address || "",
+        emergencyContact: editingEmployee.emergencyContact || {},
+        updatedBy: currentUser?._id || "unknown",
+      };
+
+      if (!isSelfProfileFromAvatar) {
+        payload.firstName = editingEmployee.firstName;
+        payload.lastName = editingEmployee.lastName;
+      }
+
+      // Department can be updated by HR or employee in edit mode
+      if (editingEmployee.department !== undefined) {
+        payload.department = editingEmployee.department || "";
+      }
 
       // Only HR can update these fields
       if (isHR) {
-        formData.append("department", editingEmployee.department || "");
-        formData.append("jobTitle", editingEmployee.jobTitle || "");
-        formData.append("status", editingEmployee.status || "Active");
-        formData.append("salary", editingEmployee.salary || 0);
+        Object.assign(payload, {
+          department: editingEmployee.department || "",
+          jobTitle: editingEmployee.jobTitle || "",
+          cug: editingEmployee.cug || "",
+          role: editingEmployee.role || "Employee",
+          status: editingEmployee.status || "Active",
+          salary: editingEmployee.salary || 0,
+          paySchedule: editingEmployee.paySchedule || "",
+          bonus: editingEmployee.bonus || 0,
+          allowances: editingEmployee.allowances || 0,
+          startDate: editingEmployee.startDate || "",
+          employmentType: editingEmployee.employmentType || "",
+          managerId: editingEmployee.managerId || "",
+          managerName: editingEmployee.managerName || "",
+          location: editingEmployee.location || "",
+          workArrangement: editingEmployee.workArrangement || "",
+        });
       }
 
-      // Handle profile picture upload if changed
-      if (profilePictureFile) {
-        formData.append("avatar", profilePictureFile);
+      // The backend expects base64 image data, not multipart uploads.
+      if (profilePictureFile && previewUrl) {
+        payload.avatar = previewUrl;
       }
 
       const response = await apiService.put(
         `/api/hr/employees/${employee._id}`,
-        formData,
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        }
+        payload,
+        { timeout: 30000 },
       );
 
       if (response) {
-        setEmployee(response.data || { ...editingEmployee });
+        const updatedEmployee = response.data || { ...editingEmployee };
+        setEmployee(updatedEmployee);
+        setPreviewUrl(
+          updatedEmployee.avatar ||
+          updatedEmployee.profilePicture ||
+          previewUrl,
+        );
         setIsEditing(false);
         setEditingEmployee(null);
         setProfilePictureFile(null);
@@ -231,16 +507,39 @@ const EmployeeProfile = ({
       }
     } catch (error) {
       console.error("Error saving employee:", error);
+      const timeoutMessage =
+        error?.code === "ECONNABORTED"
+          ? "Save request timed out. Please ensure the server is running and try again."
+          : null;
       toast.error(
-        error.response?.data?.message || "Failed to save employee profile",
+        timeoutMessage ||
+        error.serverData?.message ||
+        error.response?.data?.message ||
+        "Failed to save employee profile",
         {
           icon: "❌",
           duration: 4000,
           className: "animate-error",
-        }
+        },
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    try {
+      setIsResendingEmail(true);
+      await apiService.auth.resendVerification();
+      toast.success("Verification email sent! Check your inbox.");
+    } catch (error) {
+      toast.error(
+        error.serverData?.error ||
+        error.response?.data?.error ||
+        "Failed to resend verification email",
+      );
+    } finally {
+      setIsResendingEmail(false);
     }
   };
 
@@ -256,14 +555,14 @@ const EmployeeProfile = ({
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-950 py-6">
+    <div className="w-full min-h-screen bg-gray-50 px-1">
       {employee ? (
         <div>
           {/* Breadcrumbs */}
           <Breadcrumb items={breadcrumbItems} />
 
           {/* Profile Header Section */}
-          <div className="mx-auto max-w-7xl px-4 mb-8">
+          <div className="mx-auto max-w-7xl px-4 mt-6 mb-8">
             <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-lg p-6 md:p-8">
               <div className="flex gap-4 items-center">
                 <div className="relative group">
@@ -288,17 +587,44 @@ const EmployeeProfile = ({
                 <div className="flex flex-col justify-center flex-1">
                   {isEditing ? (
                     <>
-                      <input
-                        type="text"
-                        value={editingEmployee?.name || ""}
-                        onChange={(e) =>
-                          setEditingEmployee({
-                            ...editingEmployee,
-                            name: e.target.value,
-                          })
-                        }
-                        className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white mb-2 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded"
-                      />
+                      {isSelfProfileFromAvatar ? (
+                        <div className="mb-2">
+                          <h1 className="text-gray-900 dark:text-white text-2xl md:text-3xl font-bold">
+                            {`${editingEmployee?.firstName || ""} ${editingEmployee?.lastName || ""}`.trim() ||
+                              "Unnamed Employee"}
+                          </h1>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                            Name is managed from your signup account details.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="flex gap-2 mb-2">
+                          <input
+                            type="text"
+                            placeholder="First Name"
+                            value={editingEmployee?.firstName || ""}
+                            onChange={(e) =>
+                              setEditingEmployee({
+                                ...editingEmployee,
+                                firstName: e.target.value,
+                              })
+                            }
+                            className="w-full text-2xl md:text-3xl font-bold text-gray-900 dark:text-white px-2 py-1 border border-gray-300 dark:border-gray-600 rounded input-focus"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Last Name"
+                            value={editingEmployee?.lastName || ""}
+                            onChange={(e) =>
+                              setEditingEmployee({
+                                ...editingEmployee,
+                                lastName: e.target.value,
+                              })
+                            }
+                            className="w-full text-2xl md:text-3xl font-bold text-gray-900 dark:text-white px-2 py-1 border border-gray-300 dark:border-gray-600 rounded input-focus"
+                          />
+                        </div>
+                      )}
                       {isHR && (
                         <input
                           type="text"
@@ -316,7 +642,8 @@ const EmployeeProfile = ({
                   ) : (
                     <>
                       <h1 className="text-gray-900 dark:text-white text-2xl md:text-3xl font-bold">
-                        {employee?.name}
+                        {`${employee?.firstName || ""} ${employee?.lastName || ""}`.trim() ||
+                          "Unnamed Employee"}
                       </h1>
                       <p className="text-gray-500 dark:text-gray-400 text-base">
                         {employee?.jobTitle}
@@ -325,13 +652,13 @@ const EmployeeProfile = ({
                   )}
                   <div className="flex items-center gap-2 mt-2">
                     <span className="inline-flex items-center rounded-full bg-emerald-100 dark:bg-emerald-900/30 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 ring-1 ring-inset ring-emerald-600/20">
-                      {employee?.status || "Active"}
+                      {(isEditing ? editingEmployee?.status : employee?.status) || "Active"}
                     </span>
                     <span className="text-gray-500 dark:text-gray-500 text-sm">
                       •
                     </span>
-                    <p className="text-gray-500 dark:text-gray-400 text-sm">
-                      {employee?.department}
+                    <p className="text-gray-500 dark:text-gray-400 text-sm font-medium">
+                      {(isEditing ? editingEmployee?.department : employee?.department) || "Not set"}
                     </p>
                   </div>
                 </div>
@@ -389,11 +716,10 @@ const EmployeeProfile = ({
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`pb-3 pt-4 whitespace-nowrap border-b-2 transition-colors ${
-                    activeTab === tab.id
-                      ? "border-blue-600 text-gray-900 dark:text-white font-semibold"
-                      : "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
-                  }`}
+                  className={`pb-3 pt-4 whitespace-nowrap border-b-2 transition-colors ${activeTab === tab.id
+                    ? "border-blue-600 text-gray-900 dark:text-white font-semibold"
+                    : "border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
+                    }`}
                 >
                   {tab.label}
                 </button>
@@ -429,11 +755,10 @@ const EmployeeProfile = ({
                                 email: e.target.value,
                               })
                             }
-                            className={`w-full px-2 py-1 border ${
-                              validationErrors.email
-                                ? "border-red-500 validation-error"
-                                : "border-gray-300 dark:border-gray-600"
-                            } rounded text-sm dark:bg-gray-700 dark:text-white input-focus`}
+                            className={`w-full px-2 py-1 border ${validationErrors.email
+                              ? "border-red-500 validation-error"
+                              : "border-gray-300 dark:border-gray-600"
+                              } rounded text-sm dark:bg-gray-700 dark:text-white input-focus`}
                           />
                           {validationErrors.email && (
                             <p className="text-red-500 text-xs mt-1 animate-fade-in">
@@ -444,6 +769,33 @@ const EmployeeProfile = ({
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {employee?.email}
+                          {isOwnProfile &&
+                            currentUser?.isEmailVerified !== undefined && (
+                              <span className="ml-2 inline-flex items-center gap-1.5 align-middle">
+                                {currentUser?.isEmailVerified ? (
+                                  <span className="inline-flex items-center rounded-md bg-green-50 px-2 py-1 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-600/20">
+                                    <i className="fa-solid fa-check-circle text-green-500"></i>{" "}
+                                    Verified
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span className="inline-flex items-center rounded-md bg-yellow-50 px-2 py-1 text-xs font-medium text-yellow-800 ring-1 ring-inset ring-yellow-600/20">
+                                      <i className="fa-solid fa-triangle-exclamation text-yellow-500"></i>{" "}
+                                      Unverified
+                                    </span>
+                                    <button
+                                      onClick={handleResendVerification}
+                                      disabled={isResendingEmail}
+                                      className="ml-1 text-xs text-blue-600 hover:text-blue-800 hover:underline font-medium disabled:opacity-50"
+                                    >
+                                      {isResendingEmail
+                                        ? "Sending..."
+                                        : "Resend Verification email"}
+                                    </button>
+                                  </>
+                                )}
+                              </span>
+                            )}
                         </p>
                       )}
                     </div>
@@ -466,6 +818,29 @@ const EmployeeProfile = ({
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {employee?.phone || "Not provided"}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
+                        CUG Number
+                      </p>
+                      {isEditing ? (
+                        <input
+                          type="tel"
+                          value={editingEmployee?.cug || ""}
+                          onChange={(e) =>
+                            setEditingEmployee({
+                              ...editingEmployee,
+                              cug: e.target.value,
+                            })
+                          }
+                          placeholder="Closed User Group number"
+                          className="w-full px-2 py-1 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
+                        />
+                      ) : (
+                        <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
+                          {employee?.cug || "Not provided"}
                         </p>
                       )}
                     </div>
@@ -500,8 +875,8 @@ const EmployeeProfile = ({
                           value={
                             editingEmployee?.dateOfBirth
                               ? new Date(editingEmployee.dateOfBirth)
-                                  .toISOString()
-                                  .split("T")[0]
+                                .toISOString()
+                                .split("T")[0]
                               : ""
                           }
                           onChange={(e) =>
@@ -516,8 +891,8 @@ const EmployeeProfile = ({
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {employee?.dateOfBirth
                             ? new Date(
-                                employee.dateOfBirth
-                              ).toLocaleDateString()
+                              employee.dateOfBirth,
+                            ).toLocaleDateString()
                             : "Not provided"}
                         </p>
                       )}
@@ -548,9 +923,9 @@ const EmployeeProfile = ({
                       <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
                         Department
                       </p>
-                      {isEditing && isHR ? (
-                        <input
-                          type="text"
+                      {isEditing && (isHR || isOwnProfile) ? (
+                        <select
+                          name="department"
                           value={editingEmployee?.department || ""}
                           onChange={(e) =>
                             setEditingEmployee({
@@ -558,8 +933,20 @@ const EmployeeProfile = ({
                               department: e.target.value,
                             })
                           }
-                          className="w-full px-2 py-1 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
-                        />
+                          className="w-full px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                          disabled={departmentsLoading}
+                        >
+                          <option value="">
+                            {departmentsLoading
+                              ? "Loading departments..."
+                              : "Select department"}
+                          </option>
+                          {departmentOptions.map((departmentName) => (
+                            <option key={departmentName} value={departmentName}>
+                              {departmentName}
+                            </option>
+                          ))}
+                        </select>
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {employee?.department || "Not set"}
@@ -601,6 +988,29 @@ const EmployeeProfile = ({
                           ? new Date(employee.startDate).toLocaleDateString()
                           : "Not set"}
                       </p>
+                    </div>
+                    <div>
+                      <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
+                        CUG Number
+                      </p>
+                      {isEditing && isHR ? (
+                        <input
+                          type="tel"
+                          value={editingEmployee?.cug || ""}
+                          onChange={(e) =>
+                            setEditingEmployee({
+                              ...editingEmployee,
+                              cug: e.target.value,
+                            })
+                          }
+                          placeholder="Closed User Group number"
+                          className="w-full px-2 py-1 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
+                        />
+                      ) : (
+                        <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
+                          {employee?.cug || "Not set"}
+                        </p>
+                      )}
                     </div>
                     {isHR && (
                       <div>
@@ -799,8 +1209,8 @@ const EmployeeProfile = ({
                       <span className="text-gray-900 dark:text-gray-200 font-semibold">
                         {employee?.lastReviewDate
                           ? new Date(
-                              employee.lastReviewDate
-                            ).toLocaleDateString()
+                            employee.lastReviewDate,
+                          ).toLocaleDateString()
                           : "Not recorded"}
                       </span>
                     </div>
@@ -842,15 +1252,24 @@ const EmployeeProfile = ({
                   </div>
                   <div className="space-y-3 flex-1">
                     {(() => {
-                      const balance =
-                        employee?.timeOffBalance ||
-                        employee?.leaveBalance ||
-                        {};
-                      const annual = balance.annualLeave ?? balance.annual ?? 0;
-                      const sick = balance.sickLeave ?? balance.sick ?? 0;
+                      if (!leaveAllocation) {
+                        return (
+                          <p className="text-sm text-gray-400 dark:text-gray-500 italic">
+                            No leave allocation found for{" "}
+                            {new Date().getFullYear()}.
+                          </p>
+                        );
+                      }
+                      const annual =
+                        (leaveAllocation.annualLeave ?? 0) -
+                        (leaveAllocation.annualLeaveUsed ?? 0);
+                      const sick =
+                        (leaveAllocation.sickLeave ?? 0) -
+                        (leaveAllocation.sickLeaveUsed ?? 0);
                       const personal =
-                        balance.personalLeave ?? balance.personal ?? 0;
-                      const unpaid = balance.unpaidLeave ?? balance.unpaid ?? 0;
+                        (leaveAllocation.personalLeave ?? 0) -
+                        (leaveAllocation.personalLeaveUsed ?? 0);
+                      const unpaid = leaveAllocation.unpaidLeave ?? 0;
                       return (
                         <>
                           <div className="flex items-center justify-between">
@@ -858,7 +1277,7 @@ const EmployeeProfile = ({
                               Annual Leave
                             </span>
                             <span className="text-gray-900 dark:text-gray-200 font-semibold">
-                              {annual} days
+                              {annual} / {leaveAllocation.annualLeave ?? 0} days
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
@@ -866,7 +1285,7 @@ const EmployeeProfile = ({
                               Sick Leave
                             </span>
                             <span className="text-gray-900 dark:text-gray-200 font-semibold">
-                              {sick} days
+                              {sick} / {leaveAllocation.sickLeave ?? 0} days
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
@@ -874,7 +1293,8 @@ const EmployeeProfile = ({
                               Personal Leave
                             </span>
                             <span className="text-gray-900 dark:text-gray-200 font-semibold">
-                              {personal} days
+                              {personal} / {leaveAllocation.personalLeave ?? 0}{" "}
+                              days
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
@@ -897,9 +1317,39 @@ const EmployeeProfile = ({
                     <h3 className="text-gray-900 dark:text-white text-lg font-bold">
                       Documents
                     </h3>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">
-                      Latest uploaded documents
-                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        Latest uploaded documents
+                      </span>
+                      {(isHR || isOwnProfile) && (
+                        <>
+                          <input
+                            ref={documentInputRef}
+                            type="file"
+                            className="hidden"
+                            accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.jpg,.jpeg,.png"
+                            onChange={handleDocumentUpload}
+                          />
+                          <button
+                            type="button"
+                            disabled={uploadingDocument}
+                            onClick={() => documentInputRef.current?.click()}
+                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {uploadingDocument ? (
+                              <i className="fa-solid fa-circle-notch fa-spin"></i>
+                            ) : (
+                              <i className="fa-solid fa-upload"></i>
+                            )}
+                            <span>
+                              {uploadingDocument
+                                ? "Uploading..."
+                                : "Upload Document"}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                   {employee?.documents && employee.documents.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -923,22 +1373,50 @@ const EmployeeProfile = ({
                           </div>
                           <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
                             <span>
-                              {doc.updatedAt
-                                ? new Date(doc.updatedAt).toLocaleDateString()
-                                : doc.createdAt
-                                ? new Date(doc.createdAt).toLocaleDateString()
-                                : "Unknown date"}
+                              {doc.uploadedAt
+                                ? new Date(doc.uploadedAt).toLocaleDateString()
+                                : doc.updatedAt
+                                  ? new Date(doc.updatedAt).toLocaleDateString()
+                                  : doc.createdAt
+                                    ? new Date(
+                                      doc.createdAt,
+                                    ).toLocaleDateString()
+                                    : "Unknown date"}
                             </span>
-                            {doc.url && (
-                              <a
-                                href={doc.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
-                              >
-                                View
-                              </a>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {getDocumentUrl(doc) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleViewDocument(doc)}
+                                  className="text-slate-600 dark:text-slate-300 font-semibold hover:underline"
+                                >
+                                  View
+                                </button>
+                              )}
+                              {getDocumentUrl(doc) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDownloadDocument(doc, idx)
+                                  }
+                                  className="text-blue-600 dark:text-blue-400 font-semibold hover:underline"
+                                >
+                                  Download
+                                </button>
+                              )}
+                              {(isHR || isOwnProfile) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDocument(idx)}
+                                  disabled={deletingDocumentIndex === idx}
+                                  className="text-red-600 dark:text-red-400 font-semibold hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  {deletingDocumentIndex === idx
+                                    ? "Deleting..."
+                                    : "Delete"}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -948,6 +1426,71 @@ const EmployeeProfile = ({
                       No documents uploaded yet.
                     </div>
                   )}
+                </div>
+
+                <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 flex flex-col h-full card-animate lg:col-span-3">
+                  <div className="flex justify-between items-center mb-4 border-b border-gray-100 dark:border-gray-700 pb-2">
+                    <h3 className="text-gray-900 dark:text-white text-lg font-bold">
+                      Organogram
+                    </h3>
+                    <span className="text-xs text-gray-500 dark:text-gray-400">
+                      Reporting line
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col items-center gap-4 py-2">
+                    <div className="w-full max-w-sm rounded-xl border border-blue-200 dark:border-blue-900/40 bg-blue-50 dark:bg-blue-900/20 p-4 text-center">
+                      <p className="text-[11px] uppercase tracking-wider text-blue-700 dark:text-blue-300 font-semibold mb-1">
+                        Manager
+                      </p>
+                      <p className="text-sm font-bold text-gray-900 dark:text-white">
+                        {currentManager?.name ||
+                          employee?.managerName ||
+                          employee?.manager ||
+                          "Not Assigned"}
+                      </p>
+                    </div>
+
+                    <div className="h-6 w-px bg-gray-300 dark:bg-gray-600"></div>
+
+                    <div className="w-full max-w-sm rounded-xl border border-emerald-200 dark:border-emerald-900/40 bg-emerald-50 dark:bg-emerald-900/20 p-4 text-center">
+                      <p className="text-[11px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300 font-semibold mb-1">
+                        Employee
+                      </p>
+                      <p className="text-sm font-bold text-gray-900 dark:text-white">
+                        {employee?.name || "Current Employee"}
+                      </p>
+                    </div>
+
+                    <div className="h-6 w-px bg-gray-300 dark:bg-gray-600"></div>
+
+                    <div className="w-full">
+                      <p className="text-xs text-center text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3 font-semibold">
+                        Direct Reports
+                      </p>
+                      {directReports.length > 0 ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {directReports.map((report) => (
+                            <div
+                              key={report._id || report.id}
+                              className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 p-3"
+                            >
+                              <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                                {report.name || "Unnamed Employee"}
+                              </p>
+                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                                {report.jobTitle || report.role || "Employee"}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-center text-gray-500 dark:text-gray-400 italic">
+                          No direct reports assigned.
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -985,11 +1528,10 @@ const EmployeeProfile = ({
                               name: e.target.value,
                             })
                           }
-                          className={`w-full px-3 py-2 border ${
-                            validationErrors.name
-                              ? "border-red-500 validation-error"
-                              : "border-gray-300 dark:border-gray-600"
-                          } rounded text-sm dark:bg-gray-700 dark:text-white`}
+                          className={`w-full px-3 py-2 border ${validationErrors.name
+                            ? "border-red-500 validation-error"
+                            : "border-gray-300 dark:border-gray-600"
+                            } rounded text-sm dark:bg-gray-700 dark:text-white`}
                         />
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
@@ -1018,11 +1560,10 @@ const EmployeeProfile = ({
                               email: e.target.value,
                             })
                           }
-                          className={`w-full px-3 py-2 border ${
-                            validationErrors.email
-                              ? "border-red-500 validation-error"
-                              : "border-gray-300 dark:border-gray-600"
-                          } rounded text-sm dark:bg-gray-700 dark:text-white`}
+                          className={`w-full px-3 py-2 border ${validationErrors.email
+                            ? "border-red-500 validation-error"
+                            : "border-gray-300 dark:border-gray-600"
+                            } rounded text-sm dark:bg-gray-700 dark:text-white`}
                         />
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
@@ -1051,11 +1592,10 @@ const EmployeeProfile = ({
                               phone: e.target.value,
                             })
                           }
-                          className={`w-full px-3 py-2 border ${
-                            validationErrors.phone
-                              ? "border-red-500 validation-error"
-                              : "border-gray-300 dark:border-gray-600"
-                          } rounded text-sm dark:bg-gray-700 dark:text-white`}
+                          className={`w-full px-3 py-2 border ${validationErrors.phone
+                            ? "border-red-500 validation-error"
+                            : "border-gray-300 dark:border-gray-600"
+                            } rounded text-sm dark:bg-gray-700 dark:text-white`}
                         />
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
@@ -1065,6 +1605,31 @@ const EmployeeProfile = ({
                       {validationErrors.phone && (
                         <p className="text-red-500 text-xs mt-1 animate-fade-in">
                           {validationErrors.phone}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
+                        CUG Number
+                      </p>
+                      {isEditing ? (
+                        <input
+                          type="tel"
+                          name="cug"
+                          value={editingEmployee?.cug || ""}
+                          onChange={(e) =>
+                            setEditingEmployee({
+                              ...editingEmployee,
+                              cug: e.target.value,
+                            })
+                          }
+                          placeholder="Closed User Group number"
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
+                        />
+                      ) : (
+                        <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
+                          {employee?.cug || "Not provided"}
                         </p>
                       )}
                     </div>
@@ -1096,8 +1661,8 @@ const EmployeeProfile = ({
                           value={
                             editingEmployee?.dateOfBirth
                               ? new Date(editingEmployee.dateOfBirth)
-                                  .toISOString()
-                                  .split("T")[0]
+                                .toISOString()
+                                .split("T")[0]
                               : ""
                           }
                           onChange={(e) =>
@@ -1106,18 +1671,17 @@ const EmployeeProfile = ({
                               dateOfBirth: e.target.value,
                             })
                           }
-                          className={`w-full px-3 py-2 border ${
-                            validationErrors.dateOfBirth
-                              ? "border-red-500 validation-error"
-                              : "border-gray-300 dark:border-gray-600"
-                          } rounded text-sm dark:bg-gray-700 dark:text-white`}
+                          className={`w-full px-3 py-2 border ${validationErrors.dateOfBirth
+                            ? "border-red-500 validation-error"
+                            : "border-gray-300 dark:border-gray-600"
+                            } rounded text-sm dark:bg-gray-700 dark:text-white`}
                         />
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {employee?.dateOfBirth
                             ? new Date(
-                                employee.dateOfBirth
-                              ).toLocaleDateString()
+                              employee.dateOfBirth,
+                            ).toLocaleDateString()
                             : "Not provided"}
                         </p>
                       )}
@@ -1241,11 +1805,10 @@ const EmployeeProfile = ({
                               },
                             })
                           }
-                          className={`w-full px-3 py-2 border ${
-                            validationErrors.emergencyContactPhone
-                              ? "border-red-500 validation-error"
-                              : "border-gray-300 dark:border-gray-600"
-                          } rounded text-sm dark:bg-gray-700 dark:text-white`}
+                          className={`w-full px-3 py-2 border ${validationErrors.emergencyContactPhone
+                            ? "border-red-500 validation-error"
+                            : "border-gray-300 dark:border-gray-600"
+                            } rounded text-sm dark:bg-gray-700 dark:text-white`}
                         />
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
@@ -1282,6 +1845,34 @@ const EmployeeProfile = ({
                   <div className="space-y-4">
                     <div>
                       <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
+                        System Role
+                      </p>
+                      {isEditing && isHR ? (
+                        <select
+                          name="role"
+                          value={editingEmployee?.role || "Employee"}
+                          onChange={(e) =>
+                            setEditingEmployee({
+                              ...editingEmployee,
+                              role: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
+                        >
+                          <option value="Employee">Employee</option>
+                          <option value="HR">HR</option>
+                          <option value="Manager">Manager</option>
+                          <option value="Admin">Admin</option>
+                        </select>
+                      ) : (
+                        <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
+                          {employee?.role || "Employee"}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
                         Job Title
                       </p>
                       {isEditing && isHR ? (
@@ -1308,9 +1899,8 @@ const EmployeeProfile = ({
                       <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
                         Department
                       </p>
-                      {isEditing && isHR ? (
-                        <input
-                          type="text"
+                      {isEditing && (isHR || isOwnProfile) ? (
+                        <select
                           name="department"
                           value={editingEmployee?.department || ""}
                           onChange={(e) =>
@@ -1319,8 +1909,20 @@ const EmployeeProfile = ({
                               department: e.target.value,
                             })
                           }
-                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
-                        />
+                          className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                          disabled={departmentsLoading}
+                        >
+                          <option value="">
+                            {departmentsLoading
+                              ? "Loading departments..."
+                              : "Select department"}
+                          </option>
+                          {departmentOptions.map((departmentName) => (
+                            <option key={departmentName} value={departmentName}>
+                              {departmentName}
+                            </option>
+                          ))}
+                        </select>
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {employee?.department || "Not set"}
@@ -1347,11 +1949,10 @@ const EmployeeProfile = ({
                               status: e.target.value,
                             })
                           }
-                          className={`w-full px-3 py-2 border ${
-                            validationErrors.status
-                              ? "border-red-500 validation-error"
-                              : "border-gray-300 dark:border-gray-600"
-                          } rounded text-sm dark:bg-gray-700 dark:text-white`}
+                          className={`w-full px-3 py-2 border ${validationErrors.status
+                            ? "border-red-500 validation-error"
+                            : "border-gray-300 dark:border-gray-600"
+                            } rounded text-sm dark:bg-gray-700 dark:text-white`}
                         >
                           <option value="Active">Active</option>
                           <option value="On Leave">On Leave</option>
@@ -1382,8 +1983,8 @@ const EmployeeProfile = ({
                             value={
                               editingEmployee?.startDate
                                 ? new Date(editingEmployee.startDate)
-                                    .toISOString()
-                                    .split("T")[0]
+                                  .toISOString()
+                                  .split("T")[0]
                                 : ""
                             }
                             onChange={(e) =>
@@ -1398,8 +1999,8 @@ const EmployeeProfile = ({
                           <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                             {employee?.startDate
                               ? new Date(
-                                  employee.startDate
-                                ).toLocaleDateString()
+                                employee.startDate,
+                              ).toLocaleDateString()
                               : "Not set"}
                           </p>
                         )}
@@ -1453,23 +2054,39 @@ const EmployeeProfile = ({
                         Manager
                       </p>
                       {isEditing && isHR ? (
-                        <input
-                          type="text"
+                        <select
                           name="manager"
-                          value={
-                            editingEmployee?.managerName ||
-                            editingEmployee?.manager ||
-                            ""
-                          }
+                          value={editingEmployee?.managerId || ""}
                           onChange={(e) =>
-                            setEditingEmployee({
-                              ...editingEmployee,
-                              managerName: e.target.value,
-                              manager: e.target.value,
+                            setEditingEmployee((prev) => {
+                              const selectedManager =
+                                availableManagerOptions.find(
+                                  (option) =>
+                                    (option._id || option.id) ===
+                                    e.target.value,
+                                );
+                              return {
+                                ...prev,
+                                managerId: e.target.value,
+                                managerName: selectedManager?.name || "",
+                                manager: selectedManager?.name || "",
+                              };
                             })
                           }
                           className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
-                        />
+                        >
+                          <option value="">Select manager</option>
+                          {availableManagerOptions.map((option) => {
+                            const optionId = option._id || option.id;
+                            const optionName =
+                              option.name || option.email || optionId;
+                            return (
+                              <option key={optionId} value={optionId}>
+                                {optionName}
+                              </option>
+                            );
+                          })}
+                        </select>
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {employee?.managerName ||
@@ -1485,8 +2102,7 @@ const EmployeeProfile = ({
                           Work Location
                         </p>
                         {isEditing && isHR ? (
-                          <input
-                            type="text"
+                          <select
                             name="location"
                             value={editingEmployee?.location || ""}
                             onChange={(e) =>
@@ -1496,7 +2112,22 @@ const EmployeeProfile = ({
                               })
                             }
                             className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
-                          />
+                          >
+                            <option value="">Select work location</option>
+                            {availableLocationOptions.map((locationName) => (
+                              <option key={locationName} value={locationName}>
+                                {locationName}
+                              </option>
+                            ))}
+                            {editingEmployee?.location &&
+                              !availableLocationOptions.includes(
+                                editingEmployee.location,
+                              ) ? (
+                              <option value={editingEmployee.location}>
+                                {editingEmployee.location}
+                              </option>
+                            ) : null}
+                          </select>
                         ) : (
                           <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                             {employee?.location || "Not set"}
@@ -1580,11 +2211,10 @@ const EmployeeProfile = ({
                               salary: e.target.value,
                             })
                           }
-                          className={`w-full px-3 py-2 border ${
-                            validationErrors.salary
-                              ? "border-red-500 validation-error"
-                              : "border-gray-300 dark:border-gray-600"
-                          } rounded text-sm dark:bg-gray-700 dark:text-white`}
+                          className={`w-full px-3 py-2 border ${validationErrors.salary
+                            ? "border-red-500 validation-error"
+                            : "border-gray-300 dark:border-gray-600"
+                            } rounded text-sm dark:bg-gray-700 dark:text-white`}
                         />
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
@@ -1628,8 +2258,8 @@ const EmployeeProfile = ({
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {isHR
                             ? editingEmployee?.paySchedule ||
-                              employee?.paySchedule ||
-                              "Not set"
+                            employee?.paySchedule ||
+                            "Not set"
                             : "Restricted"}
                         </p>
                       )}
@@ -1787,6 +2417,340 @@ const EmployeeProfile = ({
                         )}
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Security Tab */}
+          {activeTab === "security" && isOwnProfile && fromProfile && (
+            <div className="mx-auto max-w-7xl px-4">
+              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 animate-fade-in">
+                <h3 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-2">
+                  <i className="fa-solid fa-shield-halved text-blue-600"></i>
+                  Two-Factor Authentication
+                </h3>
+
+                {/* MFA Status */}
+                {!mfaStatus ? (
+                  <div className="text-center py-8">
+                    <button
+                      onClick={async () => {
+                        try {
+                          const res = await apiService.get(
+                            "/api/auth/mfa-status",
+                          );
+                          if (res.success) setMfaStatus(res.data);
+                        } catch (_err) {
+                          toast.error("Failed to load MFA status");
+                        }
+                      }}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors"
+                    >
+                      Load MFA Settings
+                    </button>
+                  </div>
+                ) : mfaBackupCodes ? (
+                  /* Show backup codes after setup */
+                  <div className="space-y-4">
+                    <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <i className="fa-solid fa-circle-check text-green-600"></i>
+                        <p className="font-semibold text-green-800">
+                          MFA Enabled Successfully!
+                        </p>
+                      </div>
+                      <p className="text-sm text-green-700">
+                        Save these backup codes in a safe place. Each can only
+                        be used once.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {mfaBackupCodes.map((code, i) => (
+                        <div
+                          key={i}
+                          className="bg-gray-100 rounded px-3 py-2 text-center font-mono text-sm"
+                        >
+                          {code}
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          mfaBackupCodes.join("\n"),
+                        );
+                        toast.success("Backup codes copied!");
+                      }}
+                      className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg text-sm font-medium transition-colors"
+                    >
+                      <i className="fa-solid fa-copy mr-2"></i>Copy All
+                    </button>
+                    <button
+                      onClick={() => {
+                        setMfaBackupCodes(null);
+                        setMfaStatus({ ...mfaStatus, mfaEnabled: true });
+                        setMfaSetup(null);
+                        setMfaCode("");
+                      }}
+                      className="ml-3 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
+                    >
+                      Done
+                    </button>
+                  </div>
+                ) : mfaStatus.mfaEnabled ? (
+                  /* MFA is ON — show disable option */
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-3 p-4 bg-green-50 border border-green-200 rounded-lg">
+                      <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center">
+                        <i className="fa-solid fa-check text-green-600"></i>
+                      </div>
+                      <div>
+                        <p className="font-semibold text-green-800">
+                          MFA is Enabled
+                        </p>
+                        <p className="text-sm text-green-700">
+                          Your account is protected with two-factor
+                          authentication.
+                          {mfaStatus.mfaVerifiedAt && (
+                            <span className="ml-1">
+                              Enabled on{" "}
+                              {new Date(
+                                mfaStatus.mfaVerifiedAt,
+                              ).toLocaleDateString()}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    {mfaStatus.orgMfaEnforced && (
+                      <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-700">
+                        <i className="fa-solid fa-triangle-exclamation mr-1"></i>
+                        MFA is required by your organization and cannot be
+                        disabled.
+                      </div>
+                    )}
+
+                    {!mfaStatus.orgMfaEnforced && (
+                      <div className="border border-red-200 rounded-lg p-4">
+                        <p className="font-medium text-gray-900 mb-3">
+                          Disable MFA
+                        </p>
+                        <p className="text-sm text-gray-600 mb-3">
+                          Enter your password to confirm disabling MFA.
+                        </p>
+                        <div className="flex gap-3">
+                          <input
+                            type="password"
+                            value={disablePassword}
+                            onChange={(e) => setDisablePassword(e.target.value)}
+                            placeholder="Enter your password"
+                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                          />
+                          <button
+                            disabled={!disablePassword || mfaLoading}
+                            onClick={async () => {
+                              setMfaLoading(true);
+                              try {
+                                const res = await apiService.post(
+                                  "/api/auth/mfa-disable",
+                                  { password: disablePassword },
+                                );
+                                if (res.success) {
+                                  toast.success("MFA disabled");
+                                  setMfaStatus({
+                                    ...mfaStatus,
+                                    mfaEnabled: false,
+                                  });
+                                  setDisablePassword("");
+                                } else {
+                                  toast.error(
+                                    res.error || "Failed to disable MFA",
+                                  );
+                                }
+                              } catch (err) {
+                                toast.error(
+                                  err.serverData?.error ||
+                                  "Failed to disable MFA",
+                                );
+                              } finally {
+                                setMfaLoading(false);
+                              }
+                            }}
+                            className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-lg text-sm font-medium transition-colors"
+                          >
+                            {mfaLoading ? (
+                              <i className="fa-solid fa-spinner fa-spin"></i>
+                            ) : (
+                              "Disable"
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : !mfaSetup ? (
+                  /* MFA is OFF — show enable option */
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-3 p-4 bg-gray-50 border border-gray-200 rounded-lg">
+                      <div className="w-10 h-10 bg-gray-200 rounded-full flex items-center justify-center">
+                        <i className="fa-solid fa-shield-halved text-gray-500"></i>
+                      </div>
+                      <div>
+                        <p className="font-semibold text-gray-800">
+                          MFA is Not Enabled
+                        </p>
+                        <p className="text-sm text-gray-600">
+                          Add an extra layer of security to your account using
+                          an authenticator app.
+                        </p>
+                      </div>
+                    </div>
+
+                    {mfaStatus.orgMfaEnforced && (
+                      <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-700">
+                        <i className="fa-solid fa-triangle-exclamation mr-1"></i>
+                        MFA is required by your organization. Please set it up
+                        to continue.
+                      </div>
+                    )}
+
+                    <button
+                      disabled={mfaLoading}
+                      onClick={async () => {
+                        setMfaLoading(true);
+                        try {
+                          const res = await apiService.post(
+                            "/api/auth/mfa-setup",
+                          );
+                          if (res.success) {
+                            setMfaSetup(res.data);
+                          } else {
+                            toast.error(
+                              res.error || "Failed to start MFA setup",
+                            );
+                          }
+                        } catch (_err) {
+                          toast.error("Failed to start MFA setup");
+                        } finally {
+                          setMfaLoading(false);
+                        }
+                      }}
+                      className="px-6 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 text-white rounded-lg font-medium transition-colors flex items-center gap-2"
+                    >
+                      {mfaLoading ? (
+                        <>
+                          <i className="fa-solid fa-spinner fa-spin"></i>{" "}
+                          Setting up...
+                        </>
+                      ) : (
+                        <>
+                          <i className="fa-solid fa-shield-halved"></i> Enable
+                          MFA
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  /* MFA Setup — QR code + verification */
+                  <div className="space-y-5">
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                      <p className="font-medium text-blue-800 mb-1">
+                        Step 1: Scan QR Code
+                      </p>
+                      <p className="text-sm text-blue-700">
+                        Scan this QR code with your authenticator app (Google
+                        Authenticator, Authy, etc.)
+                      </p>
+                    </div>
+
+                    <div className="flex justify-center">
+                      <div className="bg-white p-3 rounded-lg border border-gray-200 shadow-sm">
+                        <img
+                          src={mfaSetup.qrCode}
+                          alt="MFA QR Code"
+                          className="w-48 h-48"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="text-center">
+                      <p className="text-xs text-gray-500 mb-1">
+                        Or enter this key manually:
+                      </p>
+                      <code className="bg-gray-100 px-3 py-1.5 rounded text-sm font-mono select-all">
+                        {mfaSetup.secret}
+                      </code>
+                    </div>
+
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                      <p className="font-medium text-blue-800 mb-1">
+                        Step 2: Enter Verification Code
+                      </p>
+                      <p className="text-sm text-blue-700 mb-3">
+                        Enter the 6-digit code shown in your authenticator app
+                        to verify setup.
+                      </p>
+                      <div className="flex gap-3">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={mfaCode}
+                          onChange={(e) =>
+                            setMfaCode(
+                              e.target.value.replace(/\D/g, "").slice(0, 6),
+                            )
+                          }
+                          placeholder="000000"
+                          className="flex-1 px-4 py-3 border border-gray-300 rounded-lg text-center text-xl font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                        <button
+                          disabled={mfaCode.length < 6 || mfaLoading}
+                          onClick={async () => {
+                            setMfaLoading(true);
+                            try {
+                              const res = await apiService.post(
+                                "/api/auth/mfa-confirm",
+                                { code: mfaCode },
+                              );
+                              if (res.success) {
+                                setMfaBackupCodes(res.data.backupCodes);
+                                toast.success("MFA enabled!");
+                              } else {
+                                toast.error(res.error || "Invalid code");
+                              }
+                            } catch (err) {
+                              toast.error(
+                                err.serverData?.error || "Verification failed",
+                              );
+                            } finally {
+                              setMfaLoading(false);
+                            }
+                          }}
+                          className="px-6 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-lg font-medium transition-colors"
+                        >
+                          {mfaLoading ? (
+                            <i className="fa-solid fa-spinner fa-spin"></i>
+                          ) : (
+                            "Verify"
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        setMfaSetup(null);
+                        setMfaCode("");
+                      }}
+                      className="text-sm text-gray-500 hover:text-gray-700 transition-colors"
+                    >
+                      <i className="fa-solid fa-arrow-left mr-1"></i> Cancel
+                      setup
+                    </button>
                   </div>
                 )}
               </div>

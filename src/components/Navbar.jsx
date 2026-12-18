@@ -57,9 +57,12 @@ const Navbar = ({ user }) => {
     <nav className="sticky top-0 z-50 w-full bg-white border-b border-[#dbe0e6]">
       <div className="px-6 py-3 flex items-center justify-between">
         {/* Left: App Name */}
-        <div className="flex items-center gap-3">
-          <img src={stepsLogo} alt="StepsERP Logo" className="w-8 h-8" />
-          <h1 className="text-lg font-bold text-[#111418]">NETLINK</h1>
+        <div
+          className="flex items-center gap-3 cursor-pointer"
+          onClick={() => navigate("/home")}
+        >
+          <img src={stepsLogo} alt="Ping Logo" className="w-8 h-8" />
+          <h1 className="text-lg font-bold text-[#111418]">Ping</h1>
         </div>
 
         {/* Right: Notification & User */}
@@ -126,14 +129,14 @@ const Navbar = ({ user }) => {
                     className="w-full text-left px-4 py-2 text-sm text-[#111418] hover:bg-gray-100 flex items-center gap-3 transition-colors"
                   >
                     <i className="fa-solid fa-user text-sm w-4"></i>
-                    <span>View Profile</span>
+                    <span>Profile</span>
                   </button>
 
                   {/* Settings */}
                   <button
                     onClick={() => {
                       setIsDropdownOpen(false);
-                      // Add settings navigation if needed
+                      navigate("/home/settings");
                     }}
                     className="w-full text-left px-4 py-2 text-sm text-[#111418] hover:bg-gray-100 flex items-center gap-3 transition-colors"
                   >

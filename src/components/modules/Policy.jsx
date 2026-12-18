@@ -7,6 +7,48 @@ import { useDepartments } from "../../context/useDepartments";
 
 const Policy = () => {
   const { user } = useAuth();
+
+  const normalize = useCallback(
+    (value) =>
+      String(value || "")
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim(),
+    [],
+  );
+
+  const normalizeName = useCallback(
+    (value) => normalize(value).replace(/[^a-z0-9\s]/g, ""),
+    [normalize],
+  );
+
+  const canUserReviewPolicy = useCallback(
+    (policy) => {
+      if (!policy) return false;
+
+      const actorId = String(user?._id || user?.id || "").trim();
+      const actorEmail = normalize(
+        user?.primaryEmailAddress?.emailAddress || user?.email || "",
+      );
+      const actorName = normalizeName(
+        user?.fullName ||
+          [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
+          "",
+      );
+
+      const isAdmin = normalize(user?.role) === "admin";
+      if (isAdmin) return true;
+
+      return (
+        (policy.approverId && String(policy.approverId).trim() === actorId) ||
+        (policy.approverEmail &&
+          normalize(policy.approverEmail) === actorEmail) ||
+        (policy.approver && normalizeName(policy.approver) === actorName)
+      );
+    },
+    [normalize, normalizeName, user],
+  );
+
   const [policies, setPolicies] = useState([]);
   const [policiesLoading, setPoliciesLoading] = useState(true);
   const { departments, loading: departmentsLoading } = useDepartments();
@@ -171,7 +213,7 @@ const Policy = () => {
       }
 
       const response = await apiService.get(
-        `/api/policies?${params.toString()}`
+        `/api/policies?${params.toString()}`,
       );
       if (response.data) {
         setPolicies(response.data);
@@ -214,7 +256,7 @@ const Policy = () => {
 
     // Count existing policies for this department
     const departmentPolicies = policies.filter(
-      (p) => p.category === department
+      (p) => p.category === department,
     );
     const nextNumber = String(departmentPolicies.length + 1).padStart(3, "0");
 
@@ -488,7 +530,7 @@ const Policy = () => {
         },
       });
       toast.success(
-        `Version ${versionToRestore.version} restored successfully`
+        `Version ${versionToRestore.version} restored successfully`,
       );
       setVersionHistoryModal(null);
       setActionMenuOpen(null);
@@ -683,7 +725,10 @@ const Policy = () => {
                 <option disabled>Loading departments...</option>
               ) : (
                 departments.map((dept) => (
-                  <option key={dept.id} value={dept.name}>
+                  <option
+                    key={dept.id || dept._id || dept.code || dept.name}
+                    value={dept.name}
+                  >
                     {dept.name}
                   </option>
                 ))
@@ -799,12 +844,12 @@ const Policy = () => {
                       <div className="flex items-center gap-3">
                         <div
                           className={`w-10 h-10 ${getCategoryColor(
-                            policy.category
+                            policy.category,
                           )} rounded-lg flex items-center justify-center`}
                         >
                           <i
                             className={`fa-solid ${getCategoryIcon(
-                              policy.category
+                              policy.category,
                             )}`}
                           ></i>
                         </div>
@@ -832,7 +877,7 @@ const Policy = () => {
                               month: "short",
                               day: "2-digit",
                               year: "numeric",
-                            }
+                            },
                           )}
                         </p>
                         <p className="text-xs text-gray-500">
@@ -841,7 +886,7 @@ const Policy = () => {
                             {
                               hour: "2-digit",
                               minute: "2-digit",
-                            }
+                            },
                           )}
                         </p>
                       </div>
@@ -859,7 +904,7 @@ const Policy = () => {
                     <td className="px-6 py-4">
                       <span
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${getStatusColor(
-                          policy.status
+                          policy.status,
                         )}`}
                       >
                         <i
@@ -872,7 +917,7 @@ const Policy = () => {
                       <button
                         onClick={() =>
                           setActionMenuOpen(
-                            actionMenuOpen === policy._id ? null : policy._id
+                            actionMenuOpen === policy._id ? null : policy._id,
                           )
                         }
                         className="text-gray-600 hover:text-gray-900 px-3 py-1 rounded hover:bg-gray-100 transition-colors"
@@ -916,15 +961,16 @@ const Policy = () => {
                                 Submit for Approval
                               </button>
                             )}
-                            {policy.status === "Pending Approval" && (
-                              <button
-                                onClick={() => setApprovalModal(policy)}
-                                className="w-full text-left px-4 py-2 text-sm text-green-700 hover:bg-green-50 flex items-center gap-2"
-                              >
-                                <i className="fa-solid fa-check-circle"></i>
-                                Review & Approve
-                              </button>
-                            )}
+                            {policy.status === "Pending Approval" &&
+                              canUserReviewPolicy(policy) && (
+                                <button
+                                  onClick={() => setApprovalModal(policy)}
+                                  className="w-full text-left px-4 py-2 text-sm text-green-700 hover:bg-green-50 flex items-center gap-2"
+                                >
+                                  <i className="fa-solid fa-check-circle"></i>
+                                  Review & Approve
+                                </button>
+                              )}
                             <button
                               onClick={() => handleEditPolicy(policy._id)}
                               className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2"
@@ -1173,12 +1219,12 @@ const Policy = () => {
                     <span className="text-gray-300">•</span>
                     <span
                       className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${getStatusColor(
-                        viewPolicyModal.status
+                        viewPolicyModal.status,
                       )}`}
                     >
                       <i
                         className={`fa-solid ${getStatusIcon(
-                          viewPolicyModal.status
+                          viewPolicyModal.status,
                         )}`}
                       ></i>
                       {viewPolicyModal.status}
@@ -1246,8 +1292,8 @@ const Policy = () => {
                           viewPolicyModal.documentType?.includes("pdf")
                             ? "fa-file-pdf text-red-500"
                             : viewPolicyModal.documentType?.includes("word")
-                            ? "fa-file-word text-blue-500"
-                            : "fa-file text-gray-500"
+                              ? "fa-file-word text-blue-500"
+                              : "fa-file text-gray-500"
                         } text-lg`}
                       ></i>
                       <span className="text-sm font-medium text-gray-900">
@@ -1543,36 +1589,53 @@ const Policy = () => {
               </div>
 
               {/* Approval Actions */}
-              <div className="space-y-3 pt-4 border-t border-gray-200">
-                <p className="text-sm text-gray-600 mb-4">
-                  Review the policy document above and choose an action:
-                </p>
-                <div className="flex gap-3">
+              {canUserReviewPolicy(approvalModal) ? (
+                <div className="space-y-3 pt-4 border-t border-gray-200">
+                  <p className="text-sm text-gray-600 mb-4">
+                    Review the policy document above and choose an action:
+                  </p>
+                  <div className="flex gap-3">
+                    <button
+                      onClick={() => handleApprovePolicy(approvalModal._id)}
+                      className="flex-1 px-4 py-3 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
+                    >
+                      <i className="fa-solid fa-check-circle"></i>
+                      Approve & Publish
+                    </button>
+                    <button
+                      onClick={() => handleRejectPolicy(approvalModal._id)}
+                      className="flex-1 px-4 py-3 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
+                    >
+                      <i className="fa-solid fa-times-circle"></i>
+                      Reject & Return
+                    </button>
+                  </div>
                   <button
-                    onClick={() => handleApprovePolicy(approvalModal._id)}
-                    className="flex-1 px-4 py-3 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
+                    onClick={() => {
+                      setApprovalModal(null);
+                      setActionMenuOpen(null);
+                    }}
+                    className="w-full px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg font-medium transition-colors"
                   >
-                    <i className="fa-solid fa-check-circle"></i>
-                    Approve & Publish
-                  </button>
-                  <button
-                    onClick={() => handleRejectPolicy(approvalModal._id)}
-                    className="flex-1 px-4 py-3 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
-                  >
-                    <i className="fa-solid fa-times-circle"></i>
-                    Reject & Return
+                    Cancel
                   </button>
                 </div>
-                <button
-                  onClick={() => {
-                    setApprovalModal(null);
-                    setActionMenuOpen(null);
-                  }}
-                  className="w-full px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg font-medium transition-colors"
-                >
-                  Cancel
-                </button>
-              </div>
+              ) : (
+                <div className="space-y-3 pt-4 border-t border-gray-200">
+                  <p className="text-sm text-gray-600">
+                    You are not assigned to review this policy.
+                  </p>
+                  <button
+                    onClick={() => {
+                      setApprovalModal(null);
+                      setActionMenuOpen(null);
+                    }}
+                    className="w-full px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg font-medium transition-colors"
+                  >
+                    Close
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1681,7 +1744,7 @@ const Policy = () => {
                                       month: "short",
                                       day: "2-digit",
                                       year: "numeric",
-                                    }
+                                    },
                                   )}{" "}
                                   at{" "}
                                   {new Date(version.date).toLocaleTimeString(
@@ -1689,7 +1752,7 @@ const Policy = () => {
                                     {
                                       hour: "2-digit",
                                       minute: "2-digit",
-                                    }
+                                    },
                                   )}
                                 </p>
                               </div>
@@ -1698,7 +1761,7 @@ const Policy = () => {
                                   onClick={() =>
                                     handleRestoreVersion(
                                       versionHistoryModal._id,
-                                      version
+                                      version,
                                     )
                                   }
                                   className="px-3 py-1 text-xs font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors"
@@ -1750,7 +1813,7 @@ const Policy = () => {
                                     link.click();
                                     document.body.removeChild(link);
                                     toast.success(
-                                      `Downloading ${version.version}...`
+                                      `Downloading ${version.version}...`,
                                     );
                                   } else {
                                     toast.error("Document not available");
@@ -1764,7 +1827,7 @@ const Policy = () => {
                             </div>
                           </div>
                         </div>
-                      )
+                      ),
                     )}
                   </div>
                 ) : (
