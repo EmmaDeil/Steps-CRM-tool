@@ -244,11 +244,14 @@ await apiService.accounting.createTransaction({
 ### Available Endpoints
 
 #### Attendance Module
-- `GET /api/attendance` - Get all attendance records
-- `GET /api/attendance/:id` - Get specific record
-- `POST /api/attendance` - Create record
-- `PUT /api/attendance/:id` - Update record
-- `DELETE /api/attendance/:id` - Delete record
+- Authenticated employees check in with `POST /api/attendance` and check out with `POST /api/attendance/checkout`. `GET /api/attendance` returns their recent check-ins; Admin also sees today's team status.
+- The account email must match exactly one employee record. Only active employees can check in. One check-in per employee per attendance day is allowed; an open check-in must be closed before another, including overnight.
+- Admin configures start time, IANA timezone, grace period, and working days in System Settings (defaults: 09:00 Africa/Lagos, 20 minutes, Monday-Friday). After the grace period, active employees without a check-in or verified approved leave are shown as absent; before it they are pending. Late employees count as present. Check-ins on non-working days are not marked late. This is a current-day calculation, not a historical absence record.
+- Only leave requests submitted by an authenticated employee and approved by an Admin are treated as verified leave. Older approved requests and manually marked "On Leave" profiles are shown as unverified, not absent, until reviewed. Leave dates are inclusive calendar dates.
+- Check-in asks the browser for location; denied or unavailable location does not block check-in. The audit entry records coordinates and accuracy or unavailability. Browser coordinates are self-reported, not proof of presence. Only Admin can view location in audit logs. Check-in audit entries are retained in the active audit log while the employee exists; deleting the employee removes their location from active and archived logs. Externally downloaded backups must be managed separately.
+- MongoDB must support transactions (replica set or sharded cluster) and index creation: check-in and audit logging, as well as employee deletion and location removal, must succeed together. Attendance data from the old in-memory flow cannot be recovered; the legacy attendance collection and external service are not synchronized. External synchronization requires a documented API.
+- New accounts remain pending until an Admin verifies the person's identity and activates them. Existing accounts must be reviewed before relying on email matching; activation alone does not verify email ownership.
+- Attendance analytics show on-time and late check-ins for the last 28 days; they do not reconstruct historical absences or leave.
 
 #### Accounting Module
 - `GET /api/accounting/transactions` - Get transactions

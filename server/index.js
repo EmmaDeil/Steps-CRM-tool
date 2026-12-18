@@ -5,6 +5,7 @@ const cors = require('cors');
 const morgan = require('morgan');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const cookieParser = require('cookie-parser');
 const mongoSanitize = require('express-mongo-sanitize');
 const mongoose = require('mongoose');
 const path = require('path');
@@ -104,6 +105,7 @@ const DEFAULT_DEPARTMENTS = [
   { name: 'Legal', code: 'LEG', icon: 'fa-gavel', color: 'red' },
   { name: 'Marketing', code: 'MKT', icon: 'fa-bullhorn', color: 'orange' },
   { name: 'Operations', code: 'OPS', icon: 'fa-cogs', color: 'gray' },
+  
 ];
 
 const DEFAULT_JOB_TITLES = [
@@ -124,10 +126,18 @@ const http = require('http');
 
 const app = express();
 const httpServer = http.createServer(app);
+const authCookieOptions = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+  path: '/',
+};
 
 // Security Middleware
 app.use(helmet()); // Secure HTTP headers
 app.use(mongoSanitize()); // Sanitize MongoDB queries
+app.use(cookieParser());
 
 // CORS configuration (MUST BE BEFORE RATE LIMITER OR CORS WILL FAIL ON 429)
 if (!process.env.FRONTEND_URL) {
@@ -139,6 +149,14 @@ app.use(cors({
   credentials: true,
   optionsSuccessStatus: 200,
 }));
+
+app.use((req, res, next) => {
+  if (req.cookies?.authToken && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+      req.get('origin') !== process.env.FRONTEND_URL) {
+    return res.status(403).json({ message: 'Invalid request origin' });
+  }
+  next();
+});
 
 // Rate limiting
 const limiter = rateLimit({
@@ -287,7 +305,7 @@ async function start() {
 
   // API endpoints using centralized server API helpers
   const api = require('./api');
-  const { authMiddleware, generateToken } = require('./middleware/auth');
+  const { authMiddleware, requireRole, generateToken } = require('./middleware/auth');
   const crypto = require('crypto');
 
   // ==================== HEALTH CHECK ROUTE ====================
@@ -325,16 +343,13 @@ async function start() {
   // ==================== AUTHENTICATION ROUTES ====================
 
   // Signup
-  app.post('/api/auth/signup', async (req, res) => {
+  app.post('/api/auth/signup', authLimiter, async (req, res) => {
     try {
-      console.log('Signup payload:', req.body);
-
       // Sanitize inputs
       const firstName = (req.body.firstName || '').toString().trim();
       const lastName = (req.body.lastName || '').toString().trim();
       const email = (req.body.email || '').toString().trim().toLowerCase();
       const password = (req.body.password || '').toString();
-      const role = (req.body.role || 'user').toString().trim();
       const department = (req.body.department || '').toString().trim() || null;
       const jobTitle = (req.body.jobTitle || '').toString().trim() || null;
 
@@ -405,37 +420,17 @@ async function start() {
         lastName,
         email: email.toLowerCase(),
         password,
-        role: role || 'user',
-        status: 'Active',
+        role: 'user',
+        status: 'Pending',
         department: (typeof foundDept !== 'undefined' && foundDept) ? foundDept.name : (department || null),
         jobTitle: (typeof foundJT !== 'undefined' && foundJT) ? foundJT.title : (jobTitle || null),
       });
 
       await user.save();
 
-      // Generate token with role
-      const token = generateToken(user._id, user.role);
-
-      // Return user data without password
-      const userData = {
-        _id: user._id,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        fullName: user.fullName,
-        email: user.email,
-        role: user.role,
-        status: user.status,
-        department: user.department || null,
-        jobTitle: user.jobTitle || null,
-      };
-
       res.status(201).json({
         success: true,
-        message: 'Account created successfully',
-        data: {
-          user: userData,
-          token,
-        },
+        message: 'Account created. An administrator must verify and activate it before login.',
       });
     } catch (error) {
       console.error('Signup error:', error);
@@ -447,10 +442,8 @@ async function start() {
   });
 
   // Login
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', authLimiter, async (req, res) => {
     try {
-      console.log('Login payload:', req.body);
-
       // Sanitize inputs
       const email = (req.body.email || '').toString().trim().toLowerCase();
       const password = (req.body.password || '').toString();
@@ -517,12 +510,12 @@ async function start() {
         jobTitle: user.jobTitle,
       };
 
+      res.cookie('authToken', token, authCookieOptions);
       res.json({
         success: true,
         message: 'Login successful',
         data: {
           user: userData,
-          token,
         },
       });
     } catch (error) {
@@ -568,7 +561,12 @@ async function start() {
   // Logout
   app.post('/api/auth/logout', authMiddleware, async (req, res) => {
     try {
-      // In a JWT-based system, logout is handled client-side by removing the token
+      res.clearCookie('authToken', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+        path: '/',
+      });
       res.json({
         success: true,
         message: 'Logged out successfully',
@@ -583,7 +581,7 @@ async function start() {
   });
 
   // Forgot password
-  app.post('/api/auth/forgot-password', async (req, res) => {
+  app.post('/api/auth/forgot-password', authLimiter, async (req, res) => {
     try {
       const { email } = req.body;
 
@@ -625,7 +623,7 @@ async function start() {
   });
 
   // Reset password
-  app.post('/api/auth/reset-password', async (req, res) => {
+  app.post('/api/auth/reset-password', authLimiter, async (req, res) => {
     try {
       const { token, newPassword } = req.body;
 
@@ -633,6 +631,13 @@ async function start() {
         return res.status(400).json({
           success: false,
           error: 'Token and new password are required',
+        });
+      }
+
+      if (newPassword.toString().length < 8) {
+        return res.status(400).json({
+          success: false,
+          error: 'Password must be at least 8 characters',
         });
       }
 
@@ -770,23 +775,22 @@ async function start() {
 
   app.get('/api/analytics/reports', async (req, res) => {
     try {
-      // 1. Attendance Data Aggregation (Weekly mock bins relying on real counts if possible)
-      // Since the app uses a proxy for attendance or small local lists, we will build a responsive
-      // mock array that uses real DB scales if available, otherwise defaulting to standard percentiles.
-      let attendanceRecords = [];
-      try {
-        attendanceRecords = await AttendanceModel.find().lean();
-      } catch(e) {}
-      
-      const totalAttendance = attendanceRecords.length || 100;
-      const presentBase = Math.floor(totalAttendance * 0.85);
-      
-      const attendanceData = [
-        { name: "Week 1", present: presentBase + 5, absent: 5, late: 5 },
-        { name: "Week 2", present: presentBase + 2, absent: 8, late: 12 },
-        { name: "Week 3", present: presentBase + 8, absent: 2, late: 3 },
-        { name: "Week 4", present: presentBase, absent: 10, late: 15 },
-      ];
+      const { DEFAULT_SCHEDULE, localTime } = require('./utils/attendance');
+      const attendanceSettings = await require('./models/SystemSettings').findOne().lean();
+      const timezone = attendanceSettings?.attendanceSchedule?.timezone || DEFAULT_SCHEDULE.timezone;
+      const today = localTime(new Date(), timezone).date;
+      const lastDay = new Date(`${today}T00:00:00Z`);
+      const firstDay = new Date(lastDay.getTime() - 27 * 86400000).toISOString().slice(0, 10);
+      const attendanceRecords = await require('./models/AttendanceCheckIn').find({
+        date: { $gte: firstDay, $lte: today },
+      }).lean();
+      const attendanceData = Array.from({ length: 4 }, (_, index) => ({
+        name: `Week ${index + 1}`, present: 0, late: 0,
+      }));
+      attendanceRecords.forEach(record => {
+        const offset = Math.floor((Date.parse(`${record.date}T00:00:00Z`) - Date.parse(`${firstDay}T00:00:00Z`)) / 86400000);
+        if (offset >= 0 && offset < 28) attendanceData[Math.floor(offset / 7)][record.status]++;
+      });
 
       // 2. Approvals Aggregation (Leave, Travel, Purchase Orders)
       let leaves = [], travels = [], purchases = [];
@@ -866,6 +870,11 @@ async function start() {
         success: true,
         data: {
           attendanceData,
+          attendanceStats: {
+            checkIns: attendanceRecords.length,
+            late: attendanceRecords.filter(record => record.status === 'late').length,
+            onTime: attendanceRecords.filter(record => record.status === 'present').length,
+          },
           approvalData,
           financialData,
           facilityData,
@@ -883,80 +892,7 @@ async function start() {
     res.json(a || {});
   });
 
-  const SystemSettingsModel = require('./models/SystemSettings');
-  const axios = require('axios');
-  
-  let localAttendanceRecords = [];
-
-  app.post('/api/attendance', async (req, res) => {
-    try {
-      const { name, employeeId, status } = req.body;
-      const newRecord = {
-        name: name || 'Demo User',
-        employeeId: employeeId || 'EMP-1337',
-        status: status || 'present',
-        checkInTime: new Date()
-      };
-      // Keep only most recent 50 records to prevent memory leak
-      localAttendanceRecords.unshift(newRecord);
-      if (localAttendanceRecords.length > 50) localAttendanceRecords.pop();
-
-      res.status(201).json({ message: 'Attendance marked', record: newRecord });
-    } catch (e) {
-      console.error(e);
-      res.status(500).json({ error: 'Failed to mark attendance' });
-    }
-  });
-
-  app.get('/api/attendance', async (req, res) => {
-    try {
-      const settings = await SystemSettingsModel.findOne();
-      const apiKey = settings?.attendanceApiKey;
-
-      if (apiKey) {
-        const endpoints = [
-          'https://attendance-app-swart-iota.vercel.app/api/attendance',
-          'https://attendance-app-swart-iota.vercel.app/api/hr/employees',
-          'https://attendance-app-swart-iota.vercel.app/attendance',
-          'https://attendance-app-swart-iota.vercel.app/'
-        ];
-
-        for (const url of endpoints) {
-          try {
-            const response = await axios.get(url, {
-              headers: { 'x-api-key': apiKey },
-              timeout: 5000 // 5 seconds timeout
-            });
-            if (response.data) {
-              return res.json(response.data);
-            }
-          } catch (err) {
-            // Ignore errors for individual endpoints, move to next
-            console.log(`Endpoint ${url} failed: ${err.message}`);
-          }
-        }
-        
-        console.error('All external attendance endpoints failed.');
-      }
-    } catch (error) {
-      console.error('Error in external attendance proxy:', error.message);
-    }
-    
-    // Remote fetch failed or no API key. Fall back to local volatile session records.
-    const presentCount = localAttendanceRecords.filter(r => r.status === 'present' || r.status === 'on-time').length;
-    const leaveCount = localAttendanceRecords.filter(r => r.status === 'leave' || r.status === 'on-leave').length;
-    const absentCount = localAttendanceRecords.filter(r => r.status === 'absent').length;
-    const lateCount = localAttendanceRecords.filter(r => r.status === 'late').length;
-
-    res.json({ 
-      records: localAttendanceRecords, 
-      totalEmployees: localAttendanceRecords.length,
-      presentCount,
-      leaveCount,
-      absentCount,
-      lateCount
-    });
-  });
+  app.use('/api/attendance', require('./routes/attendance.routes'));
 
   // Material Requests endpoints
   app.get('/api/material-requests', async (req, res) => {
@@ -1526,7 +1462,7 @@ async function start() {
   });
 
   // Create new user
-  app.post('/api/users', async (req, res) => {
+  app.post('/api/users', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { fullName, email, role, permissions, invitedBy } = req.body;
 
@@ -1555,7 +1491,7 @@ async function start() {
   });
 
   // Update user
-  app.patch('/api/users/:id', async (req, res) => {
+  app.patch('/api/users/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { fullName, email, role, status, permissions } = req.body;
       
@@ -1584,7 +1520,7 @@ async function start() {
   });
 
   // Delete user
-  app.delete('/api/users/:id', async (req, res) => {
+  app.delete('/api/users/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const user = await UserModel.findByIdAndDelete(req.params.id);
 
@@ -1600,7 +1536,7 @@ async function start() {
   });
 
   // Request password reset
-  app.post('/api/users/:id/reset-password', async (req, res) => {
+  app.post('/api/users/:id/reset-password', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const user = await UserModel.findById(req.params.id);
 
@@ -1630,7 +1566,7 @@ async function start() {
   });
 
   // Update user status (activate/deactivate)
-  app.patch('/api/users/:id/status', async (req, res) => {
+  app.patch('/api/users/:id/status', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { status } = req.body;
 
@@ -1933,6 +1869,7 @@ async function start() {
       
       const [logs, total] = await Promise.all([
         AuditLogModel.find(query)
+          .select(req.user.role === 'Admin' ? '+attendanceLocation' : '')
           .sort({ timestamp: -1 })
           .skip(skip)
           .limit(parseInt(limit)),
@@ -1957,6 +1894,9 @@ async function start() {
   // Create audit log entry
   app.post('/api/audit-logs', async (req, res) => {
     try {
+      if (req.body.attendanceLocation || ['Attendance Check-in', 'Attendance Check-out'].includes(req.body.action)) {
+        return res.status(403).json({ message: 'Attendance audit entries are created by the server.' });
+      }
       const log = new AuditLogModel({
         ...req.body,
         ipAddress: req.body.ipAddress || req.ip || req.connection.remoteAddress || 'Unknown',
@@ -2571,7 +2511,8 @@ async function start() {
       cutoffDate.setDate(cutoffDate.getDate() - retentionPeriod);
 
       // Find old logs to archive
-      const logsToArchive = await AuditLogModel.find({ timestamp: { $lt: cutoffDate } });
+      const archiveFilter = { timestamp: { $lt: cutoffDate }, action: { $ne: 'Attendance Check-in' } };
+      const logsToArchive = await AuditLogModel.find(archiveFilter);
 
       if (logsToArchive.length === 0) {
         return res.json({ message: 'No logs to archive', count: 0 });
@@ -2600,7 +2541,7 @@ async function start() {
       await ArchivedLogModel.insertMany(archivedLogs);
 
       // Delete original logs
-      await AuditLogModel.deleteMany({ timestamp: { $lt: cutoffDate } });
+      await AuditLogModel.deleteMany(archiveFilter);
 
       // Update settings
       if (settings) {
@@ -3757,9 +3698,31 @@ async function start() {
   });
 
   // Create leave request
-  app.post('/api/approval/leave-requests', async (req, res) => {
+  app.post('/api/approval/leave-requests', authMiddleware, async (req, res) => {
     try {
-      const request = await api.createLeaveRequest(req.body);
+      const email = req.user.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const employees = await EmployeeModel.find({ email: { $regex: `^${email}$`, $options: 'i' } }).limit(2);
+      if (employees.length !== 1 || employees[0].status !== 'Active') {
+        return res.status(409).json({ error: 'Your account must match exactly one active employee.' });
+      }
+      const { leaveType, fromDate, toDate, reason, managerId, managerName, managerEmail } = req.body;
+      const { workingDaysBetween } = require('./utils/attendance');
+      const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+      if (!validDate(fromDate) || !validDate(toDate) || fromDate > toDate || Date.parse(toDate) - Date.parse(fromDate) > 366 * 86400000 || !['annual', 'sick', 'personal', 'unpaid'].includes(leaveType) || !managerId || !managerName) {
+        return res.status(400).json({ error: 'Invalid leave request dates, type, or manager.' });
+      }
+      const employee = employees[0];
+      const request = await api.createLeaveRequest({
+        employeeId: employee.employeeId || String(employee._id),
+        employeeName: `${employee.firstName} ${employee.lastName}`,
+        userId: String(req.user._id),
+        attendanceEmployee: employee._id,
+        authenticatedSubmission: true,
+        department: employee.department,
+        leaveType, fromDate, toDate, reason, managerId, managerName, managerEmail,
+        days: workingDaysBetween(fromDate, toDate),
+        status: 'pending_manager',
+      });
       res.status(201).json({ success: true, data: request });
     } catch (error) {
       console.error('Error creating leave request:', error);
@@ -3768,7 +3731,7 @@ async function start() {
   });
 
   // Manager approves leave request
-  app.post('/api/approval/leave-requests/:id/manager-approve', async (req, res) => {
+  app.post('/api/approval/leave-requests/:id/manager-approve', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { comments } = req.body;
       const request = await api.updateLeaveRequestStatus(
@@ -3789,7 +3752,7 @@ async function start() {
   });
 
   // Manager rejects leave request
-  app.post('/api/approval/leave-requests/:id/manager-reject', async (req, res) => {
+  app.post('/api/approval/leave-requests/:id/manager-reject', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { comments } = req.body;
       const request = await api.updateLeaveRequestStatus(
@@ -3807,7 +3770,7 @@ async function start() {
   });
 
   // HR approves leave request (final approval)
-  app.post('/api/approval/leave-requests/:id/hr-approve', async (req, res) => {
+  app.post('/api/approval/leave-requests/:id/hr-approve', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { comments } = req.body;
       const request = await api.updateLeaveRequestStatus(
@@ -3840,7 +3803,7 @@ async function start() {
   });
 
   // HR rejects leave request
-  app.post('/api/approval/leave-requests/:id/hr-reject', async (req, res) => {
+  app.post('/api/approval/leave-requests/:id/hr-reject', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { comments } = req.body;
       const request = await api.updateLeaveRequestStatus(
@@ -4737,6 +4700,7 @@ async function start() {
   };
 
   await initializeSystemData();
+  await require('./models/AttendanceCheckIn').createIndexes();
 
   const server = httpServer.listen(port, () => {
     console.log(`Steps backend listening on http://localhost:${port}`);
@@ -4760,7 +4724,8 @@ async function start() {
       cutoffDate.setDate(cutoffDate.getDate() - retentionPeriod);
 
       // Find old logs to archive
-      const logsToArchive = await AuditLogModel.find({ timestamp: { $lt: cutoffDate } });
+      const archiveFilter = { timestamp: { $lt: cutoffDate }, action: { $ne: 'Attendance Check-in' } };
+      const logsToArchive = await AuditLogModel.find(archiveFilter);
 
       if (logsToArchive.length === 0) {
         console.log('📦 Auto-archive: No logs to archive');
@@ -4790,7 +4755,7 @@ async function start() {
       await ArchivedLogModel.insertMany(archivedLogs);
 
       // Delete original logs
-      await AuditLogModel.deleteMany({ timestamp: { $lt: cutoffDate } });
+      await AuditLogModel.deleteMany(archiveFilter);
 
       // Update settings
       settings.logRetentionPolicy.lastArchiveDate = new Date();

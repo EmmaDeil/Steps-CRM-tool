@@ -172,8 +172,8 @@ const Signup = () => {
     try {
       const result = await signup(payload);
       if (result.success) {
-        toast.success("Account created successfully!");
-        navigate("/home");
+        toast.success(result.message || "Account created. Please wait for administrator activation.");
+        navigate("/");
       } else {
         toast.error(result.error || "Failed to create account");
       }

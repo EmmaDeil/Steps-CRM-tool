@@ -4,6 +4,9 @@ const leaveRequestSchema = new mongoose.Schema({
   employeeId: { type: String, required: true },
   employeeName: { type: String, required: true },
   userId: { type: String, required: true },
+  attendanceEmployee: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee' },
+  authenticatedSubmission: { type: Boolean, default: false },
+  adminApproved: { type: Boolean, default: false },
   department: { type: String },
   leaveType: { 
     type: String, 

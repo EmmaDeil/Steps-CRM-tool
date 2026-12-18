@@ -79,7 +79,7 @@ const Admin = () => {
       if (searchQuery) params.append("search", searchQuery);
 
       const response = await apiService.get(`/api/users?${params.toString()}`);
-      setUsers(response.data || []);
+      setUsers(Array.isArray(response) ? response : []);
       // Reset error flag on success
       if (errorToastShownRef.current["users"]) {
         errorToastShownRef.current["users"] = false;
@@ -117,8 +117,8 @@ const Admin = () => {
       if (logFilterAction) params.append("action", logFilterAction);
       if (logFilterStatus) params.append("status", logFilterStatus);
       const res = await apiService.get(`/api/admin/logs?${params}`);
-      setLogs(res.data?.logs || []);
-      setLogPagination(res.data?.pagination || { total: 0, pages: 1 });
+      setLogs(res.logs || []);
+      setLogPagination(res.pagination || { total: 0, pages: 1 });
     } catch (err) {
       console.error("Error fetching logs:", err);
       toast.error("Failed to load audit logs");
@@ -174,7 +174,7 @@ const Admin = () => {
           apiService.get("/api/users"),
         ]);
 
-      const users = usersRes.data || [];
+      const users = Array.isArray(usersRes) ? usersRes : [];
       const activeUsersCount = users.filter(
         (u) => u.status === "Active"
       ).length;
@@ -635,7 +635,7 @@ const Admin = () => {
   }
 
   if (activeView === "logs") {
-    const actionTypes = ['Login','Logout','Failed Login','Config Update','User Created','User Updated','User Deleted','Role Changed','Access Denied','Export','API Key','Password Reset','MFA Enabled','MFA Disabled','Session Terminated','Backup','Restore','Import','Approval Flow','Approval','Other'];
+    const actionTypes = ['Login','Logout','Failed Login','Config Update','User Created','User Updated','User Deleted','Role Changed','Access Denied','Export','API Key','Password Reset','MFA Enabled','MFA Disabled','Session Terminated','Backup','Restore','Import','Approval Flow','Approval','Attendance Check-in','Attendance Check-out','Other'];
     const statusTypes = ['Success','Failed','Warning'];
     const actionColors = { Login:'blue', Logout:'gray', 'Failed Login':'red', 'Config Update':'orange', 'User Created':'green', 'User Updated':'blue', 'User Deleted':'red', 'Role Changed':'purple', 'Access Denied':'red', Export:'blue', 'API Key':'purple', 'Password Reset':'orange', 'MFA Enabled':'green', 'MFA Disabled':'red', 'Session Terminated':'red', Backup:'blue', Restore:'green', Import:'blue', 'Approval Flow':'purple', Approval:'green', Other:'gray' };
     const badgeClasses = { blue: 'bg-blue-100 text-blue-700', green: 'bg-green-100 text-green-700', red: 'bg-red-100 text-red-700', orange: 'bg-orange-100 text-orange-700', purple: 'bg-purple-100 text-purple-700', gray: 'bg-gray-100 text-gray-600' };
@@ -708,6 +708,7 @@ const Admin = () => {
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Actor</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Action</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Description</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Check-in location</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Status</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">IP</th>
                     </tr>
@@ -735,6 +736,11 @@ const Admin = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-gray-700 max-w-xs truncate">{log.description}</td>
+                        <td className="px-4 py-3 text-gray-700 text-xs">
+                          {log.attendanceLocation?.status === 'available'
+                            ? `${log.attendanceLocation.latitude}, ${log.attendanceLocation.longitude} (±${log.attendanceLocation.accuracy} m)`
+                            : log.attendanceLocation?.status === 'unavailable' ? 'Unavailable' : '—'}
+                        </td>
                         <td className="px-4 py-3">
                           <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                             log.status === 'Success' ? 'bg-green-100 text-green-700' :

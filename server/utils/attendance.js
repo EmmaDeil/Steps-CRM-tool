@@ -1,0 +1,85 @@
+const DEFAULT_SCHEDULE = {
+  startTime: '09:00',
+  timezone: 'Africa/Lagos',
+  graceMinutes: 20,
+  workdays: [1, 2, 3, 4, 5],
+};
+
+function validateSchedule(schedule) {
+  if (!schedule || !/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.startTime || '')) {
+    return 'Start time must be in HH:MM format';
+  }
+  if (typeof schedule.timezone !== 'string' || !schedule.timezone.trim()) return 'Invalid attendance timezone';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: schedule.timezone }).format();
+  } catch {
+    return 'Invalid attendance timezone';
+  }
+  if (!Number.isInteger(schedule.graceMinutes) || schedule.graceMinutes < 0 || schedule.graceMinutes > 1439) {
+    return 'Grace period must be between 0 and 1439 minutes';
+  }
+  if (!Array.isArray(schedule.workdays) || schedule.workdays.length === 0 ||
+      schedule.workdays.some(day => !Number.isInteger(day) || day < 0 || day > 6) ||
+      new Set(schedule.workdays).size !== schedule.workdays.length) {
+    return 'Select at least one valid working day';
+  }
+  const [hours, minutes] = schedule.startTime.split(':').map(Number);
+  if (hours * 60 + minutes + schedule.graceMinutes >= 1440) {
+    return 'Start time plus grace period must be before midnight';
+  }
+  return null;
+}
+
+function localTime(date, timezone) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    weekday: 'short',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const weekdays = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return {
+    date: `${values.year}-${values.month}-${values.day}`,
+    seconds: Number(values.hour) * 3600 + Number(values.minute) * 60 + Number(values.second),
+    milliseconds: date.getUTCMilliseconds(),
+    weekday: weekdays[values.weekday],
+  };
+}
+
+function isLate(date, schedule) {
+  const [hours, minutes] = schedule.startTime.split(':').map(Number);
+  const time = localTime(date, schedule.timezone);
+  if (!schedule.workdays.includes(time.weekday)) return false;
+  return time.seconds * 1000 + time.milliseconds > (hours * 60 + minutes + schedule.graceMinutes) * 60000;
+}
+
+function validateLocation(location) {
+  if (!location || location.status === 'unavailable') return { status: 'unavailable' };
+  const { latitude, longitude, accuracy } = location;
+  if (location.status !== 'available' ||
+      !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+      !Number.isFinite(longitude) || longitude < -180 || longitude > 180 ||
+      !Number.isFinite(accuracy) || accuracy < 0) {
+    throw new Error('Invalid location');
+  }
+  return { status: 'available', latitude, longitude, accuracy };
+}
+
+function teamStatus({ checkIn, verifiedLeave, unverifiedLeave, now, schedule }) {
+  if (verifiedLeave) return 'leave';
+  if (checkIn) return checkIn.status;
+  if (unverifiedLeave) return 'leave-unverified';
+  if (!schedule.workdays.includes(localTime(now, schedule.timezone).weekday)) return 'off';
+  return isLate(now, schedule) ? 'absent' : 'pending';
+}
+
+function workingDaysBetween(fromDate, toDate) {
+  let count = 0;
+  for (let time = Date.parse(`${fromDate}T00:00:00Z`); time <= Date.parse(`${toDate}T00:00:00Z`); time += 86400000) {
+    const weekday = new Date(time).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) count++;
+  }
+  return count;
+}
+
+module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, teamStatus, workingDaysBetween };

@@ -38,6 +38,8 @@ const auditLogSchema = new mongoose.Schema({
       'Export',
       'Approval Flow',
       'Approval',
+      'Attendance Check-in',
+      'Attendance Check-out',
     ],
   },
   actionColor: {
@@ -61,6 +63,10 @@ const auditLogSchema = new mongoose.Schema({
   },
   metadata: {
     type: mongoose.Schema.Types.Mixed,
+  },
+  attendanceLocation: {
+    type: mongoose.Schema.Types.Mixed,
+    select: false,
   },
 }, {
   timestamps: true,

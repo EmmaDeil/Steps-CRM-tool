@@ -7,29 +7,11 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 10000,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
-
-// Request interceptor - Add auth token
-api.interceptors.request.use(
-  async (config) => {
-    try {
-      // Get auth token from localStorage
-      const token = localStorage.getItem('authToken');
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-    } catch (error) {
-      console.error('Error getting auth token:', error);
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
 
 // Response interceptor - Return response body and handle errors
 api.interceptors.response.use(
@@ -86,10 +68,8 @@ export const apiService = {
   // Module-specific endpoints
   attendance: {
     getAll: () => api.get('/api/attendance'),
-    getById: (id) => api.get(`/api/attendance/${id}`),
     create: (data) => api.post('/api/attendance', data),
-    update: (id, data) => api.put(`/api/attendance/${id}`, data),
-    delete: (id) => api.delete(`/api/attendance/${id}`),
+    checkOut: () => api.post('/api/attendance/checkout'),
   },
 
   accounting: {

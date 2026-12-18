@@ -1,6 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const EmployeeModel = require('../models/Employee');
+const mongoose = require('mongoose');
+const AuditLog = require('../models/AuditLog');
+const ArchivedLog = require('../models/ArchivedLog');
+const { authMiddleware, requireRole } = require('../middleware/auth');
+const LeaveRequest = require('../models/LeaveRequest');
+const api = require('../api');
 
 // ================= EMPLOYEES (Live DB) =================
 router.get('/employees', async (req, res) => {
@@ -25,7 +31,7 @@ router.get('/employees', async (req, res) => {
   }
 });
 
-router.post('/employees', async (req, res) => {
+router.post('/employees', authMiddleware, requireRole('Admin'), async (req, res) => {
   try {
     const { name, role, ...rest } = req.body;
     let firstName = req.body.firstName;
@@ -54,7 +60,7 @@ router.post('/employees', async (req, res) => {
   }
 });
 
-router.put('/employees/bulk-update', async (req, res) => {
+router.put('/employees/bulk-update', authMiddleware, requireRole('Admin'), async (req, res) => {
   try {
     const { employeeIds, updates } = req.body;
     if (!employeeIds || !Array.isArray(employeeIds)) {
@@ -73,7 +79,7 @@ router.put('/employees/bulk-update', async (req, res) => {
   }
 });
 
-router.put('/employees/:id', async (req, res) => {
+router.put('/employees/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
   try {
     // If name is passed as part of the update, split it back out
     if (req.body.name && (!req.body.firstName || !req.body.lastName)) {
@@ -96,14 +102,25 @@ router.put('/employees/:id', async (req, res) => {
   }
 });
 
-router.delete('/employees/:id', async (req, res) => {
+router.delete('/employees/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
+  let session;
   try {
-    const deleted = await EmployeeModel.findByIdAndDelete(req.params.id);
+    session = await mongoose.startSession();
+    let deleted;
+    await session.withTransaction(async () => {
+      deleted = await EmployeeModel.findByIdAndDelete(req.params.id, { session });
+      if (!deleted) return;
+      const filter = { action: 'Attendance Check-in', 'metadata.employeeId': String(deleted._id) };
+      await AuditLog.updateMany(filter, { $unset: { attendanceLocation: 1 } }, { session });
+      await ArchivedLog.updateMany(filter, { $unset: { attendanceLocation: 1 } }, { session, strict: false });
+    });
     if (!deleted) return res.status(404).json({ message: 'Employee not found' });
     res.json({ message: 'Deleted successfully' });
   } catch (err) {
     console.error('Error deleting employee:', err);
     res.status(500).json({ message: 'Failed to delete employee' });
+  } finally {
+    if (session) await session.endSession();
   }
 });
 
@@ -125,11 +142,19 @@ router.get('/analytics', (req, res) => {
   });
 });
 
-router.get('/leave-requests', (req, res) => {
-  res.json([
-    { id: 'lr1', name: 'Alice Smith', type: 'Annual', range: 'Oct 12 - Oct 15', status: 'pending' },
-    { id: 'lr2', name: 'Bob Jones', type: 'Sick', range: 'Oct 02 - Oct 03', status: 'pending' },
-  ]);
+router.get('/leave-requests', authMiddleware, requireRole('Admin'), async (req, res) => {
+  try {
+    const requests = await LeaveRequest.find({ status: { $in: ['pending_manager', 'pending_hr'] } }).sort({ createdAt: -1 }).limit(50).lean();
+    res.json(requests.map(request => ({
+      id: request._id.toString(), name: request.employeeName, type: request.leaveType,
+      range: `${request.fromDate.toISOString().slice(0, 10)} - ${request.toDate.toISOString().slice(0, 10)}`,
+      status: request.status,
+      verifiedSubmission: request.authenticatedSubmission && Boolean(request.attendanceEmployee),
+    })));
+  } catch (error) {
+    console.error('Error fetching leave requests:', error);
+    res.status(500).json({ message: 'Failed to fetch leave requests' });
+  }
 });
 
 router.get('/performance', (req, res) => {
@@ -157,7 +182,14 @@ router.get('/leave-allocations', (req, res) => {
   res.json([]);
 });
 
-router.post('/leave-requests/:id/approve', (req, res) => res.json({ message: 'Approved' }));
-router.post('/leave-requests/:id/reject', (req, res) => res.json({ message: 'Rejected' }));
+router.post('/leave-requests/:id/:decision(approve|reject)', authMiddleware, requireRole('Admin'), async (req, res) => {
+  try {
+    const request = await api.updateLeaveRequestStatus(req.params.id, req.params.decision === 'approve' ? 'approved' : 'rejected', 'Updated from HR dashboard', 'hr');
+    res.json({ message: 'Leave updated', data: request });
+  } catch (error) {
+    console.error('Error updating leave request:', error);
+    res.status(error.status || 500).json({ message: error.status ? error.message : 'Failed to update leave request' });
+  }
+});
 
 module.exports = router;

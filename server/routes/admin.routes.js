@@ -40,6 +40,7 @@ router.get('/logs', async (req, res) => {
 
         const [logs, total] = await Promise.all([
             AuditLog.find(filter)
+                .select('+attendanceLocation')
                 .sort({ timestamp: -1 })
                 .skip(skip)
                 .limit(Number(limit)),
@@ -192,6 +193,7 @@ router.get('/categories', async (req, res) => {
 // Fetch system settings
 // ============================================================
 const SystemSettings = require('../models/SystemSettings');
+const { validateSchedule } = require('../utils/attendance');
 
 router.get('/system-settings', async (req, res) => {
     try {
@@ -212,6 +214,10 @@ router.get('/system-settings', async (req, res) => {
 // ============================================================
 router.patch('/system-settings', async (req, res) => {
     try {
+        if (Object.prototype.hasOwnProperty.call(req.body, 'attendanceSchedule')) {
+            const error = validateSchedule(req.body.attendanceSchedule);
+            if (error) return res.status(400).json({ message: error });
+        }
         let settings = await SystemSettings.findOne();
         if (!settings) {
             settings = new SystemSettings(req.body);

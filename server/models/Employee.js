@@ -12,6 +12,7 @@ const EmployeeSchema = new mongoose.Schema({
   status: { type: String, default: 'Active', enum: ['Active', 'On Leave', 'Terminated'] },
   avatar: { type: String, default: '' }, // Stores base64 data URL (data:image/png;base64,...)
   employeeId: { type: String },
+  attendanceVersion: { type: Number, default: 0, select: false },
   salary: { type: Number, default: 0 },
   address: { type: String },
   emergencyContact: {

@@ -83,7 +83,7 @@ const Approval = () => {
 
   // Get current user's info
   const currentUserName = user?.fullName || "Current User";
-  const currentUserId = user?.id || "user_current";
+  const currentUserId = user?._id || user?.id || "user_current";
   const currentEmployeeId = user?.publicMetadata?.employeeId || "EMP999";
   const currentDepartment = user?.publicMetadata?.department || "General";
 

@@ -15,6 +15,7 @@ const archivedLogSchema = new mongoose.Schema({
   description: { type: String, required: true },
   status: { type: String, enum: ['Success', 'Failed'], required: true },
   metadata: { type: mongoose.Schema.Types.Mixed },
+  attendanceLocation: { type: mongoose.Schema.Types.Mixed, select: false },
   timestamp: { type: Date, required: true },
   
   // Archive metadata

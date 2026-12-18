@@ -208,10 +208,10 @@ const HRM = () => {
           : { turnoverRates: [], months: [], newHires: 0 }
       );
       setLeaveRequests(
-        leaveRes.status === "fulfilled" && leaveRes.value.data
-          ? Array.isArray(leaveRes.value.data)
-            ? leaveRes.value.data
-            : leaveRes.value.data.data || []
+        leaveRes.status === "fulfilled" && leaveRes.value
+          ? Array.isArray(leaveRes.value)
+            ? leaveRes.value
+            : leaveRes.value.data || []
           : []
       );
       setLeaveAllocations(
@@ -739,9 +739,10 @@ const HRM = () => {
                             <p className="text-xs text-slate-500">
                               {lr.type} • {lr.range}
                             </p>
+                            {!lr.verifiedSubmission && <p className="text-xs text-amber-700">Legacy request: verify identity separately; attendance will not treat this as verified leave.</p>}
                           </div>
                         </div>
-                        <div className="flex gap-2 w-full">
+                        {user?.role === "Admin" && <div className="flex gap-2 w-full">
                           <button
                             onClick={() => rejectLeave(lr.id)}
                             className="flex-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold py-1.5 rounded transition-colors"
@@ -754,7 +755,7 @@ const HRM = () => {
                           >
                             Approve
                           </button>
-                        </div>
+                        </div>}
                       </div>
                     ))}
                   </div>

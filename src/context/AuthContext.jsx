@@ -21,7 +21,7 @@ export const AuthProvider = ({ children }) => {
     }
   });
   const [loading, setLoading] = useState(true);
-  const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem("authToken"));
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [sessionConfig, setSessionConfig] = useState(SESSION_CONFIG);
 
   // Update last activity timestamp
@@ -57,31 +57,23 @@ export const AuthProvider = ({ children }) => {
 
   const checkAuth = async () => {
     try {
-      const token = localStorage.getItem("authToken");
-      if (token) {
-        // Get remember me preference
-        const rememberMe = localStorage.getItem("rememberMe") === "true";
-        const lastActivity = localStorage.getItem("lastActivity");
+      const rememberMe = localStorage.getItem("rememberMe") === "true";
+      const lastActivity = localStorage.getItem("lastActivity");
 
-        setSessionConfig({
-          rememberMe,
-          lastActivity: lastActivity ? parseInt(lastActivity) : null,
-        });
+      setSessionConfig({
+        rememberMe,
+        lastActivity: lastActivity ? parseInt(lastActivity) : null,
+      });
 
-        // Verify token with backend
-        const response = await apiService.get("/api/auth/verify");
-        if (response.success) {
-          setUser(response.data.user);
-          setIsAuthenticated(true);
-          updateActivity();
-        } else {
-          // Token invalid but don't auto-logout - let user manually logout or try to use the app
-          console.warn("Token verification failed:", response.error);
-          setUser(null);
-          setIsAuthenticated(false);
-          localStorage.removeItem("authToken");
-          localStorage.removeItem("authUser");
-        }
+      const response = await apiService.get("/api/auth/verify");
+      if (response.success) {
+        setUser(response.data.user);
+        setIsAuthenticated(true);
+        updateActivity();
+      } else {
+        setUser(null);
+        setIsAuthenticated(false);
+        localStorage.removeItem("authUser");
       }
     } catch (error) {
       // Only clear auth on explicit server rejection, not network errors
@@ -89,7 +81,6 @@ export const AuthProvider = ({ children }) => {
         console.error("Auth check failed - unauthorized:", error);
         setUser(null);
         setIsAuthenticated(false);
-        localStorage.removeItem("authToken");
         localStorage.removeItem("authUser");
       } else {
         // Network error or other issue - keep user logged in
@@ -107,8 +98,7 @@ export const AuthProvider = ({ children }) => {
         password,
       });
       if (response && response.success) {
-        // Store token securely
-        localStorage.setItem("authToken", response.data.token);
+        // Authentication uses an HTTP-only secure cookie set by the server
         localStorage.setItem("authUser", JSON.stringify(response.data.user));
         localStorage.setItem("rememberMe", rememberMe.toString());
 
@@ -135,11 +125,7 @@ export const AuthProvider = ({ children }) => {
       const response = await apiService.post("/api/auth/signup", userData);
       // response is now the response body (thanks to interceptor)
       if (response && response.success) {
-        localStorage.setItem("authToken", response.data.token);
-        localStorage.setItem("authUser", JSON.stringify(response.data.user));
-        setUser(response.data.user);
-        setIsAuthenticated(true);
-        return { success: true };
+        return { success: true, message: response.message };
       }
       return { success: false, error: response?.error || "Signup failed" };
     } catch (error) {
@@ -172,7 +158,6 @@ export const AuthProvider = ({ children }) => {
       // Still logout on frontend even if backend call fails
     } finally {
       // Clear all auth data
-      localStorage.removeItem("authToken");
       localStorage.removeItem("authUser");
       localStorage.removeItem("rememberMe");
       localStorage.removeItem("lastActivity");

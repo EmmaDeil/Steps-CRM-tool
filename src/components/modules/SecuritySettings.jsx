@@ -262,10 +262,10 @@ const SecuritySettings = () => {
       const response = await apiService.get(
         `/api/audit-logs?${params.toString()}`
       );
-      if (response.data) {
-        setActivityLogs(response.data.logs || []);
-        if (response.data.pagination) {
-          setPagination(response.data.pagination);
+      if (response) {
+        setActivityLogs(response.logs || []);
+        if (response.pagination) {
+          setPagination(response.pagination);
         }
       }
     } catch (error) {
@@ -944,6 +944,8 @@ const SecuritySettings = () => {
                   <option>Import</option>
                   <option>Access Denied</option>
                   <option>Session Terminated</option>
+                  <option>Attendance Check-in</option>
+                  <option>Attendance Check-out</option>
                   <option>Policy Updated</option>
                   <option>Data Access</option>
                 </select>
@@ -1895,6 +1897,12 @@ const LogDetailsModal = ({ log, onClose }) => {
             <p className="text-gray-900 mt-1">{log.description}</p>
           </div>
 
+          {log.attendanceLocation && (
+            <div>
+              <label className="text-sm font-medium text-gray-500">Check-in location (self-reported)</label>
+              <pre className="text-sm text-gray-900 overflow-x-auto">{JSON.stringify(log.attendanceLocation, null, 2)}</pre>
+            </div>
+          )}
           {log.metadata && (
             <div>
               <label className="text-sm font-medium text-gray-500 mb-2 block">

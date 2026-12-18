@@ -80,10 +80,10 @@ const Analytics = () => {
         };
       case "Attendance Report":
         return {
-          title1: "Avg Attendance", val1: "88.2%", icon1: "fa-user-check", color1: "green", growth1: "Stable",
-          title2: "Total Absences", val2: datasets.backendStats?.pendingApprovals > 5 ? "15" : "7", icon2: "fa-user-xmark", color2: "red", status2: "Needs attention",
-          title3: "Late Arrivals", val3: "22", icon3: "fa-clock", color3: "orange", growth3: "Improving",
-          title4: "Total Employees", val4: "148", icon4: "fa-users", color4: "blue", status4: "Fully Staffed",
+          title1: "Check-ins", val1: datasets.attendanceStats?.checkIns ?? 0, icon1: "fa-user-check", color1: "green", growth1: "Last 28 days",
+          title2: "On Time", val2: datasets.attendanceStats?.onTime ?? 0, icon2: "fa-user-check", color2: "blue", status2: "Last 28 days",
+          title3: "Late Arrivals", val3: datasets.attendanceStats?.late ?? 0, icon3: "fa-clock", color3: "orange", status3: "Last 28 days",
+          title4: "Historical Absences", val4: "N/A", icon4: "fa-users", color4: "blue", status4: "Not recorded historically",
         };
       case "Approval Statistics":
         return {
@@ -184,6 +184,10 @@ const Analytics = () => {
   };
 
   const handleGenerateReport = () => {
+    if (reportType === "Attendance Report") {
+      toast.error("Attendance charts show the last 28 days; custom filters are not yet supported.");
+      return;
+    }
     toast.success("Generating report...");
   };
 
@@ -349,8 +353,7 @@ const Analytics = () => {
                     <YAxis />
                     <Tooltip cursor={{fill: 'transparent'}}/>
                     <Legend />
-                    <Bar dataKey="present" fill="#3b82f6" radius={[4, 4, 0, 0]} name="Present" />
-                    <Bar dataKey="absent" fill="#ef4444" radius={[4, 4, 0, 0]} name="Absent" />
+                    <Bar dataKey="present" fill="#3b82f6" radius={[4, 4, 0, 0]} name="On time" />
                     <Bar dataKey="late" fill="#f59e0b" radius={[4, 4, 0, 0]} name="Late" />
                   </BarChart>
                 ) : (
