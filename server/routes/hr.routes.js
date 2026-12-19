@@ -2,13 +2,12 @@ const express = require('express');
 const router = express.Router();
 const EmployeeModel = require('../models/Employee');
 const mongoose = require('mongoose');
-const AuditLog = require('../models/AuditLog');
-const ArchivedLog = require('../models/ArchivedLog');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 const LeaveRequest = require('../models/LeaveRequest');
 const api = require('../api');
 const UserModel = require('../models/User');
 const crypto = require('crypto');
+const { removeUserAuditDetails, removeAttendanceLocation } = require('../utils/auditPrivacy');
 
 // ================= EMPLOYEES (Live DB) =================
 router.get('/employees', async (req, res) => {
@@ -183,20 +182,13 @@ router.delete('/employees/:id', authMiddleware, requireRole('Admin'), async (req
     await session.withTransaction(async () => {
       deleted = await EmployeeModel.findByIdAndDelete(req.params.id, { session });
       if (!deleted) return;
-      const filter = { action: 'Attendance Check-in', 'metadata.employeeId': String(deleted._id) };
-      await AuditLog.updateMany(filter, { $unset: { attendanceLocation: 1 } }, { session });
-      await ArchivedLog.updateMany(filter, { $unset: { attendanceLocation: 1 } }, { session, strict: false });
+      await removeAttendanceLocation(deleted._id, session);
+      if (deleted.userRef) {
+        await UserModel.findByIdAndDelete(deleted.userRef, { session });
+        await removeUserAuditDetails(deleted.userRef, session);
+      }
     });
     if (!deleted) return res.status(404).json({ message: 'Employee not found' });
-
-    // Also remove linked User account
-    try {
-      if (deleted.userRef) {
-        await UserModel.findByIdAndDelete(deleted.userRef);
-      }
-    } catch (linkErr) {
-      console.error('Error deleting linked user:', linkErr);
-    }
 
     res.json({ message: 'Deleted successfully' });
   } catch (err) {

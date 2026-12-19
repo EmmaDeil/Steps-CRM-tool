@@ -175,7 +175,7 @@ const maintenanceTicketSchema = new mongoose.Schema(
 );
 
 // Generate unique ticket number before saving
-maintenanceTicketSchema.pre("save", async function (next) {
+maintenanceTicketSchema.pre("save", async function () {
   if (this.isNew && !this.ticketNumber) {
     const date = new Date();
     const year = date.getFullYear();
@@ -190,7 +190,6 @@ maintenanceTicketSchema.pre("save", async function (next) {
     
     this.ticketNumber = `MT-${year}${month}-${String(count + 1).padStart(4, "0")}`;
   }
-  next();
 });
 
 // Add indexes for better query performance

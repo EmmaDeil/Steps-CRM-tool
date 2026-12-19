@@ -65,12 +65,70 @@ function validateLocation(location) {
   return { status: 'available', latitude, longitude, accuracy };
 }
 
-function teamStatus({ checkIn, verifiedLeave, unverifiedLeave, now, schedule }) {
+function scheduleForWorkRequest(schedule, request) {
+  if (request?.type !== 'half-day' || request.status !== 'approved') return schedule;
+  return { ...schedule, startTime: request.startTime, timezone: request.timezone, graceMinutes: request.graceMinutes };
+}
+
+function teamStatus({ checkIn, verifiedLeave, unverifiedLeave, now, schedule, halfDay }) {
   if (verifiedLeave) return 'leave';
   if (checkIn) return checkIn.status;
   if (unverifiedLeave) return 'leave-unverified';
+  if (halfDay?.status === 'approved' && halfDay.type === 'half-day') {
+    const time = localTime(now, halfDay.timezone);
+    const [hours, minutes] = halfDay.startTime.split(':').map(Number);
+    if (time.date === halfDay.date && time.seconds < (hours * 60 + minutes) * 60) return 'off';
+    schedule = scheduleForWorkRequest(schedule, halfDay);
+  }
   if (!schedule.workdays.includes(localTime(now, schedule.timezone).weekday)) return 'off';
   return isLate(now, schedule) ? 'absent' : 'pending';
+}
+
+function weekDates(date) {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, index) => {
+    const current = new Date(day.getTime() + index * 86400000);
+    return current.toISOString().slice(0, 10);
+  });
+}
+
+function weeklyAttendance({ now, schedule, employee, records, leaves, workRequests }) {
+  const today = localTime(now, schedule.timezone).date;
+  const startDate = employee.startDate ? new Date(employee.startDate).toISOString().slice(0, 10) : null;
+  return weekDates(today).map(date => {
+    const record = records.find(item => item.date === date);
+    const dailyLeaves = leaves.filter(item =>
+      new Date(item.fromDate).toISOString().slice(0, 10) <= date &&
+      new Date(item.toDate).toISOString().slice(0, 10) >= date);
+    const verifiedLeave = dailyLeaves.some(item => item.authenticatedSubmission && item.adminApproved &&
+      String(item.attendanceEmployee) === String(employee._id));
+    const unverifiedLeave = dailyLeaves.some(item => !item.authenticatedSubmission || !item.adminApproved ||
+      String(item.attendanceEmployee) !== String(employee._id));
+    const requests = workRequests.filter(item => item.date === date && item.status === 'approved');
+    const halfDay = requests.find(item => item.type === 'half-day');
+    const workingDay = schedule.workdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay());
+    let status;
+    if (record) status = record.status;
+    else if (verifiedLeave) status = 'leave';
+    else if (unverifiedLeave) status = 'leave-unverified';
+    else if (startDate && date < startDate) status = 'not-employed';
+    else if (!workingDay) status = 'off';
+    else if (date > today) status = 'upcoming';
+    else if (date < today) status = startDate && employee.status === 'Active' ? 'absent' : 'unknown';
+    else {
+      status = teamStatus({ now, schedule, halfDay, unverifiedLeave: employee.status === 'On Leave' });
+      if (status === 'absent' && !startDate) status = 'unknown';
+    }
+    return {
+      date, status, inferred: status === 'absent',
+      leave: verifiedLeave,
+      workFromHome: requests.some(item => item.type === 'work-from-home'),
+      halfDay: halfDay ? { startTime: halfDay.startTime, endTime: halfDay.endTime, timezone: halfDay.timezone } : null,
+      checkInTime: record?.checkInTime || null,
+      checkOutTime: record?.checkOutTime || null,
+    };
+  });
 }
 
 function workingDaysBetween(fromDate, toDate) {
@@ -101,4 +159,4 @@ function validateRequestId(value) {
   return value;
 }
 
-module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, workingDaysBetween };
+module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, workingDaysBetween, weekDates, weeklyAttendance };

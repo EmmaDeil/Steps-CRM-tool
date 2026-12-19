@@ -78,7 +78,7 @@ const SalesOrderSchema = new mongoose.Schema(
 // Auto-generate order number and compute totals before save.
 // Order number uses the latest existing number + 1 (retrying on unique-index
 // collision) so concurrent creates can never produce the same number.
-SalesOrderSchema.pre('save', async function (next) {
+SalesOrderSchema.pre('save', async function () {
   if (!this.orderNumber) {
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
     const Order = mongoose.model('SalesOrder');
@@ -112,7 +112,6 @@ SalesOrderSchema.pre('save', async function (next) {
   const discounted = Math.max(0, this.subtotal - (this.discount || 0));
   this.taxAmount = Math.round(discounted * (this.taxRate / 100) * 100) / 100;
   this.totalAmount = Math.round((discounted + this.taxAmount) * 100) / 100;
-  next();
 });
 
 SalesOrderSchema.index({ status: 1, createdAt: -1 });

@@ -196,7 +196,7 @@ const purchaseOrderSchema = new mongoose.Schema(
 );
 
 // Auto-generate PO Number if not provided
-purchaseOrderSchema.pre('validate', async function (next) {
+purchaseOrderSchema.pre('validate', async function () {
   if (!this.poNumber) {
     // Generate a secure sequence
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
@@ -212,7 +212,6 @@ purchaseOrderSchema.pre('validate', async function (next) {
       attempt++;
     }
   }
-  next();
 });
 
 // Virtual ID to match frontend formatting

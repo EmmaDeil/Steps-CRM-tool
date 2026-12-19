@@ -124,7 +124,7 @@ preventiveMaintenanceScheduleSchema.statics.computeNextDueDate = function (fromD
 };
 
 // Generate unique schedule number before saving
-preventiveMaintenanceScheduleSchema.pre("save", async function (next) {
+preventiveMaintenanceScheduleSchema.pre("save", async function () {
   if (this.isNew && !this.scheduleNumber) {
     const date = new Date();
     const year = date.getFullYear();
@@ -138,7 +138,6 @@ preventiveMaintenanceScheduleSchema.pre("save", async function (next) {
 
     this.scheduleNumber = `PM-${year}${month}-${String(count + 1).padStart(4, "0")}`;
   }
-  next();
 });
 
 preventiveMaintenanceScheduleSchema.index({ asset: 1 });

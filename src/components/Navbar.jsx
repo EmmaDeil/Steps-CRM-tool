@@ -4,34 +4,13 @@ import { useAuth } from "../context/useAuth";
 import { useNavigate } from "react-router-dom";
 import stepsLogo from "../assets/steps-logo.ico";
 import NotificationCenter from "./NotificationCenter";
-import { apiService } from "../services/api";
 
 const Navbar = ({ user }) => {
   const { logout } = useAuth();
   const navigate = useNavigate();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [profilePicture, setProfilePicture] = useState(null);
+  const profilePicture = user?.profilePicture;
   const dropdownRef = useRef(null);
-
-  // Fetch user profile picture on component mount
-  useEffect(() => {
-    const fetchProfilePicture = async () => {
-      try {
-        const response = await apiService.user.getProfile(user?.id);
-
-        if (response.data.success && response.data.data?.profilePicture) {
-          setProfilePicture(response.data.data.profilePicture);
-        }
-      } catch (error) {
-        console.error("Error fetching profile picture:", error);
-        // Silently fail - just use initials
-      }
-    };
-
-    if (user?.id) {
-      fetchProfilePicture();
-    }
-  }, [user?.id]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -117,7 +96,7 @@ const Navbar = ({ user }) => {
                           {user?.fullName || "User"}
                         </p>
                         <p className="text-xs text-[#617589] truncate">
-                          {user?.primaryEmailAddress?.emailAddress}
+                          {user?.email || user?.primaryEmailAddress?.emailAddress}
                         </p>
                       </div>
                     </div>

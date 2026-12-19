@@ -102,7 +102,7 @@ const maintenanceTaskSchema = new mongoose.Schema(
 );
 
 // Generate unique task number before saving
-maintenanceTaskSchema.pre("save", async function (next) {
+maintenanceTaskSchema.pre("save", async function () {
   if (this.isNew && !this.taskNumber) {
     const date = new Date();
     const year = date.getFullYear();
@@ -116,7 +116,6 @@ maintenanceTaskSchema.pre("save", async function (next) {
 
     this.taskNumber = `TASK-${year}${month}-${String(count + 1).padStart(4, "0")}`;
   }
-  next();
 });
 
 maintenanceTaskSchema.index({ status: 1 });

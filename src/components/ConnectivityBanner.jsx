@@ -2,8 +2,8 @@ import { useConnectivity } from '../hooks/useConnectivity';
 import { checkNow } from '../services/connectivity';
 
 const MESSAGES = {
-  offline: 'You are offline. Some data may be out of date; attendance actions will be saved on this device and sent when you reconnect.',
-  unreachable: 'Cannot reach the server. Retrying automatically; attendance actions will be saved on this device until it is back.',
+  offline: 'You are offline. Attendance requires a connection.',
+  unreachable: 'Cannot reach the server. Attendance requires a connection.',
 };
 
 const ConnectivityBanner = () => {

@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
 import webSocketService from "../../services/websocket";
 import AuditLogDetail from "../common/AuditLogDetail";
+import AuditAvatar from "../common/AuditAvatar";
 
 const SecuritySettings = () => {
   // eslint-disable-next-line no-unused-vars
@@ -1161,12 +1162,11 @@ const SecuritySettings = () => {
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-2">
-                          <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center text-blue-600 text-xs font-semibold">
-                            {log.actor?.initials || "??"}
+                          <AuditAvatar log={log} className="w-8 h-8 text-xs" />
+                          <div><span className="text-sm text-gray-900">{log.actor?.userName || "Unknown"}</span>
+                            <p className="text-xs text-gray-500">{log.actor?.identitySource === "authenticated" ? "Authenticated account" : "Identity unverified"}</p>
+                            {log.eventSource === "client-submitted" && <p className="text-xs text-gray-500">Client-submitted event</p>}
                           </div>
-                          <span className="text-sm text-gray-900">
-                            {log.actor?.userName || "Unknown"}
-                          </span>
                         </div>
                       </td>
                       <td className="px-6 py-4">

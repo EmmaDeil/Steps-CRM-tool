@@ -5,7 +5,7 @@ import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
 
 const PrivateRoute = ({ children }) => {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, authUnavailable, checkAuth } = useAuth();
 
   // Wait for auth to finish loading
   if (loading) {
@@ -22,6 +22,17 @@ const PrivateRoute = ({ children }) => {
             Loading your workspace.....
           </p>
         </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated && authUnavailable) {
+    return (
+      <div className="p-6" role="alert">
+        <p>Cannot verify your session while the server is unavailable.</p>
+        <button type="button" onClick={checkAuth} className="mt-2 text-blue-600 underline">
+          Retry
+        </button>
       </div>
     );
   }

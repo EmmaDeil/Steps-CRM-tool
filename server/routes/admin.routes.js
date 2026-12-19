@@ -40,7 +40,7 @@ router.get('/logs', async (req, res) => {
 
         const [logs, total] = await Promise.all([
             AuditLog.find(filter)
-                .select('+attendanceLocation')
+                .select('+attendanceLocation +loginLocation')
                 .sort({ timestamp: -1 })
                 .skip(skip)
                 .limit(Number(limit)),

@@ -148,12 +148,11 @@ const contactSchema = new mongoose.Schema(
 );
 
 // Generate unique contact ID before validation
-contactSchema.pre('validate', async function (next) {
+contactSchema.pre('validate', async function () {
   if (!this.contactId) {
     const count = await this.constructor.countDocuments();
     this.contactId = `CON-${String(count + 1000).padStart(5, '0')}`;
   }
-  next();
 });
 
 // Index for faster searches

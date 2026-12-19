@@ -34,7 +34,8 @@ api.interceptors.response.use(
     return response.data;
   },
   async (error) => {
-    if (error.response) reportRequestSuccess();
+    if (error.response && TRANSIENT_STATUSES.includes(error.response.status)) reportRequestFailure();
+    else if (error.response) reportRequestSuccess();
     else reportRequestFailure();
 
     if (shouldRetry(error)) {
@@ -105,6 +106,12 @@ export const apiService = {
     getAll: () => api.get('/api/attendance'),
     create: (data) => api.post('/api/attendance', data),
     checkOut: (data) => api.post('/api/attendance/checkout', data),
+    getRegularizations: () => api.get('/api/attendance/regularizations'),
+    requestRegularization: (data) => api.post('/api/attendance/regularizations', data),
+    reviewRegularization: (id, data) => api.post(`/api/attendance/regularizations/${id}/review`, data),
+    getWorkRequests: () => api.get('/api/attendance/work-requests'),
+    requestWork: (data) => api.post('/api/attendance/work-requests', data),
+    reviewWorkRequest: (id, decision) => api.post(`/api/attendance/work-requests/${id}/review`, { decision }),
   },
 
   accounting: {

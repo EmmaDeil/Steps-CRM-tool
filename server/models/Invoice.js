@@ -34,7 +34,7 @@ const InvoiceSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // Auto-generate invoice number and compute totals
-InvoiceSchema.pre('save', async function (next) {
+InvoiceSchema.pre('save', async function () {
   if (!this.invoiceNumber) {
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
     const count = await mongoose.model('Invoice').countDocuments();
@@ -43,7 +43,6 @@ InvoiceSchema.pre('save', async function (next) {
   this.subtotal   = this.lineItems.reduce((s, li) => s + li.totalPrice, 0);
   this.taxAmount  = Math.round(this.subtotal * (this.taxRate / 100) * 100) / 100;
   this.totalAmount = Math.round((this.subtotal + this.taxAmount) * 100) / 100;
-  next();
 });
 
 module.exports = mongoose.model('Invoice', InvoiceSchema);

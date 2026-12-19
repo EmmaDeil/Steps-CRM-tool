@@ -115,7 +115,7 @@ const assetSchema = new mongoose.Schema(
 );
 
 // Generate unique asset tag before saving
-assetSchema.pre("save", async function (next) {
+assetSchema.pre("save", async function () {
   if (this.isNew && !this.assetTag) {
     const date = new Date();
     const year = date.getFullYear();
@@ -129,7 +129,6 @@ assetSchema.pre("save", async function (next) {
 
     this.assetTag = `AST-${year}${month}-${String(count + 1).padStart(4, "0")}`;
   }
-  next();
 });
 
 assetSchema.index({ category: 1 });

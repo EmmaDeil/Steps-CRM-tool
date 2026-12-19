@@ -105,13 +105,12 @@ const paymentSchema = new mongoose.Schema(
 );
 
 // Auto-generate Payment Number
-paymentSchema.pre('validate', async function (next) {
+paymentSchema.pre('validate', async function () {
   if (!this.paymentNumber) {
     const randomSuffix = Math.floor(10000 + Math.random() * 90000);
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
     this.paymentNumber = `PAY-${yearMonth}-${randomSuffix}`;
   }
-  next();
 });
 
 module.exports = mongoose.model('Payment', paymentSchema);

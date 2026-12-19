@@ -15,11 +15,13 @@ const schema = new mongoose.Schema({
   checkOutOffline: { type: Boolean, default: false },
   checkOutRecordedAt: { type: Date },
   clientRequestId: { type: String },
+  checkOutRequestId: { type: String },
 }, { timestamps: true, collection: 'attendance_checkins' });
 
 schema.index({ employee: 1, date: 1 }, { unique: true });
 schema.index({ employee: 1, open: 1 }, { unique: true, partialFilterExpression: { open: true } });
 
 schema.index({ user: 1, clientRequestId: 1 }, { unique: true, partialFilterExpression: { clientRequestId: { $type: 'string' } } });
+schema.index({ user: 1, checkOutRequestId: 1 }, { unique: true, partialFilterExpression: { checkOutRequestId: { $type: 'string' } } });
 
 module.exports = mongoose.model('AttendanceCheckIn', schema);

@@ -82,6 +82,8 @@ const EmployeePayrollSchema = new mongoose.Schema({
 });
 
 const PayrollRunSchema = new mongoose.Schema({
+  currency: { type: String },
+  currencySource: { type: String, enum: ['submission', 'pending_approval', 'approved', 'paid'] },
   period: {
     month: { type: Number, required: true },
     year: { type: Number, required: true },
@@ -173,8 +175,10 @@ function calculateAnnualPAYE(annualGross) {
 }
 
 // Calculate gross/net pay for every employee BEFORE validating/saving
-PayrollRunSchema.pre('validate', function (next) {
-  if (!this.employees) return next();
+PayrollRunSchema.pre('validate', function () {
+  // Payment records the already-approved amounts; do not recalculate that snapshot.
+  if (this.status === 'paid' && this.$where?.status === 'approved') return;
+  if (!this.employees) return;
 
   let totalGross = 0;
   let totalDeductions = 0;
@@ -244,7 +248,6 @@ PayrollRunSchema.pre('validate', function (next) {
     totalEmployerPension: Math.round(totalEmployerPension * 100) / 100
   };
 
-  next();
 });
 
 module.exports = mongoose.model('PayrollRun', PayrollRunSchema);

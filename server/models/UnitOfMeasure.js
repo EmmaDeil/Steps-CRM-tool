@@ -21,7 +21,7 @@ const UnitOfMeasureSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-UnitOfMeasureSchema.pre('validate', function normalizeName(next) {
+UnitOfMeasureSchema.pre('validate', function normalizeName() {
   const normalizedName = String(this.name || '').trim();
   this.name = normalizedName;
   this.nameKey = normalizedName.toLowerCase();
@@ -43,7 +43,6 @@ UnitOfMeasureSchema.pre('validate', function normalizeName(next) {
   if (!String(this.baseUnitLabel || '').trim()) {
     this.baseUnitLabel = String(this.symbol || 'unit').trim() || 'unit';
   }
-  next();
 });
 
 module.exports = mongoose.model('UnitOfMeasure', UnitOfMeasureSchema);

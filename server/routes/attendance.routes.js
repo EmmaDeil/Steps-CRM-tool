@@ -1,15 +1,27 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const { authMiddleware } = require('../middleware/auth');
+const { authMiddleware, requireRole } = require('../middleware/auth');
 const Employee = require('../models/Employee');
+const User = require('../models/User');
 const LeaveRequest = require('../models/LeaveRequest');
 const CheckIn = require('../models/AttendanceCheckIn');
+const Regularization = require('../models/AttendanceRegularization');
+const WorkRequest = require('../models/AttendanceWorkRequest');
 const AuditLog = require('../models/AuditLog');
 const Settings = require('../models/SystemSettings');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus } = require('../utils/attendance');
+const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, weekDates, weeklyAttendance } = require('../utils/attendance');
 
 const router = express.Router();
 router.use(authMiddleware);
+
+const legacySyncDeadline = process.env.ATTENDANCE_LEGACY_SYNC_UNTIL;
+if (legacySyncDeadline && !Number.isFinite(Date.parse(legacySyncDeadline))) {
+  throw new Error('ATTENDANCE_LEGACY_SYNC_UNTIL must be a valid timestamp');
+}
+
+function legacySyncEnabled(now) {
+  return Boolean(legacySyncDeadline && now.getTime() < Date.parse(legacySyncDeadline));
+}
 
 async function schedule() {
   const settings = await Settings.findOne().lean();
@@ -64,22 +76,48 @@ router.get('/', async (req, res) => {
       records: ownRecords,
       openRecord: employee ? await CheckIn.findOne({ employee: employee._id, open: true }).lean() : null,
     };
+    if (employee) {
+      const dates = weekDates(today.date);
+      const employeeLeaves = [{ attendanceEmployee: employee._id }];
+      if (employee.employeeId) employeeLeaves.push({ employeeId: employee.employeeId });
+      const [records, leaves, workRequests] = await Promise.all([
+        CheckIn.find({ employee: employee._id, date: { $gte: dates[0], $lte: dates[6] } }).lean(),
+        LeaveRequest.find({
+          status: 'approved', $or: employeeLeaves,
+          fromDate: { $lte: new Date(`${dates[6]}T23:59:59.999Z`) },
+          toDate: { $gte: new Date(`${dates[0]}T00:00:00.000Z`) },
+        }).lean(),
+        WorkRequest.find({ employee: employee._id, status: 'approved', date: { $gte: dates[0], $lte: dates[6] } }).lean(),
+      ]);
+      response.week = weeklyAttendance({ now, schedule: currentSchedule, employee, records, leaves, workRequests });
+    } else {
+      response.week = [];
+    }
 
     if (req.user.role === 'Admin') {
-      const [employees, checkins, leaves] = await Promise.all([
+      const [employees, checkins, leaves, workRequests] = await Promise.all([
         Employee.find({ status: { $in: ['Active', 'On Leave'] } }).lean(),
         CheckIn.find({ date: today.date }).lean(),
         LeaveRequest.find({ status: 'approved', fromDate: { $lte: new Date(`${today.date}T23:59:59.999Z`) }, toDate: { $gte: new Date(`${today.date}T00:00:00.000Z`) } }).lean(),
+        WorkRequest.find({ status: 'approved', date: today.date }).lean(),
       ]);
       const leaveEmployees = new Set(leaves.filter(item => item.authenticatedSubmission && item.adminApproved && item.attendanceEmployee).map(item => String(item.attendanceEmployee)));
       const unverifiedLeaveIds = new Set(leaves.filter(item => !item.authenticatedSubmission || !item.adminApproved || !item.attendanceEmployee).map(item => item.employeeId));
       const byEmployee = new Map(checkins.map(item => [String(item.employee), item]));
+      const workByEmployee = new Map();
+      workRequests.forEach(item => {
+        const key = String(item.employee);
+        const requests = workByEmployee.get(key) || {};
+        requests[item.type] = item;
+        workByEmployee.set(key, requests);
+      });
       response.team = employees.filter(item => !item.startDate || item.startDate.toISOString().slice(0, 10) <= today.date).map(item => {
         const checkin = byEmployee.get(String(item._id));
+        const requests = workByEmployee.get(String(item._id)) || {};
         const onLeave = leaveEmployees.has(String(item._id));
         const unverified = item.status === 'On Leave' || (item.employeeId && unverifiedLeaveIds.has(item.employeeId));
-        const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: currentSchedule });
-        return { name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime };
+        const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: currentSchedule, halfDay: requests['half-day'] });
+        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, workFromHome: Boolean(requests['work-from-home']), halfDay: requests['half-day'] ? { startTime: requests['half-day'].startTime, endTime: requests['half-day'].endTime, timezone: requests['half-day'].timezone } : null };
       });
     }
     res.json(response);
@@ -88,15 +126,260 @@ router.get('/', async (req, res) => {
   }
 });
 
+router.get('/work-requests', async (req, res) => {
+  try {
+    const employee = await employeeFor(req.user, null, true);
+    const currentSchedule = await schedule();
+    const reports = await Employee.find({ managerId: String(employee._id) }).select('_id').lean();
+    const [own, pending] = await Promise.all([
+      WorkRequest.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(100).lean(),
+      WorkRequest.find({ employee: { $in: reports.map(item => item._id) }, status: 'pending' }).sort({ createdAt: 1 }).limit(100).lean(),
+    ]);
+    res.json({ own, pending, date: localTime(new Date(), currentSchedule.timezone).date, timezone: currentSchedule.timezone, canRequest: employee.status === 'Active' });
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+router.post('/work-requests', async (req, res) => {
+  try {
+    const { type, date, startTime, endTime, reason, description } = req.body || {};
+    const validDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+      Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+    if (!validDate || !['work-from-home', 'half-day'].includes(type)) {
+      return res.status(400).json({ message: 'Select a valid request type and date.' });
+    }
+    const currentSchedule = await schedule();
+    if (type === 'half-day') {
+      const validTime = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+      if (!validTime(startTime) || !validTime(endTime) || startTime >= endTime ||
+          validateSchedule({ ...currentSchedule, startTime })) {
+        return res.status(400).json({ message: 'Select valid working hours on the same day, allowing for the grace period.' });
+      }
+      if (typeof reason !== 'string' || reason.trim().length < 3 || reason.trim().length > 200 ||
+          typeof description !== 'string' || description.trim().length < 3 || description.trim().length > 1000) {
+        return res.status(400).json({ message: 'Provide a reason (3–200 characters) and description (3–1000 characters).' });
+      }
+    }
+    const employee = await employeeFor(req.user, null, true);
+    if (!mongoose.isValidObjectId(employee.managerId) || String(employee._id) === employee.managerId) {
+      return res.status(409).json({ message: 'A different manager must be assigned to your employee profile before submitting a request.' });
+    }
+    const manager = await Employee.findOne({ _id: employee.managerId, status: { $in: ['Active', 'On Leave'] } }).select('_id email').lean();
+    if (!manager) return res.status(409).json({ message: 'Your assigned manager is unavailable. Contact an administrator.' });
+    const managerEmail = (manager.email || '').trim().toLowerCase();
+    const escapedEmail = managerEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const managerEmployees = await Employee.find({ email: { $regex: `^${escapedEmail}$`, $options: 'i' } }).limit(2).lean();
+    const managerAccount = await User.findOne({ email: managerEmail, status: 'Active' }).select('_id').lean();
+    if (!managerEmail || managerEmployees.length !== 1 || String(managerEmployees[0]._id) !== String(manager._id) || !managerAccount) {
+      return res.status(409).json({ message: 'Your manager needs a uniquely matched active account. Contact an administrator.' });
+    }
+    const request = await WorkRequest.create({
+      employee: employee._id, user: req.user._id, employeeName: `${employee.firstName} ${employee.lastName}`,
+      type, date, timezone: currentSchedule.timezone, graceMinutes: currentSchedule.graceMinutes,
+      ...(type === 'half-day' && { startTime, endTime, reason: reason.trim(), description: description.trim() }),
+    });
+    res.status(201).json({ request });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ message: 'A pending or approved request of this type already exists for that day.' });
+    respondError(res, error);
+  }
+});
+
+router.post('/work-requests/:id/review', async (req, res) => {
+  const { decision } = req.body || {};
+  if (!mongoose.isValidObjectId(req.params.id) || !['approved', 'rejected'].includes(decision)) {
+    return res.status(400).json({ message: 'Invalid review.' });
+  }
+  let session;
+  try {
+    const manager = await employeeFor(req.user, null, true);
+    session = await mongoose.startSession();
+    let request;
+    await session.withTransaction(async () => {
+      const pending = await WorkRequest.findOne({ _id: req.params.id, status: 'pending' }).session(session);
+      if (!pending) {
+        const error = new Error('Request not found or already reviewed.');
+        error.status = 409;
+        throw error;
+      }
+      if (String(pending.user) === String(req.user._id)) {
+        const error = new Error('You cannot review your own request.');
+        error.status = 403;
+        throw error;
+      }
+      const updated = await Employee.updateOne(
+        { _id: pending.employee, managerId: String(manager._id) },
+        { $inc: { attendanceVersion: 1 } }, { session }
+      );
+      if (!updated.matchedCount) {
+        const error = new Error('Only the employee’s current manager can review this request.');
+        error.status = 403;
+        throw error;
+      }
+      request = await WorkRequest.findOneAndUpdate(
+        { _id: pending._id, status: 'pending' },
+        { $set: { status: decision, active: decision === 'approved', reviewedBy: req.user._id, reviewedAt: new Date() } },
+        { new: true, session }
+      );
+      if (!request) {
+        const error = new Error('Request has already been reviewed.');
+        error.status = 409;
+        throw error;
+      }
+      let attendanceChange = null;
+      if (decision === 'approved' && request.type === 'half-day') {
+        const record = await CheckIn.findOne({ employee: request.employee, date: request.date }).session(session);
+        if (record) {
+          const previousStatus = record.status;
+          record.status = isLate(record.checkInTime, scheduleForWorkRequest(await schedule(), request)) ? 'late' : 'present';
+          await record.save({ session });
+          attendanceChange = { checkInId: String(record._id), previousStatus, status: record.status };
+        }
+      }
+      await AuditLog.create([{
+        actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
+        action: 'Attendance Work Request', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
+        description: `${decision === 'approved' ? 'Approved' : 'Rejected'} ${request.type} request for ${request.employeeName}`,
+        metadata: { requestId: String(request._id), employeeId: String(request.employee), date: request.date, type: request.type, startTime: request.startTime, endTime: request.endTime, timezone: request.timezone, attendanceChange },
+      }], { session });
+    });
+    res.json({ request });
+  } catch (error) {
+    respondError(res, error);
+  } finally {
+    if (session) await session.endSession();
+  }
+});
+
+router.get('/regularizations', async (req, res) => {
+  try {
+    const isAdmin = req.user.role === 'Admin';
+    const filter = isAdmin ? { status: 'pending' } : { user: req.user._id };
+    const requests = await Regularization.find(filter).sort({ createdAt: isAdmin ? 1 : -1 }).limit(100).lean();
+    if (!isAdmin || requests.length === 0) return res.json({ requests });
+    const records = await CheckIn.find({ $or: requests.map(item => ({ employee: item.employee, date: item.date })) })
+      .select('employee date checkInTime checkOutTime status updatedAt').lean();
+    const byDay = new Map(records.map(record => [`${record.employee}:${record.date}`, record]));
+    res.json({ requests: requests.map(item => ({ ...item, currentRecord: byDay.get(`${item.employee}:${item.date}`) || null })) });
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+router.post('/regularizations', async (req, res) => {
+  try {
+    const { checkInTime, checkOutTime, reason } = req.body || {};
+    const start = new Date(checkInTime);
+    const end = new Date(checkOutTime);
+    if (typeof checkInTime !== 'string' || typeof checkOutTime !== 'string' ||
+        !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) ||
+        start >= end || end > new Date() || typeof reason !== 'string' ||
+        reason.trim().length < 3 || reason.trim().length > 1000) {
+      return res.status(400).json({ message: 'Provide valid past check-in and check-out times and a reason (3–1000 characters).' });
+    }
+    const employee = await employeeFor(req.user, null, true);
+    const currentSchedule = await schedule();
+    const request = await Regularization.create({
+      employee: employee._id, user: req.user._id,
+      employeeName: `${employee.firstName} ${employee.lastName}`,
+      date: localTime(start, currentSchedule.timezone).date,
+      schedule: currentSchedule, checkInTime: start, checkOutTime: end, reason: reason.trim(),
+    });
+    res.status(201).json({ request });
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+router.post('/regularizations/:id/review', requireRole('Admin'), async (req, res) => {
+  const { decision, note, expectedRecord } = req.body || {};
+  if (!mongoose.isValidObjectId(req.params.id) || !['approved', 'rejected'].includes(decision) ||
+      (note !== undefined && (typeof note !== 'string' || note.length > 1000)) ||
+      (decision === 'approved' && expectedRecord !== null &&
+        (!expectedRecord || !mongoose.isValidObjectId(expectedRecord.id) ||
+          (expectedRecord.updatedAt !== null && (typeof expectedRecord.updatedAt !== 'string' || !Number.isFinite(Date.parse(expectedRecord.updatedAt))))))) {
+    return res.status(400).json({ message: 'Invalid review.' });
+  }
+  let session;
+  try {
+    session = await mongoose.startSession();
+    let request;
+    await session.withTransaction(async () => {
+      request = await Regularization.findOneAndUpdate(
+        { _id: req.params.id, status: 'pending' },
+        { $set: { status: decision, reviewedBy: req.user._id, reviewedAt: new Date(), reviewNote: (note || '').trim() } },
+        { new: true, session }
+      );
+      if (!request) {
+        const error = new Error('Request not found or already reviewed.');
+        error.status = 409;
+        throw error;
+      }
+      let before = null;
+      let after = null;
+      if (decision === 'approved') {
+        const employeeUpdate = await Employee.updateOne({ _id: request.employee }, { $inc: { attendanceVersion: 1 } }, { session });
+        if (!employeeUpdate.matchedCount) {
+          const error = new Error('The employee no longer exists.');
+          error.status = 409;
+          throw error;
+        }
+        const currentSchedule = request.schedule;
+        let record = await CheckIn.findOne({ employee: request.employee, date: request.date }).session(session);
+        const updatedAt = record?.updatedAt ? record.updatedAt.toISOString() : null;
+        if ((record && (!expectedRecord || String(record._id) !== expectedRecord.id ||
+            (updatedAt ? Date.parse(updatedAt) !== Date.parse(expectedRecord.updatedAt) : expectedRecord.updatedAt !== null))) ||
+            (!record && expectedRecord !== null)) {
+          const error = new Error('Attendance changed since this request was loaded. Refresh and review it again.');
+          error.status = 409;
+          throw error;
+        }
+        if (record) {
+          before = { checkInTime: record.checkInTime, checkOutTime: record.checkOutTime, status: record.status, open: record.open };
+        } else {
+          record = new CheckIn({ employee: request.employee, user: request.user, date: request.date });
+        }
+        record.timezone = currentSchedule.timezone;
+        record.checkInTime = request.checkInTime;
+        record.checkOutTime = request.checkOutTime;
+        const halfDay = await WorkRequest.findOne({ employee: request.employee, date: request.date, type: 'half-day', status: 'approved' }).session(session).lean();
+        record.status = isLate(request.checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present';
+        record.open = false;
+        await record.save({ session });
+        after = { checkInTime: record.checkInTime, checkOutTime: record.checkOutTime, status: record.status, open: record.open };
+      }
+      await AuditLog.create([{
+        actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
+        action: 'Attendance Regularization', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
+        description: `${decision === 'approved' ? 'Approved' : 'Rejected'} attendance correction for ${request.employeeName}`,
+        metadata: { requestId: String(request._id), employeeId: String(request.employee), reason: request.reason, note: request.reviewNote, before, after },
+      }], { session });
+    });
+    res.json({ request });
+  } catch (error) {
+    respondError(res, error);
+  } finally {
+    if (session) await session.endSession();
+  }
+});
+
 router.post('/', async (req, res) => {
   let location;
   let requestId;
   let clientTime;
   const now = new Date();
+  const body = req.body || {};
   try {
-    location = validateLocation(req.body.location);
-    requestId = validateRequestId(req.body.clientRequestId);
-    if (req.body.clientTimestamp !== undefined) clientTime = validateClientTime(req.body.clientTimestamp, now);
+    if (body.legacyUserId && body.legacyUserId !== String(req.user._id)) {
+      return res.status(403).json({ message: 'The offline action belongs to a different account.' });
+    }
+    if (body.clientTimestamp !== undefined && !legacySyncEnabled(now)) {
+      return res.status(410).json({ message: 'Legacy offline sync is closed. Request an attendance correction.' });
+    }
+    location = validateLocation(body.location);
+    requestId = validateRequestId(body.clientRequestId);
+    if (body.clientTimestamp !== undefined) clientTime = validateClientTime(body.clientTimestamp, now);
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }
@@ -114,9 +397,10 @@ router.post('/', async (req, res) => {
       const currentSchedule = await schedule();
       const checkInTime = clientTime || now;
       const date = localTime(checkInTime, currentSchedule.timezone).date;
+      const halfDay = await WorkRequest.findOne({ employee: employee._id, date, type: 'half-day', status: 'approved' }).session(session).lean();
       const result = await CheckIn.create([{
         employee: employee._id, user: req.user._id, date, timezone: currentSchedule.timezone,
-        status: isLate(checkInTime, currentSchedule) ? 'late' : 'present', checkInTime,
+        status: isLate(checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present', checkInTime,
         ...(clientTime && { offline: true, recordedAt: now }),
         ...(requestId && { clientRequestId: requestId }),
       }], { session });
@@ -143,7 +427,23 @@ router.post('/', async (req, res) => {
 router.post('/checkout', async (req, res) => {
   let session;
   const now = new Date();
+  if (req.body?.legacyUserId && req.body.legacyUserId !== String(req.user._id)) {
+    return res.status(403).json({ message: 'The offline action belongs to a different account.' });
+  }
+  if (req.body?.clientTimestamp !== undefined && !legacySyncEnabled(now)) {
+    return res.status(410).json({ message: 'Legacy offline sync is closed. Request an attendance correction.' });
+  }
   try {
+    let requestId;
+    try {
+      requestId = validateRequestId(req.body?.clientRequestId);
+    } catch (error) {
+      return res.status(400).json({ message: error.message });
+    }
+    if (requestId) {
+      const existing = await CheckIn.findOne({ user: req.user._id, checkOutRequestId: requestId }).lean();
+      if (existing) return res.json({ message: 'Check-out was already recorded', record: existing });
+    }
     session = await mongoose.startSession();
     let record;
     await session.withTransaction(async () => {
@@ -162,7 +462,7 @@ router.post('/checkout', async (req, res) => {
       }
       record = await CheckIn.findOneAndUpdate(
         { employee: employee._id, open: true },
-        { $set: { open: false, checkOutTime, ...(offline && { checkOutOffline: true, checkOutRecordedAt: now }) } },
+        { $set: { open: false, checkOutTime, ...(offline && { checkOutOffline: true, checkOutRecordedAt: now }), ...(requestId && { checkOutRequestId: requestId }) } },
         { new: true, session }
       );
       if (!record) {

@@ -1,137 +1,158 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
+import ModuleLoader from "../common/ModuleLoader";
 import { apiService } from "../../services/api";
 import { useAuth } from "../../context/useAuth";
 import { isOnline, onRestored } from "../../services/connectivity";
-import { enqueue, flushQueue, readQueue } from "../../services/attendanceQueue";
+import { archiveQueueItem, flushQueue, readQueue } from "../../services/attendanceQueue";
+import { useConnectivity } from "../../hooks/useConnectivity";
+import { formatCheckedInDuration } from "../../utils/attendanceTime";
+import { getDeviceLocation } from "../../utils/deviceLocation";
+import AttendanceRegularizations from "./AttendanceRegularizations";
 
-function getLocation() {
-  return new Promise((resolve) => {
-    if (!navigator.geolocation) {
-      resolve({ status: "unavailable" });
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({ status: "available", latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy }),
-      () => resolve({ status: "unavailable" }),
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
-  });
+function CheckedInTimer({ checkInTime }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const duration = formatCheckedInDuration(checkInTime, now);
+  return <p role="timer" className="text-sm text-green-700 mt-2">{duration ? `Checked in for ${duration}` : "Unable to calculate check-in duration."}</p>;
 }
 
-const cacheKey = (userId) => `attendanceCache:${userId}`;
-
-function readCache(userId) {
-  try {
-    return JSON.parse(localStorage.getItem(cacheKey(userId)) || "null");
-  } catch {
-    return null;
-  }
+function WeeklyDuration({ checkInTime, checkOutTime }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!checkInTime || checkOutTime) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [checkInTime, checkOutTime]);
+  const end = checkOutTime ? new Date(checkOutTime).getTime() : now;
+  return <span>{formatCheckedInDuration(checkInTime, end) || "—"}</span>;
 }
 
 const Attendance = () => {
   const { user } = useAuth();
   const userId = user?._id || user?.id;
+  const connectivity = useConnectivity();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [stale, setStale] = useState(false);
-  const [pending, setPending] = useState(() => (userId ? readQueue(userId) : []));
+  const [pending, setPending] = useState([]);
+  const [legacyError, setLegacyError] = useState("");
+  const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     try {
       const result = await apiService.attendance.getAll();
-      setData(result);
-      setStale(false);
-      setError("");
-      if (userId && result.employee) {
-        localStorage.setItem(cacheKey(userId), JSON.stringify({ ...result, team: undefined }));
+      if (version === loadVersion.current) {
+        setData(result);
+        setError("");
       }
     } catch (err) {
-      const cached = !err.response && userId ? readCache(userId) : null;
-      if (cached) {
-        setData(cached);
-        setStale(true);
-        setError("");
-      } else {
-        setError(err.serverData?.message || (!err.response ? "Cannot reach the server. Check your connection and retry." : "Unable to load attendance."));
-      }
+      if (version === loadVersion.current) setError(err.serverData?.message || (!err.response ? "Cannot reach the server. Check your connection and retry." : "Unable to load attendance."));
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
-  }, [userId]);
+  }, []);
 
   const sync = useCallback(async () => {
-    if (!userId || readQueue(userId).length === 0) return;
-    const result = await flushQueue(userId, apiService.attendance);
-    setPending(result.remaining);
-    if (result.synced) toast.success(`${result.synced} offline attendance action${result.synced > 1 ? "s" : ""} synced.`);
-    result.rejected.forEach(({ item, message }) => {
-      toast.error(`Offline ${item.type === "checkin" ? "check-in" : "check-out"} was not accepted: ${message}`, { duration: 8000 });
-    });
-    if (result.synced || result.rejected.length) await load();
+    if (!userId) return;
+    try {
+      const queued = readQueue(userId);
+      setPending(queued);
+      if (!queued.length || !isOnline()) return;
+      const result = await flushQueue(userId, apiService.attendance);
+      setPending(result.remaining);
+      setLegacyError(result.rejected[0]?.message || (result.remaining.length ? "Sync is waiting for the server or your session." : ""));
+      if (result.synced) {
+        toast.success(`${result.synced} previous offline attendance action${result.synced > 1 ? "s" : ""} synced.`);
+        await load();
+      }
+    } catch (err) {
+      setLegacyError(`Cannot read or sync the saved offline actions: ${err.message}`);
+    }
   }, [userId, load]);
 
   useEffect(() => {
-    load().then(() => (isOnline() ? sync() : undefined));
+    const versionRef = loadVersion;
+    load();
+    try {
+      setPending(userId ? readQueue(userId) : []);
+    } catch (err) {
+      setLegacyError(`Cannot read saved offline actions: ${err.message}`);
+    }
     const timer = window.setInterval(() => {
       if (isOnline()) load();
-    }, 30000);
-    const stopListening = onRestored(() => {
-      sync().then(load);
-    });
+    }, 15000);
+    const stopListening = onRestored(load);
+    window.addEventListener("focus", load);
+    const onLegacySync = (event) => {
+      if (event.detail.userId !== userId) return;
+      const { result } = event.detail;
+      setPending(result.remaining);
+      setLegacyError(result.rejected[0]?.message || (result.remaining.length ? "Sync is waiting for the server or your session." : ""));
+      if (result.synced) load();
+    };
+    window.addEventListener("attendance:legacy-sync", onLegacySync);
     return () => {
       window.clearInterval(timer);
+      versionRef.current++;
       stopListening();
+      window.removeEventListener("focus", load);
+      window.removeEventListener("attendance:legacy-sync", onLegacySync);
     };
-  }, [load, sync]);
-
-  const saveOffline = (type, location) => {
-    setPending(enqueue(userId, type, location));
-    toast(`Saved offline. Your ${type === "checkin" ? "check-in" : "check-out"} will be sent when you reconnect.`, { icon: "📴" });
-  };
+  }, [load, userId]);
 
   const submit = async (checkout) => {
     setSaving(true);
     try {
-      const location = checkout ? undefined : await getLocation();
+      const location = checkout ? undefined : await getDeviceLocation();
       if (!isOnline()) {
-        saveOffline(checkout ? "checkout" : "checkin", location);
+        toast.error("Attendance requires a connection. Request a correction if you missed a check-in.");
         return;
       }
-      try {
-        if (checkout) {
-          await apiService.attendance.checkOut();
-        } else {
-          await apiService.attendance.create({ location });
-          if (location.status === "unavailable") toast("Checked in without location.");
-        }
-        toast.success(checkout ? "Checked out successfully." : "Checked in successfully.");
-        await load();
-      } catch (err) {
-        if (err.response) throw err;
-        saveOffline(checkout ? "checkout" : "checkin", location);
+      if (checkout) {
+        await apiService.attendance.checkOut();
+      } else {
+        const result = await apiService.attendance.create({ location });
+        if (!result?.record?.checkInTime) throw new Error("Check-in response did not include a time.");
+        setData((current) => ({ ...current, openRecord: result.record }));
+        if (location.status === "unavailable") toast("Checked in without location.");
       }
+      toast.success(checkout ? "Checked out successfully." : "Checked in successfully.");
+      await load();
     } catch (err) {
-      toast.error(err.serverData?.message || "Unable to save attendance.");
+      toast.error(err.serverData?.message || "Attendance could not be confirmed. Refresh to check whether it was recorded.");
+      await load();
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading) return <p className="p-4">Loading attendance...</p>;
+  const markHandled = async (item) => {
+    if (!window.confirm("Only mark this action handled after it has been reconciled. A copy will remain on this device. Continue?")) return;
+    try {
+      setPending(archiveQueueItem(userId, item.id));
+      setLegacyError("");
+      await sync();
+    } catch (err) {
+      setLegacyError(`Cannot archive the offline action: ${err.message}`);
+    }
+  };
+
+  if (loading) return <ModuleLoader moduleName="Attendance" />;
   if (error) return <div className="p-4"><p role="alert">{error}</p><button onClick={load} className="text-blue-600">Retry</button></div>;
 
-  let open = Boolean(data.openRecord);
-  let checkedInToday = data.records.some(record => record.date === data.date);
-  pending.forEach((item) => {
-    open = item.type === "checkin";
-    if (item.type === "checkin") checkedInToday = true;
-  });
-  const checkoutPending = pending.length > 0 && pending[pending.length - 1].type === "checkout";
-  const formatTime = (time) => time ? new Date(time).toLocaleString(undefined, { timeZone: data.schedule.timezone }) : "—";
+  const open = Boolean(data.openRecord);
+  const checkedInToday = data.records.some(record => record.date === data.date);
+  const formatTeamTime = (time) => time ? new Date(time).toLocaleTimeString(undefined, { timeZone: data.schedule.timezone, hour: "2-digit", minute: "2-digit" }) : "—";
+  const statusLabels = { present: "Present", late: "Late", leave: "Leave", "leave-unverified": "Leave unverified", absent: "Absent", pending: "Pending", off: "Off duty", upcoming: "Upcoming", unknown: "Unknown", "not-employed": "Before start date" };
+  const statusColors = { present: "bg-emerald-50 text-emerald-700", late: "bg-amber-50 text-amber-700", leave: "bg-blue-50 text-blue-700", "leave-unverified": "bg-amber-50 text-amber-700", absent: "bg-red-50 text-red-700", pending: "bg-slate-100 text-slate-700", off: "bg-slate-100 text-slate-600" };
   const counts = data.team && data.team.reduce((result, employee) => {
     result[employee.status] = (result[employee.status] || 0) + 1;
     return result;
@@ -144,39 +165,81 @@ const Attendance = () => {
         <div className="bg-white rounded-lg shadow p-4">
           <h2 className="text-xl font-semibold">Your attendance</h2>
           <p>{data.employee ? `${data.employee.name} (${data.employee.employeeId || data.employee.id})` : "No uniquely matched employee profile."}</p>
-          <p className="text-sm text-gray-600">Attendance day: {data.date} ({data.schedule.timezone}). Start: {data.schedule.startTime}; grace: {data.schedule.graceMinutes} minutes.</p>
-          <p className="text-sm text-gray-600 mt-2">Check-in requests your device location for the admin audit log. You can still check in if location is unavailable or denied. Device location is self-reported.</p>
-          {stale && <p role="status" className="text-sm text-amber-700 mt-2">Showing your last saved attendance data. It will refresh when the server is reachable.</p>}
-          {pending.length > 0 && (
+          <p className="text-sm text-gray-600">Start: {data.schedule.startTime} ({data.schedule.timezone}) · {data.schedule.graceMinutes} min grace</p>
+          <p className="text-sm text-gray-600">Optional location is recorded for admin review.</p>
+          {open && <CheckedInTimer key={data.openRecord.checkInTime} checkInTime={data.openRecord.checkInTime} />}
+          {(pending.length > 0 || legacyError) && (
             <div role="status" className="text-sm text-amber-700 mt-2">
-              <p>Waiting to sync ({pending.length}):</p>
+              <p>Previous offline actions ({pending.length}):</p>
               <ul className="list-disc ml-5">
-                {pending.map(item => <li key={item.id}>{item.type === "checkin" ? "Check-in" : "Check-out"} at {new Date(item.clientTimestamp).toLocaleString()}</li>)}
+                {pending.map(item => <li key={item.id}>{item.type === "checkin" ? "Check-in" : "Check-out"} at {new Date(item.clientTimestamp).toLocaleString()} <button type="button" onClick={() => markHandled(item)} className="underline">Mark handled</button></li>)}
               </ul>
-              <p>Offline times come from this device's clock and are marked for admin review. Actions older than 24 hours are not accepted.</p>
+              <p>{legacyError || "A final sync will be attempted when connected."} Unaccepted actions remain on this device; use the correction form below if needed.</p>
+              <button type="button" onClick={sync} className="underline">Retry legacy sync</button>
             </div>
           )}
-          <button type="button" disabled={saving || !data.employee || checkoutPending || (!open && (!data.employee.canCheckIn || checkedInToday))} onClick={() => submit(open)} className="mt-3 px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50">
-            {saving ? "Saving..." : checkoutPending ? "Check-out pending sync" : open ? "Check out" : !data.employee?.canCheckIn ? "Check-in unavailable" : checkedInToday ? "Already checked in today" : "Check in"}
+          <button type="button" disabled={saving || connectivity !== "online" || !data.employee || (!open && (!data.employee.canCheckIn || checkedInToday))} onClick={() => submit(open)} className="mt-3 px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50">
+            {saving ? "Saving..." : open ? "Check out" : !data.employee?.canCheckIn ? "Check-in unavailable" : checkedInToday ? "Already checked in today" : "Check in"}
           </button>
         </div>
-        <div className="bg-white rounded-lg shadow p-4">
-          <h3 className="font-semibold text-lg">Your recent check-ins</h3>
-          {data.records.length === 0 ? <p>No check-ins yet.</p> : data.records.map(record => (
-            <div className="border-t py-2" key={record._id}>
-              {record.date} — {record.status} — In: {formatTime(record.checkInTime)} — Out: {formatTime(record.checkOutTime)}
+        <p className="text-sm text-slate-600">Work-from-home and half-day requests are managed in the Approval module.</p>
+        <AttendanceRegularizations isAdmin={user?.role === "Admin"} onReviewed={load} />
+        <div className="bg-white rounded-lg shadow overflow-hidden">
+          <div className="p-4">
+            <h3 className="font-semibold text-lg">Your week</h3>
+            <p className="text-sm text-slate-500 mt-1">Monday–Sunday · {data.schedule.timezone}. Absences are inferred from the current schedule and may need correction.</p>
+          </div>
+          {data.week?.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[840px] table-fixed text-left">
+                <caption className="sr-only">Your attendance this week</caption>
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <tr>{data.week.map(day => <th key={day.date} scope="col" className="px-4 py-3">{new Date(`${day.date}T12:00:00Z`).toLocaleDateString(undefined, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" })}</th>)}</tr>
+                </thead>
+                <tbody><tr className="align-top">
+                  {data.week.map(day => (
+                    <td key={day.date} className="px-4 py-4 border-t border-slate-100">
+                      <p className="font-semibold tabular-nums text-slate-800"><WeeklyDuration checkInTime={day.checkInTime} checkOutTime={day.checkOutTime} /></p>
+                      {day.checkInTime && <p className="mt-1 text-xs text-slate-500">In: {formatTeamTime(day.checkInTime)}<br />Out: {formatTeamTime(day.checkOutTime)}</p>}
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${statusColors[day.status] || "bg-slate-100 text-slate-700"}`}>{statusLabels[day.status] || day.status}{day.inferred ? " (inferred)" : ""}</span>
+                        {day.leave && day.status !== "leave" && <span className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">Leave</span>}
+                        {day.workFromHome && <span className="rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">Work from home</span>}
+                        {day.halfDay && <span className="rounded-full bg-violet-50 px-2 py-1 text-xs text-violet-700" title={`${day.halfDay.startTime}–${day.halfDay.endTime} ${day.halfDay.timezone}`}>Half day</span>}
+                      </div>
+                    </td>
+                  ))}
+                </tr></tbody>
+              </table>
             </div>
-          ))}
+          ) : <p className="px-4 pb-4 text-sm text-slate-500">A matched employee profile is required to show your week.</p>}
         </div>
         {data.team && (
-          <div className="bg-white rounded-lg shadow p-4">
-            <h3 className="font-semibold text-lg">Today’s team attendance</h3>
-            <p className="text-sm text-gray-600">Present: {(counts.present || 0) + (counts.late || 0)} · Late: {counts.late || 0} · Leave: {counts.leave || 0} · Leave unverified: {counts["leave-unverified"] || 0} · Absent: {counts.absent || 0} · Pending: {counts.pending || 0} · Off: {counts.off || 0}</p>
-            {data.team.map((employee, index) => (
-              <div className="border-t py-2" key={`${employee.employeeId || employee.name}-${index}`}>
-                {employee.name} {employee.employeeId && `(${employee.employeeId})`} — {employee.status} {employee.checkInTime && `— In: ${formatTime(employee.checkInTime)}`} {employee.checkOutTime && `— Out: ${formatTime(employee.checkOutTime)}`}
-              </div>
-            ))}
+          <div className="bg-white rounded-lg shadow overflow-hidden">
+            <div className="p-4">
+              <h3 className="font-semibold text-lg">Today’s team attendance</h3>
+              <p className="text-sm text-gray-600 mt-1">Present: {(counts.present || 0) + (counts.late || 0)} · Late: {counts.late || 0} · Leave: {counts.leave || 0} · Leave unverified: {counts["leave-unverified"] || 0} · Absent: {counts.absent || 0} · Pending: {counts.pending || 0} · Off: {counts.off || 0}</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <caption className="sr-only">Today’s employee attendance in {data.schedule.timezone}</caption>
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <tr><th scope="col" className="px-4 py-3">Employee</th><th scope="col" className="px-4 py-3">Status</th><th scope="col" className="px-4 py-3">Work arrangement</th><th scope="col" className="px-4 py-3">Check-in</th><th scope="col" className="px-4 py-3">Check-out</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.team.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">No team members to display.</td></tr>}
+                  {data.team.map((employee) => (
+                    <tr key={employee.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3"><span className="font-medium text-slate-900">{employee.name}</span>{employee.employeeId && <span className="block text-xs text-slate-500">{employee.employeeId}</span>}</td>
+                      <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusColors[employee.status] || "bg-slate-100 text-slate-700"}`}>{statusLabels[employee.status] || employee.status}</span></td>
+                      <td className="px-4 py-3 text-slate-600">{employee.workFromHome ? "Work from home" : "Not specified"}{employee.halfDay && <span className="block text-xs">Half day: {employee.halfDay.startTime}–{employee.halfDay.endTime} ({employee.halfDay.timezone})</span>}</td>
+                      <td className="px-4 py-3 text-slate-600">{formatTeamTime(employee.checkInTime)}</td>
+                      <td className="px-4 py-3 text-slate-600">{formatTeamTime(employee.checkOutTime)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>

@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
 import { formatCurrency } from "../../services/currency";
 import RetirementManagement from "./RetirementManagement";
+import AttendanceWorkRequests from "./AttendanceWorkRequests";
 
 const Approval = () => {
   const { user } = useAuth();
@@ -1002,6 +1003,7 @@ const Approval = () => {
               </button>
             </div>
           </div>
+          <AttendanceWorkRequests />
         </div>
 
         {/* History Table - Full Screen */}

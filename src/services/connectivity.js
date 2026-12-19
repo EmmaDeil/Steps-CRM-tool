@@ -34,7 +34,7 @@ function stopPolling() {
   pollTimer = null;
 }
 
-// Pings the API health endpoint; any HTTP response proves the server is reachable.
+// The health endpoint reports an unavailable database with a non-success status.
 export function checkNow() {
   if (checking) return checking;
   if (navigator.onLine === false) {
@@ -44,7 +44,7 @@ export function checkNow() {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   checking = fetch(`${API_BASE_URL}/api/health`, { cache: 'no-store', signal: controller.signal })
-    .then(() => setStatus('online'))
+    .then((response) => setStatus(response.ok ? 'online' : 'unreachable'))
     .catch(() => setStatus(navigator.onLine === false ? 'offline' : 'unreachable'))
     .finally(() => {
       window.clearTimeout(timer);

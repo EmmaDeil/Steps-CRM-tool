@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import Breadcrumb from "../Breadcrumb";
 import { formatCurrency } from "../../services/currency";
 import { apiService } from "../../services/api";
@@ -7,13 +7,28 @@ import { useAuth } from "../../context/useAuth";
 import { useDepartments } from "../../context/useDepartments";
 import { validateEmployeeProfile, validateFile } from "../../utils/validation";
 
+const payslipLabel = (period) => {
+  const month = Number(period?.month);
+  const year = Number(period?.year);
+  const label = Number.isInteger(month) && month >= 0 && month < 12 && Number.isInteger(year) && year > 0
+    ? new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(year, month, 1)))
+    : "Unknown period";
+  const date = (value) => {
+    const parsed = value && new Date(value);
+    return parsed && Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : null;
+  };
+  const start = date(period?.startDate);
+  const end = date(period?.endDate);
+  return `${label}${period?.paymentSchedule ? ` · ${period.paymentSchedule}` : ""}${start && end ? ` · ${start} to ${end}` : ""}`;
+};
+
 const EmployeeProfile = ({
   onBack,
   fromProfile = false,
   employeeData = null,
   initialEditMode = false,
 }) => {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, refreshUser } = useAuth();
   const { departments, loading: departmentsLoading } = useDepartments();
   const [activeTab, setActiveTab] = useState("overview");
   const [employee, setEmployee] = useState(null);
@@ -25,7 +40,12 @@ const EmployeeProfile = ({
   const [previewUrl, setPreviewUrl] = useState(null);
   const [validationErrors, setValidationErrors] = useState({});
   const [activityLog, setActivityLog] = useState([]);
-  const [showActivityLog, setShowActivityLog] = useState(false);
+  const [activityError, setActivityError] = useState("");
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [payslips, setPayslips] = useState([]);
+  const [payslipError, setPayslipError] = useState("");
+  const [payslipsLoading, setPayslipsLoading] = useState(false);
+  const [downloadingPayslip, setDownloadingPayslip] = useState(null);
   const [leaveAllocation, setLeaveAllocation] = useState(null);
   const [managerOptions, setManagerOptions] = useState([]);
   const [locationOptions, setLocationOptions] = useState([]);
@@ -33,6 +53,7 @@ const EmployeeProfile = ({
   const [uploadingDocument, setUploadingDocument] = useState(false);
   const [deletingDocumentIndex, setDeletingDocumentIndex] = useState(null);
   const documentInputRef = useRef(null);
+  const activityVersion = useRef(0);
 
   // MFA state
   const [mfaStatus, setMfaStatus] = useState(null);
@@ -56,7 +77,7 @@ const EmployeeProfile = ({
     ...(isOwnProfile && fromProfile
       ? [{ id: "security", label: "Security" }]
       : []),
-    ...(isHR ? [{ id: "activity", label: "Activity Log" }] : []),
+    ...(isHR || isSelfProfileFromAvatar ? [{ id: "activity", label: "Activity Log" }] : []),
   ];
 
   // Fetch employee data from API
@@ -80,7 +101,7 @@ const EmployeeProfile = ({
         const response = await apiService.get(`/api/hr/employees/${empId}`);
         if (response && response.data) {
           setEmployee(response.data);
-          setPreviewUrl(response.data.avatar || response.data.profilePicture);
+          setPreviewUrl(response.data.avatar || response.data.profilePicture || null);
           if (initialEditMode) {
             setEditingEmployee({ ...response.data });
             setIsEditing(true);
@@ -120,27 +141,104 @@ const EmployeeProfile = ({
     fetchEmployeeData();
   }, [employeeData, fromProfile, currentUser?._id, initialEditMode]);
 
-  // Fetch activity log for employee
   useEffect(() => {
-    const fetchActivityLog = async () => {
-      if (!employee?._id) return;
-
+    if (!employee?._id || isEditing) return undefined;
+    let active = true;
+    const refresh = async () => {
       try {
-        const response = await apiService.get(
-          `/api/hr/employees/${employee._id}/activity`,
-        );
-        if (response && response.data) {
-          setActivityLog(response.data);
+        const response = await apiService.get(`/api/hr/employees/${employee._id}`);
+        if (active && response?.data) {
+          setEmployee(response.data);
+          setPreviewUrl(response.data.avatar || response.data.profilePicture || (fromProfile ? currentUser?.profilePicture : null));
         }
       } catch (error) {
-        console.error("Error fetching activity log:", error);
+        if (active) {
+          console.error("Error refreshing employee profile:", error);
+          toast.error("Unable to refresh employee details.", { id: "employee-profile-refresh" });
+        }
       }
     };
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [employee?._id, isEditing, fromProfile, currentUser?.profilePicture]);
 
-    if (showActivityLog) {
-      fetchActivityLog();
+  const loadActivity = useCallback(async () => {
+    if (!employee?._id) return;
+    const version = ++activityVersion.current;
+    setActivityLoading(true);
+    try {
+      const response = await apiService.get(`/api/hr/employees/${employee._id}/activity`);
+      if (version === activityVersion.current) {
+        setActivityLog(response.data);
+        setActivityError("");
+      }
+    } catch (error) {
+      console.error("Error fetching activity log:", error);
+      if (version === activityVersion.current) setActivityError(error.serverData?.message || "Unable to load activity.");
+    } finally {
+      if (version === activityVersion.current) setActivityLoading(false);
     }
-  }, [employee?._id, showActivityLog]);
+  }, [employee?._id]);
+
+  useEffect(() => {
+    setActivityLog([]);
+    setActivityError("");
+  }, [employee?._id]);
+
+  useEffect(() => {
+    if (activeTab !== "activity" || !employee?._id) return undefined;
+    const versionRef = activityVersion;
+    loadActivity();
+    window.addEventListener("focus", loadActivity);
+    const timer = window.setInterval(loadActivity, 30000);
+    return () => {
+      versionRef.current++;
+      window.removeEventListener("focus", loadActivity);
+      window.clearInterval(timer);
+    };
+  }, [activeTab, employee?._id, loadActivity]);
+
+  useEffect(() => {
+    if (!employee?._id || (!isSelfProfileFromAvatar && currentUser?.role !== "Admin")) {
+      setPayslips([]);
+      return undefined;
+    }
+    let active = true;
+    let version = 0;
+    const loadPayslips = async () => {
+      const current = ++version;
+      try {
+        const params = isSelfProfileFromAvatar ? { mine: "true" } : { employeeId: employee._id };
+        const response = await apiService.get("/api/payroll/payslips", { params });
+        if (active && current === version) {
+          setPayslips(response.data);
+          setPayslipError("");
+        }
+      } catch (error) {
+        if (active && current === version) {
+          setPayslipError(error.serverData?.message || "Unable to load payslips.");
+        }
+      } finally {
+        if (active && current === version) setPayslipsLoading(false);
+      }
+    };
+    setPayslips([]);
+    setPayslipError("");
+    setPayslipsLoading(true);
+    loadPayslips();
+    window.addEventListener("focus", loadPayslips);
+    const timer = window.setInterval(loadPayslips, 30000);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", loadPayslips);
+      window.clearInterval(timer);
+    };
+  }, [employee?._id, isSelfProfileFromAvatar, currentUser?.role]);
 
   useEffect(() => {
     const fetchEditOptions = async () => {
@@ -214,6 +312,16 @@ const EmployeeProfile = ({
   const directReports = orgEmployees.filter(
     (option) => String(option?.managerId || "") === currentEmployeeId,
   );
+  const activityEntries = useMemo(() => [
+    ...activityLog,
+    ...payslips.map((slip) => ({
+      id: `payslip-${slip.runId}-${slip.employee.id}`,
+      action: "Payslip Ready",
+      description: `Payslip for ${payslipLabel(slip.period)} is ready for download.`,
+      timestamp: slip.paidAt,
+      slip,
+    })),
+  ].sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0)), [activityLog, payslips]);
 
   // Different breadcrumb configurations based on context
   const breadcrumbItems = fromProfile
@@ -360,6 +468,27 @@ const EmployeeProfile = ({
     document.body.removeChild(link);
   };
 
+  const handleDownloadPayslip = async (slip) => {
+    const key = `${slip.runId}-${slip.employee.id}`;
+    setDownloadingPayslip(key);
+    try {
+      const pdf = await apiService.get(`/api/payroll/payslips/${slip.runId}/${slip.employee.id}/pdf`, { responseType: "blob" });
+      const url = URL.createObjectURL(pdf);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `payslip-${key}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error("Error downloading payslip:", error);
+      toast.error("Unable to download payslip.");
+    } finally {
+      setDownloadingPayslip(null);
+    }
+  };
+
   const handleDeleteDocument = async (indexToDelete) => {
     if (!employee?._id) return;
 
@@ -490,6 +619,14 @@ const EmployeeProfile = ({
         setIsEditing(false);
         setEditingEmployee(null);
         setProfilePictureFile(null);
+        if (isSelfProfileFromAvatar) {
+          try {
+            await refreshUser();
+          } catch (refreshError) {
+            console.error("Error refreshing account:", refreshError);
+            toast.error("Profile saved, but your account display could not refresh.");
+          }
+        }
 
         // Success animation
         toast.success("Employee profile updated successfully", {
@@ -569,7 +706,7 @@ const EmployeeProfile = ({
                   <div
                     className="w-24 h-24 md:w-32 md:h-32 rounded-full bg-center bg-cover border-4 border-gray-50 dark:border-gray-900"
                     style={{
-                      backgroundImage: `url(${previewUrl || employee?.avatar})`,
+                      backgroundImage: `url(${previewUrl || employee?.avatar || (fromProfile ? currentUser?.profilePicture : "")})`,
                     }}
                   ></div>
                   {isEditing && (isHR || isOwnProfile) && (
@@ -1426,6 +1563,32 @@ const EmployeeProfile = ({
                       No documents uploaded yet.
                     </div>
                   )}
+                  {(isSelfProfileFromAvatar || currentUser?.role === "Admin") && (
+                    <div className="mt-6 border-t border-gray-100 dark:border-gray-700 pt-4">
+                      <h4 className="font-semibold text-gray-900 dark:text-white mb-3">Payslips</h4>
+                      {payslipError && <p role="alert" className="text-sm text-red-700">{payslipError}</p>}
+                      {payslipsLoading ? (
+                        <p className="text-sm text-gray-500">Loading payslips...</p>
+                      ) : payslips.length > 0 ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                          {payslips.map((slip) => {
+                            const key = `${slip.runId}-${slip.employee.id}`;
+                            return (
+                              <div key={key} className="flex flex-col gap-2 p-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40">
+                                <p className="text-sm font-semibold text-gray-900 dark:text-gray-200">{payslipLabel(slip.period)}</p>
+                                <p className="text-xs text-gray-500">Payslip PDF</p>
+                                <button type="button" disabled={downloadingPayslip === key} onClick={() => handleDownloadPayslip(slip)} className="self-start text-sm text-blue-600 font-semibold hover:underline disabled:opacity-50">
+                                  {downloadingPayslip === key ? "Downloading..." : "Download"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : !payslipError && (
+                        <p className="text-sm text-gray-500">No paid payslips are available. Your account must be linked to your employee record.</p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 flex flex-col h-full card-animate lg:col-span-3">
@@ -2141,7 +2304,7 @@ const EmployeeProfile = ({
                         {isEditing && isHR ? (
                           <select
                             name="workArrangement"
-                            value={editingEmployee?.workArrangement || ""}
+                            value={editingEmployee?.workArrangement === "Onsite" ? "On-site" : editingEmployee?.workArrangement || ""}
                             onChange={(e) =>
                               setEditingEmployee({
                                 ...editingEmployee,
@@ -2151,7 +2314,7 @@ const EmployeeProfile = ({
                             className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
                           >
                             <option value="">Select arrangement</option>
-                            <option value="Onsite">Onsite</option>
+                            <option value="On-site">On-site</option>
                             <option value="Hybrid">Hybrid</option>
                             <option value="Remote">Remote</option>
                           </select>
@@ -2332,8 +2495,7 @@ const EmployeeProfile = ({
             </div>
           )}
 
-          {/* Activity Log Tab (HR Only) */}
-          {activeTab === "activity" && isHR && (
+          {activeTab === "activity" && (isHR || isSelfProfileFromAvatar) && (
             <div className="mx-auto max-w-7xl px-4">
               <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-6 animate-fade-in">
                 <div className="flex justify-between items-center mb-6">
@@ -2341,15 +2503,8 @@ const EmployeeProfile = ({
                     Activity Log
                   </h3>
                   <button
-                    onClick={() => {
-                      setShowActivityLog(true);
-                      // Refetch activity log
-                      apiService
-                        .get(`/api/hr/employees/${employee._id}/activity`)
-                        .then((res) => {
-                          if (res && res.data) setActivityLog(res.data);
-                        });
-                    }}
+                    onClick={loadActivity}
+                    disabled={activityLoading}
                     className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg transition-colors btn-hover-scale"
                   >
                     <i className="fa-solid fa-refresh mr-2"></i>
@@ -2357,7 +2512,11 @@ const EmployeeProfile = ({
                   </button>
                 </div>
 
-                {activityLog.length === 0 ? (
+                {activityError && <p role="alert" className="text-sm text-red-700 mb-4">{activityError}</p>}
+                {payslipError && <p role="alert" className="text-sm text-red-700 mb-4">{payslipError}</p>}
+                {activityLoading && activityEntries.length === 0 ? (
+                  <p className="text-sm text-gray-500">Loading activity...</p>
+                ) : activityEntries.length === 0 && !activityError && !payslipError ? (
                   <div className="text-center py-12">
                     <i className="fa-solid fa-clock-rotate-left text-4xl text-gray-400 mb-4"></i>
                     <p className="text-gray-500 dark:text-gray-400">
@@ -2366,7 +2525,7 @@ const EmployeeProfile = ({
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {activityLog.map((activity, index) => (
+                    {activityEntries.map((activity, index) => (
                       <div
                         key={activity.id}
                         className="border-l-4 border-blue-500 bg-gray-50 dark:bg-gray-900 p-4 rounded-r-lg animate-slide-in"
@@ -2378,42 +2537,19 @@ const EmployeeProfile = ({
                               {activity.action.replace(/_/g, " ")}
                             </span>
                             <span className="text-xs text-gray-500 dark:text-gray-400">
-                              by User #{activity.userId.slice(-6)}
+                              {activity.actorName ? `by ${activity.actorName}` : ""}
                             </span>
                           </div>
                           <span className="text-xs text-gray-500 dark:text-gray-400">
-                            {new Date(activity.timestamp).toLocaleString()}
+                            {activity.timestamp ? new Date(activity.timestamp).toLocaleString() : "Date unavailable"}
                           </span>
                         </div>
 
-                        {activity.details?.changes && (
-                          <div className="mt-3 space-y-2">
-                            {activity.details.changes.map((change, idx) => (
-                              <div key={idx} className="text-sm">
-                                <span className="font-medium text-gray-700 dark:text-gray-300">
-                                  {change.field}:
-                                </span>
-                                <span className="text-red-600 dark:text-red-400 line-through mx-2">
-                                  {typeof change.oldValue === "object"
-                                    ? JSON.stringify(change.oldValue)
-                                    : change.oldValue || "empty"}
-                                </span>
-                                <i className="fa-solid fa-arrow-right text-gray-400 text-xs"></i>
-                                <span className="text-green-600 dark:text-green-400 mx-2">
-                                  {typeof change.newValue === "object"
-                                    ? JSON.stringify(change.newValue)
-                                    : change.newValue}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {activity.details?.employeeCount && (
-                          <div className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-                            <i className="fa-solid fa-users mr-2"></i>
-                            Affected {activity.details.employeeCount} employees
-                          </div>
+                        <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{activity.description}</p>
+                        {activity.slip && (
+                          <button type="button" disabled={downloadingPayslip === `${activity.slip.runId}-${activity.slip.employee.id}`} onClick={() => handleDownloadPayslip(activity.slip)} className="mt-2 text-sm text-blue-600 font-semibold hover:underline disabled:opacity-50">
+                            Download payslip
+                          </button>
                         )}
                       </div>
                     ))}

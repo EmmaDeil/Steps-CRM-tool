@@ -9,6 +9,7 @@ import ApprovalSettings from "./ApprovalSettings";
 import SystemSettings from "./SystemSettings";
 import SkuItemManager from "./SkuItemManager";
 import StoreLocations from "./StoreLocations";
+import AuditAvatar from "../common/AuditAvatar";
 
 const DEFAULT_ROLE_PERMISSIONS = {
   userManagement: {
@@ -936,7 +937,7 @@ const Admin = () => {
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Actor</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Action</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Description</th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Check-in location</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Device location</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Status</th>
                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">IP</th>
                     </tr>
@@ -952,9 +953,7 @@ const Admin = () => {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
-                            <div className="w-7 h-7 rounded-full bg-blue-600 text-white text-xs flex items-center justify-center font-bold shrink-0">
-                              {log.actor?.initials || "?"}
-                            </div>
+                            <AuditAvatar log={log} className="w-7 h-7 text-xs" />
                             <div>
                               <p className="font-medium text-gray-800 text-xs">
                                 {log.actor?.userName || "System"}
@@ -962,6 +961,8 @@ const Admin = () => {
                               <p className="text-gray-400 text-[10px]">
                                 {log.actor?.userEmail}
                               </p>
+                              <p className="text-gray-500 text-[10px]">{log.actor?.identitySource === "authenticated" ? "Authenticated account" : "Identity unverified"}</p>
+                              {log.eventSource === "client-submitted" && <p className="text-gray-500 text-[10px]">Client-submitted event</p>}
                             </div>
                           </div>
                         </td>
@@ -974,9 +975,9 @@ const Admin = () => {
                         </td>
                         <td className="px-4 py-3 text-gray-700 max-w-xs truncate">{log.description}</td>
                         <td className="px-4 py-3 text-gray-700 text-xs">
-                          {log.attendanceLocation?.status === 'available'
-                            ? `${log.attendanceLocation.latitude}, ${log.attendanceLocation.longitude} (±${log.attendanceLocation.accuracy} m)`
-                            : log.attendanceLocation?.status === 'unavailable' ? 'Unavailable' : '—'}
+                          {(log.attendanceLocation || log.loginLocation)?.status === 'available'
+                            ? `${(log.attendanceLocation || log.loginLocation).latitude}, ${(log.attendanceLocation || log.loginLocation).longitude} (±${(log.attendanceLocation || log.loginLocation).accuracy} m; self-reported)`
+                            : (log.attendanceLocation || log.loginLocation)?.status === 'unavailable' ? 'Unavailable' : '—'}
                         </td>
                         <td className="px-4 py-3">
                           <span

@@ -4,11 +4,14 @@ const express = require('express');
 const mongoose = require('mongoose');
 process.env.JWT_SECRET = 'test-secret';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
+process.env.ATTENDANCE_LEGACY_SYNC_UNTIL = '2999-01-01T00:00:00Z';
 const Employee = require('../models/Employee');
 const CheckIn = require('../models/AttendanceCheckIn');
 const AuditLog = require('../models/AuditLog');
 const Settings = require('../models/SystemSettings');
+const WorkRequest = require('../models/AttendanceWorkRequest');
 const auth = require('../middleware/auth');
+const { localTime } = require('../utils/attendance');
 
 test('self check-in records location, enforces an open shift and allows overnight checkout', async (t) => {
   const user = { _id: new mongoose.Types.ObjectId(), email: 'employee@example.test', fullName: 'Test Employee', role: 'user' };
@@ -34,7 +37,11 @@ test('self check-in records location, enforces an open shift and allows overnigh
     return query;
   });
   t.mock.method(Employee, 'updateOne', async () => ({ modifiedCount: 1 }));
-  t.mock.method(Settings, 'findOne', () => ({ lean: async () => null }));
+  const findSettings = t.mock.method(Settings, 'findOne', () => ({ lean: async () => null }));
+  const findWorkRequest = t.mock.method(WorkRequest, 'findOne', () => {
+    const query = { session: () => query, lean: async () => null };
+    return query;
+  });
   t.mock.method(CheckIn, 'create', async ([record]) => {
     if (checkIn) {
       const error = new Error('duplicate');
@@ -44,15 +51,20 @@ test('self check-in records location, enforces an open shift and allows overnigh
     checkIn = { ...record, _id: new mongoose.Types.ObjectId(), open: true };
     return [checkIn];
   });
-  t.mock.method(CheckIn, 'findOneAndUpdate', async () => {
+  t.mock.method(CheckIn, 'findOneAndUpdate', async (filter, update) => {
     if (!checkIn?.open) return null;
     checkIn.open = false;
     checkIn.checkOutTime = new Date();
+    checkIn.checkOutRequestId = update.$set.checkOutRequestId;
     return checkIn;
   });
   t.mock.method(AuditLog, 'create', async ([log]) => { logs.push(log); return [log]; });
-  t.mock.method(CheckIn, 'findOne', () => {
-    const query = { session: () => query, lean: async () => (checkIn?.open ? checkIn : null) };
+  t.mock.method(CheckIn, 'findOne', (filter) => {
+    const query = { session: () => query, lean: async () => (
+      filter.checkOutRequestId
+        ? (checkIn?.checkOutRequestId === filter.checkOutRequestId ? checkIn : null)
+        : (checkIn?.open ? checkIn : null)
+    ) };
     return query;
   });
 
@@ -85,7 +97,25 @@ test('self check-in records location, enforces an open shift and allows overnigh
   assert.equal((await post('', { clientRequestId: 'bad id!' })).status, 400);
   assert.equal((await post('/checkout', { clientTimestamp: hoursAgo(2) })).status, 400);
   checkIn.date = '2020-01-01';
-  assert.equal((await post('/checkout', {})).status, 200);
+  assert.equal((await post('/checkout', { clientRequestId: 'checkout-123' })).status, 200);
   assert.equal(logs[1].action, 'Attendance Check-out');
+  assert.equal((await post('/checkout', { clientRequestId: 'checkout-123' })).status, 200);
+  assert.equal(logs.length, 2);
   assert.equal((await post('/checkout', {})).status, 409);
+
+  const currentSchedule = { startTime: '00:00', timezone: 'Africa/Lagos', graceMinutes: 0, workdays: [0, 1, 2, 3, 4, 5, 6] };
+  const claimed = Array.from({ length: 23 }, (_, index) => new Date(Date.now() - (index + 1) * 3600000))
+    .find(time => {
+      const seconds = localTime(time, currentSchedule.timezone).seconds;
+      return seconds >= 6 * 3600 && seconds < 18 * 3600;
+    });
+  assert.ok(claimed);
+  findSettings.mock.mockImplementation(() => ({ lean: async () => ({ attendanceSchedule: currentSchedule }) }));
+  findWorkRequest.mock.mockImplementation(() => {
+    const query = { session: () => query, lean: async () => ({ type: 'half-day', status: 'approved', startTime: '23:00', timezone: currentSchedule.timezone, graceMinutes: 0 }) };
+    return query;
+  });
+  checkIn = null;
+  assert.equal((await post('', { clientTimestamp: claimed.toISOString() })).status, 201);
+  assert.equal(checkIn.status, 'present');
 });

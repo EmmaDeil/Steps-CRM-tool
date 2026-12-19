@@ -5,20 +5,20 @@ const Employee = require('../models/Employee');
 const AdvanceRequest = require('../models/AdvanceRequest');
 const JournalEntry = require('../models/JournalEntry');
 const AuditLogModel = require('../models/AuditLog');
+const SystemSettings = require('../models/SystemSettings');
 const { authMiddleware } = require('../middleware/auth');
 const { checkSecurityRole } = require('../middleware/securityAuth');
 const { sendPayslipEmail } = require('../utils/emailService');
+const { getClientIP } = require('../utils/auditContext');
+const { resolveEmployeeForUser } = require('../utils/employeeAccount');
+const { createPayslipPdf } = require('../utils/payslipPdf');
+const mongoose = require('mongoose');
 
 // Every payroll route requires authentication
 router.use(authMiddleware);
 
 // Only these roles may approve / mark paid / cancel payroll runs
 const PAYROLL_ADMIN_ROLES = ['Admin', 'Security Admin'];
-
-const getClientIP = (req) =>
-  (req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
-  req.socket?.remoteAddress ||
-  'unknown';
 
 const auditPayroll = async (req, action, description, status = 'Success') => {
   try {
@@ -202,10 +202,11 @@ router.get('/runs/:id', checkSecurityRole(PAYROLL_ADMIN_ROLES), async (req, res)
 // POST to save/update a draft (scoped to the current user)
 router.post('/draft', async (req, res) => {
   try {
-    const draftData = req.body;
-    draftData.status = 'draft';
-    draftData.processedBy = (req.user._id || '').toString();
-    draftData.employees = await hydratePayrollEmployees(draftData.employees);
+    const { period, employees, deductions, payRates, currentStep } = req.body;
+    const draftData = {
+      period, employees: await hydratePayrollEmployees(employees), deductions, payRates, currentStep,
+      status: 'draft', processedBy: (req.user._id || '').toString(),
+    };
 
     // Update this user's existing draft, otherwise create a new one
     let draft = await PayrollRun.findOne({
@@ -234,10 +235,15 @@ router.post('/draft', async (req, res) => {
 // POST to submit a final run
 router.post('/submit', async (req, res) => {
   try {
-    const runData = req.body;
-    runData.status = 'pending_approval';
-    runData.processedBy = (req.user._id || '').toString();
-    runData.employees = await hydratePayrollEmployees(runData.employees);
+    const { period, employees, deductions, payRates, currentStep, _id, id } = req.body;
+    const runId = _id || id;
+    const runData = {
+      period, employees: await hydratePayrollEmployees(employees), deductions, payRates, currentStep,
+      status: 'pending_approval', processedBy: (req.user._id || '').toString(),
+    };
+    const settings = await SystemSettings.findOne().lean();
+    runData.currency = settings?.currency || 'NGN';
+    runData.currencySource = 'submission';
 
     // Block submission while any employee is missing salary information
     const incomplete = runData.employees.filter((e) => e.status === 'Incomplete');
@@ -262,7 +268,7 @@ router.post('/submit', async (req, res) => {
       'period.year': year,
       'period.paymentSchedule': paymentSchedule,
       status: { $in: ['pending_approval', 'approved', 'paid'] },
-      ...(runData._id || runData.id ? { _id: { $ne: runData._id || runData.id } } : {}),
+      ...(runId ? { _id: { $ne: runId } } : {}),
     });
     if (existing) {
       return res.status(409).json({
@@ -273,12 +279,13 @@ router.post('/submit', async (req, res) => {
 
     // For submitting, we either update the existing draft to pending_approval or create a new one
     let run;
-    if (runData._id || runData.id) {
-      run = await PayrollRun.findByIdAndUpdate(
-        runData._id || runData.id,
+    if (runId) {
+      run = await PayrollRun.findOneAndUpdate(
+        { _id: runId, status: 'draft', processedBy: runData.processedBy },
         { $set: runData },
         { new: true, runValidators: true }
       );
+      if (!run) return res.status(409).json({ success: false, message: 'Only your own draft can be submitted. Refresh and try again.' });
     } else {
       run = new PayrollRun(runData);
       await run.save();
@@ -306,50 +313,62 @@ router.post('/submit', async (req, res) => {
 
 // PUT to update status — Admin/Security Admin only, with enforced transitions
 router.put('/runs/:id/status', checkSecurityRole(PAYROLL_ADMIN_ROLES), async (req, res) => {
+  let session;
   try {
     const { status } = req.body;
-    const run = await PayrollRun.findById(req.params.id);
-    if (!run) return res.status(404).json({ success: false, message: 'Not found' });
-
-    // Enforce the state machine: draft → pending_approval → approved → paid (or cancelled)
-    const allowed = {
-      draft: ['pending_approval', 'cancelled'],
-      pending_approval: ['approved', 'cancelled'],
-      approved: ['paid', 'cancelled'],
-      paid: [],
-      cancelled: [],
-    };
-    if (!allowed[run.status]?.includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: `Cannot transition payroll from "${run.status}" to "${status}"`,
-      });
-    }
-
     const actor = `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.email;
-    run.status = status;
-    if (status === 'approved') {
-      run.approvedBy = actor;
-      run.approvedAt = new Date();
-    }
-
-    // Marking as paid — record who/when and post the accounting journal entry
-    if (status === 'paid') {
-      run.paidBy = actor;
-      run.paidAt = new Date();
-      run.employees.forEach((emp) => { emp.paidAt = run.paidAt; });
-
-      if (!run.journalEntryId) {
+    let run;
+    session = await mongoose.startSession();
+    await session.withTransaction(async () => {
+      run = await PayrollRun.findById(req.params.id).session(session);
+      if (!run) {
+        const error = new Error('Payroll run not found.');
+        error.status = 404;
+        throw error;
+      }
+      const allowed = {
+        draft: ['pending_approval', 'cancelled'],
+        pending_approval: ['approved', 'cancelled'],
+        approved: ['paid', 'cancelled'],
+        paid: [],
+        cancelled: [],
+      };
+      if (!allowed[run.status]?.includes(status)) {
+        const error = new Error(`Cannot transition payroll from "${run.status}" to "${status}"`);
+        error.status = 409;
+        throw error;
+      }
+      run.$where = { status: run.status };
+      run.status = status;
+      if (status === 'approved') {
+        run.approvedBy = actor;
+        run.approvedAt = new Date();
+      }
+      if (['pending_approval', 'approved', 'paid'].includes(status) && !run.currency) {
+        const settings = await SystemSettings.findOne().session(session).lean();
+        run.currency = settings?.currency || 'NGN';
+        run.currencySource = status;
+      }
+      if (status === 'paid') {
+        if (run.journalEntryId) {
+          const error = new Error('This approved payroll already references a journal. Contact an administrator before marking it paid.');
+          error.status = 409;
+          throw error;
+        }
+        run.paidBy = actor;
+        run.paidAt = new Date();
+        run.employees.forEach((emp) => { emp.paidAt = run.paidAt; });
+        await run.validate();
         const ref = `PAY-${run.period?.year}-${String((run.period?.month ?? 0) + 1).padStart(2, '0')}-${run._id.toString().slice(-6).toUpperCase()}`;
         const gross = run.totals?.totalGrossPay || 0;
         const net = run.totals?.totalNetPay || 0;
         const employerPension = run.totals?.totalEmployerPension || 0;
         const expenseTotal = Math.round((gross + employerPension) * 100) / 100;
         const employeeDeductionsPayable = Math.round((gross - net) * 100) / 100;
-
-        const journal = await JournalEntry.create({
+        const [journal] = await JournalEntry.create([{
           date: new Date(),
           referenceNumber: ref,
+          currency: run.currency,
           memo: `Payroll ${run.period?.paymentSchedule} ${run.period?.year}-${String((run.period?.month ?? 0) + 1).padStart(2, '0')} (${run.employees.length} employees)`,
           lineItems: [
             { account: 'Salaries & Wages Expense', debit: gross, credit: 0, description: 'Gross payroll' },
@@ -365,12 +384,13 @@ router.put('/runs/:id/status', checkSecurityRole(PAYROLL_ADMIN_ROLES), async (re
           totalDebit: expenseTotal,
           totalCredit: expenseTotal,
           status: 'posted',
-        });
+        }], { session });
         run.journalEntryId = journal._id;
       }
+      await run.save({ session });
+    });
 
-      await run.save();
-
+    if (status === 'paid') {
       await auditPayroll(req, 'Approval', `Payroll run marked PAID by ${actor} — net disbursed ${run.totals?.totalNetPay}, journal ${run.journalEntryId}`);
 
       // Email payslips asynchronously — never block the payment response
@@ -396,12 +416,13 @@ router.put('/runs/:id/status', checkSecurityRole(PAYROLL_ADMIN_ROLES), async (re
     if (status === 'cancelled') {
       await auditPayroll(req, 'Approval', `Payroll run CANCELLED by ${actor}`, 'Warning');
     }
-
-    await run.save();
     res.json({ success: true, run });
   } catch (err) {
     console.error('Error updating payroll status:', err);
-    res.status(400).json({ success: false, message: 'Error updating status', error: err.message });
+    const status = err.status || (err.name === 'DocumentNotFoundError' ? 409 : 500);
+    res.status(status).json({ success: false, message: err.status ? err.message : status === 409 ? 'Payroll changed. Refresh and try again.' : 'Error updating payroll status' });
+  } finally {
+    if (session) await session.endSession();
   }
 });
 
@@ -412,10 +433,17 @@ router.get('/payslips', async (req, res) => {
     const query = { status: 'paid' };
 
     let employeeObjectId = null;
-    if (!isAdmin) {
-      const employee = await Employee.findOne({ userRef: req.user._id }).lean();
-      if (!employee) return res.json({ success: true, data: [] });
+    if (!isAdmin || req.query.mine === 'true') {
+      const employee = await resolveEmployeeForUser(req.user);
+      if (!employee) {
+        if (req.query.mine === 'true') return res.status(409).json({ success: false, message: 'Your account is not linked to an employee record. Contact HR.' });
+        return res.json({ success: true, data: [] });
+      }
       employeeObjectId = employee._id;
+      query['employees.id'] = employeeObjectId;
+    } else if (req.query.employeeId) {
+      if (!mongoose.isValidObjectId(req.query.employeeId)) return res.status(400).json({ success: false, message: 'Invalid employee ID' });
+      employeeObjectId = req.query.employeeId;
       query['employees.id'] = employeeObjectId;
     }
 
@@ -423,9 +451,9 @@ router.get('/payslips', async (req, res) => {
 
     const payslips = [];
     for (const run of runs) {
-      const rows = isAdmin
-        ? run.employees
-        : run.employees.filter((e) => String(e.id) === String(employeeObjectId));
+      const rows = employeeObjectId
+        ? run.employees.filter((e) => String(e.id) === String(employeeObjectId))
+        : run.employees;
       for (const emp of rows) {
         payslips.push({
           runId: run._id,
@@ -433,14 +461,42 @@ router.get('/payslips', async (req, res) => {
           employee: emp,
           deductionsConfig: run.deductions,
           paidAt: run.paidAt,
+          currency: run.currency || null,
         });
       }
     }
 
+    res.set('Cache-Control', 'no-store');
     res.json({ success: true, data: payslips });
   } catch (err) {
     console.error('Error fetching payslips:', err);
-    res.status(500).json({ success: false, message: 'Failed to fetch payslips' });
+    res.status(err.status || 500).json({ success: false, message: err.status ? err.message : 'Failed to fetch payslips' });
+  }
+});
+
+router.get('/payslips/:runId/:employeeId/pdf', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.runId) || !mongoose.isValidObjectId(req.params.employeeId)) {
+      return res.status(400).json({ success: false, message: 'Invalid payslip ID' });
+    }
+    const run = await PayrollRun.findById(req.params.runId).lean();
+    if (!run || run.status !== 'paid') return res.status(404).json({ success: false, message: 'Paid payslip not found' });
+    if (!PAYROLL_ADMIN_ROLES.includes(req.user.role)) {
+      const employee = await resolveEmployeeForUser(req.user);
+      if (!employee || String(employee._id) !== req.params.employeeId) {
+        return res.status(403).json({ success: false, message: 'Access denied' });
+      }
+    }
+    const employee = run.employees.find(row => String(row.id) === req.params.employeeId);
+    if (!employee) return res.status(404).json({ success: false, message: 'Payslip not found' });
+    const pdf = await createPayslipPdf(run, employee);
+    res.set('Cache-Control', 'no-store');
+    res.set('Content-Type', 'application/pdf');
+    res.set('Content-Disposition', `attachment; filename="payslip-${req.params.runId}-${req.params.employeeId}.pdf"`);
+    res.send(pdf);
+  } catch (err) {
+    console.error('Error downloading payslip:', err);
+    res.status(err.status || 500).json({ success: false, message: err.status ? err.message : 'Failed to download payslip' });
   }
 });
 
@@ -452,7 +508,8 @@ router.get('/payslips/:runId/:employeeId', async (req, res) => {
 
     const isAdmin = PAYROLL_ADMIN_ROLES.includes(req.user.role);
     if (!isAdmin) {
-      const employee = await Employee.findOne({ userRef: req.user._id }).lean();
+      if (run.status !== 'paid') return res.status(403).json({ success: false, message: 'Access denied' });
+      const employee = await resolveEmployeeForUser(req.user);
       if (!employee || String(employee._id) !== String(req.params.employeeId)) {
         return res.status(403).json({ success: false, message: 'Access denied' });
       }
@@ -461,13 +518,14 @@ router.get('/payslips/:runId/:employeeId', async (req, res) => {
     const slip = run.employees.find((e) => String(e.id) === String(req.params.employeeId));
     if (!slip) return res.status(404).json({ success: false, message: 'Payslip not found' });
 
+    res.set('Cache-Control', 'no-store');
     res.json({
       success: true,
       data: { runId: run._id, period: run.period, employee: slip, deductionsConfig: run.deductions, paidAt: run.paidAt },
     });
   } catch (err) {
     console.error('Error fetching payslip:', err);
-    res.status(500).json({ success: false, message: 'Failed to fetch payslip' });
+    res.status(err.status || 500).json({ success: false, message: err.status ? err.message : 'Failed to fetch payslip' });
   }
 });
 

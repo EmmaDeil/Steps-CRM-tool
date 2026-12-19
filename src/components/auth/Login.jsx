@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../context/useAuth";
 import toast from "react-hot-toast";
+import { getDeviceLocation } from "../../utils/deviceLocation";
 
 const Login = ({ onSwitchMode, isEmbedded = false }) => {
   const navigate = useNavigate();
@@ -15,6 +16,7 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loginFailed, setLoginFailed] = useState(false);
+  const [shareLocation, setShareLocation] = useState(true);
 
   // MFA state
   const [mfaStep, setMfaStep] = useState(false);
@@ -59,10 +61,12 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
     setIsLoading(true);
 
     try {
+      const location = shareLocation ? await getDeviceLocation() : { status: "unavailable" };
       const result = await login(
         formData.email,
         formData.password,
         formData.rememberMe,
+        location,
       );
       if (result.success) {
         if (result.mfaRequired) {
@@ -133,10 +137,12 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
     }
     setIsLoading(true);
     try {
+      const location = shareLocation ? await getDeviceLocation() : { status: "unavailable" };
       const result = await verifyMfa(
         mfaPendingToken,
         code,
         formData.rememberMe,
+        location,
       );
       if (result.success) {
         if (result.usedBackupCode) {
@@ -198,6 +204,10 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
               ))}
             </div>
 
+            <label className="flex items-start gap-2 text-xs text-slate-600">
+              <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
+              Share approximate device location for the admin audit log (optional).
+            </label>
             <button
               type="submit"
               disabled={isLoading}
@@ -281,6 +291,10 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
               </label>
             </div>
 
+            <label className="flex items-start gap-2 text-xs text-slate-600">
+              <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
+              Share approximate device location for the admin audit log (optional).
+            </label>
             <button
               type="submit"
               disabled={isLoading || !isLoginComplete()}
@@ -628,6 +642,10 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
                     </Link>
                   </div>
 
+                  <label className="flex items-start gap-2 mt-4 text-sm text-gray-600">
+                    <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
+                    Share approximate device location for the admin audit log (optional).
+                  </label>
                   {/* Submit Button */}
                   <button
                     type="submit"
