@@ -11,6 +11,7 @@ import SkuItemManager from "./SkuItemManager";
 import StoreLocations from "./StoreLocations";
 import JobTitleManagement from "./JobTitleManagement";
 import AuditAvatar from "../common/AuditAvatar";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 
 const DEFAULT_ROLE_PERMISSIONS = {
   userManagement: {
@@ -74,6 +75,7 @@ const formatDuration = (totalSeconds) => {
 };
 
 const Admin = () => {
+  const { formatDateTime } = useDateFormatter();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = searchParams.get("view") || "dashboard";
@@ -1004,7 +1006,7 @@ const Admin = () => {
                         className="hover:bg-gray-50 transition-colors"
                       >
                         <td className="px-4 py-3 text-gray-500 font-mono text-xs whitespace-nowrap">
-                          {new Date(log.timestamp).toLocaleString()}
+                          {formatDateTime(log.timestamp)}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">

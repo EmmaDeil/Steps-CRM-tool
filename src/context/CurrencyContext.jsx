@@ -1,7 +1,6 @@
-import React, { createContext, useState, useEffect, useCallback } from "react";
-import { apiService } from "../services/api";
-import { setAppCurrency, getCurrencyConfig } from "../services/currency";
-import { useAuth } from "./useAuth";
+import React, { createContext, useCallback, useEffect, useMemo } from "react";
+import { setAppCurrency } from "../services/currency";
+import { useOrgSettings } from "./useOrgSettings";
 
 const CurrencyContext = createContext({
   currency: "NGN",
@@ -9,38 +8,30 @@ const CurrencyContext = createContext({
   refreshCurrency: () => {},
 });
 
+// The organization currency applies to every user and is managed in System Settings.
 export const CurrencyProvider = ({ children }) => {
-  const [currency, setCurrencyState] = useState(getCurrencyConfig().currency);
-  const { isAuthenticated, user } = useAuth();
-
-  const fetchCurrency = useCallback(async () => {
-    if (!isAuthenticated || user?.role !== "Admin") return;
-    try {
-      const response = await apiService.get("/api/admin/system-settings");
-      if (response.currency) {
-        setCurrencyState(response.currency);
-        setAppCurrency(response.currency);
-      }
-    } catch (error) {
-      console.error("Failed to fetch currency settings:", error);
-    }
-  }, [isAuthenticated, user?.role]);
+  const { org, setOrg, refresh } = useOrgSettings();
+  const currency = org.currency || "NGN";
 
   useEffect(() => {
-    fetchCurrency();
-  }, [fetchCurrency]);
+    setAppCurrency(currency);
+  }, [currency]);
 
-  const setCurrency = useCallback((newCurrency) => {
-    setCurrencyState(newCurrency);
-    setAppCurrency(newCurrency);
-  }, []);
+  const setCurrency = useCallback(
+    (newCurrency) => {
+      setOrg((previous) => ({ ...previous, currency: newCurrency }));
+      setAppCurrency(newCurrency);
+    },
+    [setOrg],
+  );
+
+  const value = useMemo(
+    () => ({ currency, setCurrency, refreshCurrency: refresh }),
+    [currency, setCurrency, refresh],
+  );
 
   return (
-    <CurrencyContext.Provider
-      value={{ currency, setCurrency, refreshCurrency: fetchCurrency }}
-    >
-      {children}
-    </CurrencyContext.Provider>
+    <CurrencyContext.Provider value={value}>{children}</CurrencyContext.Provider>
   );
 };
 

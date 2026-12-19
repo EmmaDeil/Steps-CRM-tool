@@ -2,8 +2,10 @@ import { useState } from "react";
 import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
 import apiService from "../../services/api";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 
 const VendorDetails = ({ vendor, onBack, onEdit, onVendorUpdated }) => {
+  const { formatDate } = useDateFormatter();
   const [documents, setDocuments] = useState(vendor.documents || []);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [documentAction, setDocumentAction] = useState(null);
@@ -108,7 +110,7 @@ const VendorDetails = ({ vendor, onBack, onEdit, onVendorUpdated }) => {
                   </span>
                 </div>
                 <p className="mt-1 text-sm text-slate-500">Vendor ID <span className="font-mono font-semibold text-slate-700">{vendor.vendorId || "Not assigned"}</span>
-                  {vendor.createdAt && <> <span className="mx-1">·</span> Added {new Date(vendor.createdAt).toLocaleDateString()}</>}
+                  {vendor.createdAt && <> <span className="mx-1">·</span> Added {formatDate(vendor.createdAt)}</>}
                 </p>
               </div>
             </div>
@@ -173,7 +175,7 @@ const VendorDetails = ({ vendor, onBack, onEdit, onVendorUpdated }) => {
                   <li key={`${file.name || "document"}-${index}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
                     <div className="flex min-w-0 items-center gap-3">
                       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600"><i className="fa-regular fa-file-lines" /></span>
-                      <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{file.name || `Document ${index + 1}`}</p><p className="mt-1 text-xs text-slate-500">{file.type || "File"}{file.size ? ` · ${(file.size / 1024).toFixed(0)} KB` : ""}{file.uploadedAt ? ` · ${new Date(file.uploadedAt).toLocaleDateString()}` : ""}</p></div>
+                      <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{file.name || `Document ${index + 1}`}</p><p className="mt-1 text-xs text-slate-500">{file.type || "File"}{file.size ? ` · ${(file.size / 1024).toFixed(0)} KB` : ""}{file.uploadedAt ? ` · ${formatDate(file.uploadedAt)}` : ""}</p></div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button onClick={() => handleDocumentDownload(file, index)} disabled={Boolean(documentAction)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" title="Download document">

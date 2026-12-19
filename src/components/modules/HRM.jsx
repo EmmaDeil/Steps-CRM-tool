@@ -4,6 +4,7 @@ import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
 import { useAuth } from "../../context/useAuth";
 import { useDepartments } from "../../context/useDepartments";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 import Payroll from "./Payroll";
 import EmployeeProfile from "./EmployeeProfile";
 import BulkEditModal from "./BulkEditModal";
@@ -47,6 +48,7 @@ const StatCard = ({ label, icon, value, trend, trendType }) => (
 
 const HRM = ({ moduleName = "HRM" }) => {
   const { user } = useAuth();
+  const { formatDate } = useDateFormatter();
   const {
     departments,
     loading: departmentsLoading,
@@ -294,19 +296,10 @@ const HRM = ({ moduleName = "HRM" }) => {
     (l) => l.status === "pending",
   ).length;
 
-  const formattedPayrollDate = useMemo(() => {
-    if (!payrollNext.date) return "";
-    try {
-      const d = new Date(payrollNext.date);
-      return d.toLocaleDateString(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-    } catch {
-      return payrollNext.date;
-    }
-  }, [payrollNext]);
+  const formattedPayrollDate = useMemo(
+    () => formatDate(payrollNext.date) || payrollNext.date || "",
+    [payrollNext, formatDate],
+  );
 
   const displayName = useMemo(() => {
     if (!user) return "";

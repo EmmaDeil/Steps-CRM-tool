@@ -169,13 +169,12 @@ const userSchema = new mongoose.Schema({
       type: String,
       default: 'en',
     },
+    // Unset means "follow the organization default" from System Settings.
     timezone: {
       type: String,
-      default: 'UTC',
     },
     dateFormat: {
       type: String,
-      default: 'MM/DD/YYYY',
     },
     currency: {
       type: String,

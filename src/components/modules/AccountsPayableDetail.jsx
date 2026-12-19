@@ -3,6 +3,7 @@ import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
 import { formatCurrency } from "../../services/currency";
 import { useCurrency } from "../../context/useCurrency";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 import { apiService } from "../../services/api";
 import { useNavigate } from "react-router-dom";
 import { useAppContext } from "../../context/useAppContext";
@@ -11,6 +12,7 @@ const AccountsPayableDetail = ({ invoice, onBack, onPaymentSuccess }) => {
   const navigate = useNavigate();
   const { modules } = useAppContext();
   const { currency } = useCurrency();
+  const { formatDate, formatDateTime } = useDateFormatter();
   const [payPercentage, setPayPercentage] = useState(100);
   const [isPaying, setIsPaying] = useState(false);
   const [billTo, setBillTo] = useState(invoice?.billTo || "");
@@ -524,7 +526,7 @@ const AccountsPayableDetail = ({ invoice, onBack, onPaymentSuccess }) => {
                   </p>
                   <p className="text-lg font-medium text-slate-900">
                     {invoice.issueDate
-                      ? new Date(invoice.issueDate).toLocaleDateString()
+                      ? formatDate(invoice.issueDate)
                       : "N/A"}
                   </p>
                 </div>
@@ -541,7 +543,7 @@ const AccountsPayableDetail = ({ invoice, onBack, onPaymentSuccess }) => {
                     }`}
                   >
                     {invoice.dueDate
-                      ? new Date(invoice.dueDate).toLocaleDateString()
+                      ? formatDate(invoice.dueDate)
                       : "N/A"}
                   </p>
                 </div>
@@ -552,7 +554,7 @@ const AccountsPayableDetail = ({ invoice, onBack, onPaymentSuccess }) => {
                   </p>
                   <p className="text-base font-medium text-slate-900">
                     {firstPartialPaymentDate
-                      ? firstPartialPaymentDate.toLocaleString()
+                      ? formatDateTime(firstPartialPaymentDate)
                       : "Not yet"}
                   </p>
                 </div>
@@ -563,7 +565,7 @@ const AccountsPayableDetail = ({ invoice, onBack, onPaymentSuccess }) => {
                   </p>
                   <p className="text-base font-medium text-slate-900">
                     {fullPaymentCompletedDate
-                      ? fullPaymentCompletedDate.toLocaleString()
+                      ? formatDateTime(fullPaymentCompletedDate)
                       : "Not yet"}
                   </p>
                 </div>

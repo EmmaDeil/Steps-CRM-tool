@@ -3,6 +3,7 @@ import Breadcrumb from "../Breadcrumb";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
 import { useDepartments } from "../../context/useDepartments";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 
 const CATEGORY_OPTIONS = [
   "HVAC",
@@ -25,6 +26,7 @@ const STATUS_COLORS = {
 };
 
 const MaintenanceAssets = ({ onBack }) => {
+  const { formatDate } = useDateFormatter();
   const [assets, setAssets] = useState([]);
   const [receivedRegistrations, setReceivedRegistrations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -142,7 +144,7 @@ const MaintenanceAssets = ({ onBack }) => {
                       {item.materialRequest?.requestId && <span>Request: {item.materialRequest.requestId}</span>}
                       {item.purchaseOrder?.poNumber && <span>PO: {item.purchaseOrder.poNumber}</span>}
                       {item.receipt?.receiptNumber && <span>Receipt: {item.receipt.receiptNumber}</span>}
-                      <span>Received: {new Date(item.purchaseDate).toLocaleDateString()}</span>
+                      <span>Received: {formatDate(item.purchaseDate)}</span>
                       <span>Cost: {Number(item.purchaseCost || 0).toLocaleString()}</span>
                     </div>
                   </div>
@@ -251,7 +253,7 @@ const MaintenanceAssets = ({ onBack }) => {
                           {asset.warrantyExpiryDate && (
                             <span className="flex items-center">
                               <i className="fa-solid fa-shield mr-1"></i>
-                              Warranty until {new Date(asset.warrantyExpiryDate).toLocaleDateString()}
+                              Warranty until {formatDate(asset.warrantyExpiryDate)}
                             </span>
                           )}
                         </div>
@@ -335,6 +337,7 @@ const MaintenanceAssets = ({ onBack }) => {
 };
 
 const CompleteReceivedAssetModal = ({ registration, onClose, onSuccess }) => {
+  const { formatDate } = useDateFormatter();
   const { departments, loading: departmentsLoading } = useDepartments();
   const [formData, setFormData] = useState({
     name: registration.itemName || "",
@@ -409,7 +412,7 @@ const CompleteReceivedAssetModal = ({ registration, onClose, onSuccess }) => {
         <form onSubmit={handleSubmit} className="space-y-5 p-6">
           <div className="grid grid-cols-1 gap-4 rounded-xl bg-gray-50 p-4 text-sm md:grid-cols-3">
             <div><span className="block text-xs text-gray-500">Vendor</span><strong>{registration.vendorName || "—"}</strong></div>
-            <div><span className="block text-xs text-gray-500">Purchase date</span><strong>{new Date(registration.purchaseDate).toLocaleDateString()}</strong></div>
+            <div><span className="block text-xs text-gray-500">Purchase date</span><strong>{formatDate(registration.purchaseDate)}</strong></div>
             <div><span className="block text-xs text-gray-500">Purchase cost</span><strong>{Number(registration.purchaseCost || 0).toLocaleString()}</strong></div>
           </div>
 
@@ -844,6 +847,7 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
 };
 
 const AssetDetailModal = ({ asset, onClose, onUpdate }) => {
+  const { formatDate } = useDateFormatter();
   const [history, setHistory] = useState(null);
   const [updatedAsset, setUpdatedAsset] = useState(asset);
 
@@ -930,7 +934,7 @@ const AssetDetailModal = ({ asset, onClose, onUpdate }) => {
             {updatedAsset.warrantyExpiryDate && (
               <div>
                 <label className="block text-sm font-medium text-gray-600 mb-1">Warranty Expiry</label>
-                <p className="text-gray-900">{new Date(updatedAsset.warrantyExpiryDate).toLocaleDateString()}</p>
+                <p className="text-gray-900">{formatDate(updatedAsset.warrantyExpiryDate)}</p>
               </div>
             )}
             {(updatedAsset.linkedPurchaseOrder || updatedAsset.linkedMaterialRequest || updatedAsset.linkedPOReceipt) && (
@@ -961,7 +965,7 @@ const AssetDetailModal = ({ asset, onClose, onUpdate }) => {
                         <li key={s._id} className="text-sm bg-gray-50 px-3 py-2 rounded-lg flex justify-between">
                           <span>{s.title}</span>
                           <span className="text-gray-500">
-                            Next due {new Date(s.nextDueDate).toLocaleDateString()}
+                            Next due {formatDate(s.nextDueDate)}
                           </span>
                         </li>
                       ))}

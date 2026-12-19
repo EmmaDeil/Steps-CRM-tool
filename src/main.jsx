@@ -6,12 +6,14 @@ import App from "./App.jsx";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { AppProvider } from "./context/AppContext.jsx";
 import { CurrencyProvider } from "./context/CurrencyContext.jsx";
+import { OrgSettingsProvider } from "./context/OrgSettingsContext.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <ErrorBoundary>
       <AuthProvider>
+        <OrgSettingsProvider>
         <AppProvider>
           <CurrencyProvider>
             <BrowserRouter
@@ -21,6 +23,7 @@ createRoot(document.getElementById("root")).render(
             </BrowserRouter>
           </CurrencyProvider>
         </AppProvider>
+        </OrgSettingsProvider>
       </AuthProvider>
     </ErrorBoundary>
   </React.StrictMode>,

@@ -142,6 +142,8 @@ const { sendApprovalEmail, sendPOReviewEmail, sendPasswordResetEmail, sendTempor
 const { sendSMSOTP } = require('./utils/smsService');
 const { buildApprovalChain } = require('./utils/approvalRuleHelper');
 const { Server } = require('socket.io');
+const { getMaintenanceState, isMaintenanceBypassRole, maintenanceResponseBody } = require('./utils/maintenanceMode');
+const { emailNotificationsEnabled, inAppNotificationsEnabled } = require('./utils/notificationPreferences');
 const http = require('http');
 
 const app = express();
@@ -209,6 +211,9 @@ const authLimiter = rateLimit({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 app.use(morgan('dev'));
+
+// Maintenance mode: signed-in non-admin users receive 503 on API requests
+app.use('/api', require('./middleware/maintenanceGuard').createMaintenanceGuard());
 
 // Request timeout middleware - prevent hanging requests
 app.use((req, res, next) => {
@@ -432,6 +437,32 @@ async function start() {
     } catch (error) {
       console.error('Health check error:', error);
       res.status(503).json({ success: false, error: 'Health check failed' });
+    }
+  });
+
+  // Organisation-wide display settings every user (and the sign-in page) needs.
+  // Only non-sensitive fields are exposed.
+  app.get('/api/settings/public', async (req, res) => {
+    try {
+      const settings = await require('./models/SystemSettings').findOne()
+        .select('companyName currency timezone dateFormat logoUrl primaryColor maintenanceMode')
+        .lean();
+      res.set('Cache-Control', 'no-store');
+      res.json({
+        success: true,
+        data: {
+          companyName: settings?.companyName || '',
+          currency: settings?.currency || 'NGN',
+          timezone: settings?.timezone || 'UTC',
+          dateFormat: settings?.dateFormat || 'MM/DD/YYYY',
+          logoUrl: settings?.logoUrl || '',
+          primaryColor: settings?.primaryColor || '#137fec',
+          maintenanceMode: settings?.maintenanceMode === true,
+        },
+      });
+    } catch (error) {
+      console.error('Public settings error:', error);
+      res.status(500).json({ success: false, error: 'Failed to load settings' });
     }
   });
 
@@ -680,6 +711,11 @@ async function start() {
           success: false,
           error: 'Account is not active',
         });
+      }
+
+      // Maintenance mode: only administrators may sign in
+      if (!isMaintenanceBypassRole(user.role) && await getMaintenanceState().isEnabled()) {
+        return res.status(503).json(maintenanceResponseBody());
       }
 
       // Check if MFA is required for this user
@@ -1094,6 +1130,11 @@ async function start() {
       const limit = Math.max(1, Math.min(100, Number.isNaN(limitRaw) ? 50 : limitRaw));
       const userId = req.user._id;
       const now = new Date();
+
+      // Users who turned off in-app notifications see none
+      if (!(await inAppNotificationsEnabled(userId))) {
+        return res.json({ notifications: [] });
+      }
 
       const docs = await NotificationModel.find({
         $or: [{ targetUser: null }, { targetUser: userId }],
@@ -4502,6 +4543,9 @@ async function start() {
       if (user.status !== 'Active' || !user.mfaEnabled || !user.mfaSecret) {
         return res.status(403).json({ success: false, error: 'Account or MFA is no longer active' });
       }
+      if (!isMaintenanceBypassRole(user.role) && await getMaintenanceState().isEnabled()) {
+        return res.status(503).json(maintenanceResponseBody());
+      }
 
       // Check TOTP code
       const isValid = authenticator.check(code, user.mfaSecret);
@@ -6000,6 +6044,7 @@ async function start() {
       }
 
       if (!email) return;
+      if (!(await emailNotificationsEnabled(email))) return;
       const escapeHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
       const recipientName = firstName || fullName || 'there';
       const mailOptions = {
@@ -7728,10 +7773,13 @@ async function start() {
     }
   });
 
-  // Get user settings/preferences
-  app.get('/api/user/settings/:id', async (req, res) => {
+  // Get user settings/preferences (own account only)
+  app.get('/api/user/settings/:id', authMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
+      if (String(req.user._id) !== String(id)) {
+        return res.status(403).json({ success: false, error: 'You can only view your own settings' });
+      }
       const user = await UserModel.findById(id)
         .select('preferences email fullName department jobTitle')
         .lean();
@@ -7758,34 +7806,62 @@ async function start() {
     }
   });
 
-  // Update user settings/preferences
-  app.patch('/api/user/settings/:id', async (req, res) => {
+  // Update user settings/preferences (own account only)
+  app.patch('/api/user/settings/:id', authMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
+      if (String(req.user._id) !== String(id)) {
+        return res.status(403).json({ success: false, error: 'You can only change your own settings' });
+      }
       const { preferences = {} } = req.body || {};
+
+      const isValidTimezone = (value) => {
+        try {
+          new Intl.DateTimeFormat('en-US', { timeZone: value });
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      // An empty timezone/date format clears the personal choice so the organization default applies.
+      const clearsPreference = (value) => value === '' || value === null;
+      if (preferences.timezone !== undefined && !clearsPreference(preferences.timezone) && (typeof preferences.timezone !== 'string' || !isValidTimezone(preferences.timezone))) {
+        return res.status(400).json({ success: false, error: 'Select a valid timezone' });
+      }
+      if (preferences.dateFormat !== undefined && !clearsPreference(preferences.dateFormat) && !['MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD'].includes(preferences.dateFormat)) {
+        return res.status(400).json({ success: false, error: 'Select a supported date format' });
+      }
+      for (const key of ['emailNotifications', 'inAppNotifications']) {
+        if (preferences[key] !== undefined && typeof preferences[key] !== 'boolean') {
+          return res.status(400).json({ success: false, error: 'Notification preferences must be on or off' });
+        }
+      }
 
       const allowedPreferences = {
         theme: preferences.theme,
         language: preferences.language,
         timezone: preferences.timezone,
         dateFormat: preferences.dateFormat,
-        currency: preferences.currency,
         emailNotifications: preferences.emailNotifications,
         inAppNotifications: preferences.inAppNotifications,
-        weeklyDigest: preferences.weeklyDigest,
       };
 
       const cleanedPreferences = Object.fromEntries(
         Object.entries(allowedPreferences).filter(([, value]) => value !== undefined),
       );
+      const setOps = {};
+      const unsetOps = {};
+      for (const [key, value] of Object.entries(cleanedPreferences)) {
+        if (['timezone', 'dateFormat'].includes(key) && clearsPreference(value)) unsetOps[`preferences.${key}`] = '';
+        else setOps[`preferences.${key}`] = value;
+      }
+      const update = {};
+      if (Object.keys(setOps).length) update.$set = setOps;
+      if (Object.keys(unsetOps).length) update.$unset = unsetOps;
 
-      const updated = await UserModel.findByIdAndUpdate(
-        id,
-        { $set: { preferences: cleanedPreferences } },
-        { new: true, runValidators: true },
-      )
-        .select('preferences')
-        .lean();
+      const updated = Object.keys(update).length
+        ? await UserModel.findByIdAndUpdate(id, update, { new: true, runValidators: true }).select('preferences').lean()
+        : await UserModel.findById(id).select('preferences').lean();
 
       if (!updated) {
         return res.status(404).json({ success: false, error: 'User not found' });

@@ -12,6 +12,7 @@ import { Toaster } from "react-hot-toast";
 import Navbar from "./components/Navbar";
 import ConnectivityBanner from "./components/ConnectivityBanner";
 import PublicJobApplication from "./components/PublicJobApplication";
+import MaintenanceGate from "./components/MaintenanceGate";
 
 // Defined outside App so React never sees a new component type on re-renders,
 // preventing unmount/remount of child routes when App re-renders.
@@ -30,6 +31,7 @@ function App() {
     <>
       <Toaster position="top-right" />
       <ConnectivityBanner />
+      <MaintenanceGate>
       <Routes>
         <Route path="/" element={<AuthPortal />} />
         <Route path="/login" element={<AuthPortal />} />
@@ -85,6 +87,7 @@ function App() {
 
         <Route path="*" element={<NotFound />} />
       </Routes>
+      </MaintenanceGate>
     </>
   );
 }

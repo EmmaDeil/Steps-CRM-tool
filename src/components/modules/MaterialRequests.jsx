@@ -6,6 +6,7 @@ import React, {
   useMemo,
 } from "react";
 import { useAuth } from "../../context/useAuth";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 import { useLocation, useNavigate } from "react-router-dom";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
@@ -55,6 +56,7 @@ const MaterialRequests = () => {
 
   // Form state
   const { currency: appCurrency } = useCurrency();
+  const { formatDate, formatDateTime } = useDateFormatter();
   const [formData, setFormData] = useState({
     requestType: "",
     approver: "",
@@ -1737,7 +1739,7 @@ const MaterialRequests = () => {
       accessorKey: "submitted",
       cell: (req) => (
         <span className="text-sm text-[#617589]">
-          {new Date(req.date || req.createdAt).toLocaleDateString()}
+          {formatDate(req.date || req.createdAt)}
         </span>
       ),
     },
@@ -3736,7 +3738,7 @@ const MaterialRequests = () => {
                                       )}
                                   </p>
                                   <span className="text-[11px] text-[#617589]">
-                                    {new Date(entry.timestamp).toLocaleString()}
+                                    {formatDateTime(entry.timestamp)}
                                   </span>
                                 </div>
                               </div>
@@ -3753,7 +3755,7 @@ const MaterialRequests = () => {
                                     {entry.author}
                                   </span>
                                   <span className="text-[11px] text-[#617589]">
-                                    {new Date(entry.timestamp).toLocaleString()}
+                                    {formatDateTime(entry.timestamp)}
                                   </span>
                                 </div>
                                 <div className="bg-gray-50 p-3 rounded-lg rounded-tl-none border border-gray-100">
@@ -3814,7 +3816,7 @@ const MaterialRequests = () => {
                                         <span className="text-[11px] text-[#617589]">
                                           {stepStatus === "approved" &&
                                           step.approvedAt
-                                            ? `Approved ${new Date(step.approvedAt).toLocaleString()}`
+                                            ? `Approved ${formatDateTime(step.approvedAt)}`
                                             : stepStatus === "pending"
                                               ? "Awaiting action"
                                               : stepStatus === "awaiting"

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { apiService } from "../../services/api";
-import { useCurrency } from "../../context/useCurrency";
+import { useOrgSettings } from "../../context/useOrgSettings";
 import { useAuth } from "../../context/useAuth";
 
 const TIMEZONES = [
@@ -65,13 +65,24 @@ const DEFAULT_SETTINGS = {
   maintenanceMode: false,
 };
 
+// An empty timezone or date format means "follow the organization default".
 const DEFAULT_PREFERENCES = {
-  timezone: "Africa/Lagos",
-  dateFormat: "DD/MM/YYYY",
-  currency: "NGN",
+  timezone: "",
+  dateFormat: "",
   emailNotifications: true,
   inAppNotifications: true,
-  weeklyDigest: false,
+};
+
+// Accounts created before these became optional store UTC + MM/DD/YYYY by default.
+const fromStoredPreferences = (stored) => {
+  const legacyDefault = stored.timezone === "UTC" && stored.dateFormat === "MM/DD/YYYY";
+  return {
+    ...DEFAULT_PREFERENCES,
+    timezone: legacyDefault ? "" : normalizeTimezone(stored.timezone, ""),
+    dateFormat: legacyDefault ? "" : stored.dateFormat || "",
+    emailNotifications: stored.emailNotifications !== false,
+    inAppNotifications: stored.inAppNotifications !== false,
+  };
 };
 
 const inputClass =
@@ -142,8 +153,9 @@ const Field = ({ label, hint, htmlFor, children, className = "" }) => (
   </div>
 );
 
-const TimezoneSelect = ({ id, value, onChange }) => (
+const TimezoneSelect = ({ id, value, onChange, allowDefault = false }) => (
   <select id={id} value={value} onChange={onChange} className={inputClass}>
+    {allowDefault && <option value="">Organization default</option>}
     {!TIMEZONES.includes(value) && value && <option value={value}>{value}</option>}
     {TIMEZONES.map((zone) => (
       <option key={zone} value={zone}>
@@ -168,7 +180,7 @@ const Toggle = ({ checked, onChange, label }) => (
 
 const SystemSettings = () => {
   const { user } = useAuth();
-  const { setCurrency } = useCurrency();
+  const { refresh, setPersonal } = useOrgSettings();
 
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [savedSettings, setSavedSettings] = useState(DEFAULT_SETTINGS);
@@ -204,13 +216,7 @@ const SystemSettings = () => {
       .get(`/api/user/settings/${user._id}`)
       .then((response) => {
         const stored = response?.data?.preferences;
-        if (stored) {
-          setPreferences((current) => ({
-            ...current,
-            ...stored,
-            timezone: normalizeTimezone(stored.timezone, current.timezone),
-          }));
-        }
+        if (stored) setPreferences(fromStoredPreferences(stored));
       })
       .catch((error) => console.error("Error fetching user settings:", error));
   }, [user?._id]);
@@ -293,7 +299,7 @@ const SystemSettings = () => {
       await apiService.patch("/api/admin/system-settings", payload);
       setSavedSettings(payload);
       setSettings(payload);
-      setCurrency(payload.currency);
+      await refresh();
       toast.success("System settings saved");
     } catch (error) {
       console.error("Error saving system settings:", error);
@@ -311,7 +317,7 @@ const SystemSettings = () => {
     setIsSavingPreferences(true);
     try {
       await apiService.patch(`/api/user/settings/${user._id}`, { preferences });
-      setCurrency(preferences.currency || settings.currency);
+      setPersonal(preferences);
       toast.success("Your preferences were saved");
     } catch (error) {
       console.error("Error saving user settings:", error);
@@ -612,12 +618,13 @@ const SystemSettings = () => {
           <Section
             icon="fa-user-gear"
             title="My Preferences"
-            description="Personal defaults that apply only to your account."
+            description="Personal choices that apply only to your account. Leave date and time settings on the organization default unless you need something different."
           >
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <Field label="Timezone" htmlFor="prefTimezone">
                 <TimezoneSelect
                   id="prefTimezone"
+                  allowDefault
                   value={preferences.timezone}
                   onChange={(e) =>
                     setPreferences((current) => ({ ...current, timezone: e.target.value }))
@@ -632,6 +639,7 @@ const SystemSettings = () => {
                   onChange={updatePreference}
                   className={inputClass}
                 >
+                  <option value="">Organization default</option>
                   {DATE_FORMATS.map((format) => (
                     <option key={format} value={format}>
                       {format}
@@ -639,27 +647,11 @@ const SystemSettings = () => {
                   ))}
                 </select>
               </Field>
-              <Field label="Currency" htmlFor="prefCurrency">
-                <select
-                  id="prefCurrency"
-                  name="currency"
-                  value={preferences.currency}
-                  onChange={updatePreference}
-                  className={inputClass}
-                >
-                  {CURRENCIES.map(([code]) => (
-                    <option key={code} value={code}>
-                      {code}
-                    </option>
-                  ))}
-                </select>
-              </Field>
             </div>
             <div className="mt-6 space-y-3">
               {[
-                ["emailNotifications", "Email notifications"],
+                ["emailNotifications", "Email notifications for approvals, requests and updates"],
                 ["inAppNotifications", "In-app notifications"],
-                ["weeklyDigest", "Weekly summary email"],
               ].map(([name, label]) => (
                 <label key={name} className="flex items-center gap-3 text-sm text-gray-700">
                   <input

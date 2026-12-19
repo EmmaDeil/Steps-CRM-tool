@@ -525,6 +525,7 @@ router.get('/categories', async (req, res) => {
 // ============================================================
 const SystemSettings = require('../models/SystemSettings');
 const { validateSchedule } = require('../utils/attendance');
+const { getMaintenanceState } = require('../utils/maintenanceMode');
 
 router.get('/system-settings', async (req, res) => {
     try {
@@ -628,6 +629,10 @@ router.patch('/system-settings', async (req, res) => {
         }
         await settings.save();
 
+        // Apply a maintenance-mode change immediately instead of waiting for the cache to expire
+        if (Object.prototype.hasOwnProperty.call(update, 'maintenanceMode')) {
+            getMaintenanceState().invalidate(settings.maintenanceMode === true);
+        }
         // Audit log for setting update (field names only; values may be sensitive)
         await AuditLog.create({
             actor: {

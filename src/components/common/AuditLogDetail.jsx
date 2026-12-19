@@ -1,9 +1,11 @@
 import React, { useState } from "react";
 import AuditAvatar from "./AuditAvatar";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 
 const fieldLabel = (key) => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^./, char => char.toUpperCase());
 
 function AuditValue({ value, field }) {
+  const { formatDateTime } = useDateFormatter();
   if (value === null || value === undefined || value === "") return <span>Not recorded</span>;
   if (Array.isArray(value)) {
     if (!value.length) return <span>None</span>;
@@ -16,7 +18,7 @@ function AuditValue({ value, field }) {
   }
   if (typeof value === "boolean") return <span>{value ? "Yes" : "No"}</span>;
   if (typeof value === "string" && /(?:timestamp|date|time|at)$/i.test(field) && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))) {
-    return <span>{new Date(value).toLocaleString()}</span>;
+    return <span>{formatDateTime(value)}</span>;
   }
   return <span className="whitespace-pre-wrap">{String(value)}</span>;
 }
@@ -38,6 +40,7 @@ function LocationDetails({ title, location }) {
 const AuditLogDetail = ({ log, onClose }) => {
   const [expandedMetadata, setExpandedMetadata] = useState(true);
   const [copiedField, setCopiedField] = useState(null);
+  const { formatDate, formatDateTime } = useDateFormatter();
 
   if (!log) return null;
 
@@ -58,10 +61,10 @@ const AuditLogDetail = ({ log, onClose }) => {
       relative = `${diffHours} hour${diffHours !== 1 ? "s" : ""} ago`;
     else if (diffDays < 7)
       relative = `${diffDays} day${diffDays !== 1 ? "s" : ""} ago`;
-    else relative = date.toLocaleDateString();
+    else relative = formatDate(date);
 
     return {
-      formatted: date.toLocaleString(),
+      formatted: formatDateTime(date),
       relative,
     };
   };
