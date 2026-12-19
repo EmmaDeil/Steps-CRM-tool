@@ -9,6 +9,7 @@ import ApprovalSettings from "./ApprovalSettings";
 import SystemSettings from "./SystemSettings";
 import SkuItemManager from "./SkuItemManager";
 import StoreLocations from "./StoreLocations";
+import JobTitleManagement from "./JobTitleManagement";
 import AuditAvatar from "../common/AuditAvatar";
 
 const DEFAULT_ROLE_PERMISSIONS = {
@@ -804,6 +805,24 @@ const Admin = () => {
         />
         <div className="w-full max-w-none min-w-0 px-3 py-4 sm:px-5 sm:py-6 lg:px-8 flex-1 flex flex-col">
           <StoreLocations />
+        </div>
+        <Footer variant="admin" />
+      </div>
+    );
+  }
+
+  if (activeView === "job-titles") {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col">
+        <Breadcrumb
+          items={[
+            { label: "Home", href: "/home", icon: "fa-house" },
+            { label: "Admin Controls", onClick: () => setSearchParams({ view: "dashboard" }), icon: "fa-user-shield" },
+            { label: "Job Titles", icon: "fa-briefcase" },
+          ]}
+        />
+        <div className="w-full max-w-8xl mx-auto px-4 sm:px-6 lg:px-4 py-8 flex-1">
+          <JobTitleManagement />
         </div>
         <Footer variant="admin" />
       </div>
@@ -2173,6 +2192,13 @@ const Admin = () => {
           >
             <i className="fa-solid fa-warehouse"></i>
             Store Locations
+          </button>
+          <button
+            onClick={() => setSearchParams({ view: "job-titles" })}
+            className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-[#111418] rounded-lg font-medium flex items-center gap-2 transition-colors"
+          >
+            <i className="fa-solid fa-briefcase"></i>
+            Job Titles
           </button>
           <button
             disabled={backingUp}

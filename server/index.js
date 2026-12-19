@@ -5945,6 +5945,41 @@ async function start() {
     }
   });
 
+  const notifyJobTitleChange = async ({ employeeId, user, email, firstName, fullName, oldTitle, newTitle }) => {
+    try {
+      if (user?._id) {
+        await NotificationModel.create({
+          title: 'Congratulations on your new role!',
+          message: `Your job title has been updated to ${newTitle}. Congratulations!`,
+          type: 'success',
+          category: 'hr',
+          source: 'employee-job-title-change',
+          sourceKey: `job-title-change:${employeeId}:${Date.now()}`,
+          targetUser: user._id,
+          metadata: { employeeId: String(employeeId), field: 'jobTitle', oldTitle: oldTitle || '', newTitle },
+        });
+      }
+
+      if (!email) return;
+      const escapeHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+      const recipientName = firstName || fullName || 'there';
+      const mailOptions = {
+        from: process.env.EMAIL_USER,
+        to: email,
+        subject: 'Congratulations on your new role!',
+        html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1f2937"><h2 style="color:#047857">Congratulations, ${escapeHtml(recipientName)}!</h2><p>Your job title has been updated to <strong>${escapeHtml(newTitle)}</strong>.</p><p>We appreciate your contribution and wish you continued success in your role.</p><p style="margin-top:24px"><a href="${escapeHtml(process.env.FRONTEND_URL || '')}/home" style="background:#047857;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px">Open employee portal</a></p></div>`,
+      };
+      if (process.env.NODE_ENV === 'production') {
+        const { transporter } = require('./utils/emailService');
+        await transporter.sendMail(mailOptions);
+      } else {
+        console.log(`📧 Job-title congratulation email would be sent to ${email}`);
+      }
+    } catch (notificationError) {
+      console.error('Failed to send job-title change notification:', notificationError);
+    }
+  };
+
   // Update employee by ID with avatar upload
   app.put('/api/hr/employees/:id', authMiddleware, async (req, res) => {
     try {
@@ -6036,6 +6071,14 @@ async function start() {
         }
       }
 
+      let normalizedJobTitle = jobTitle;
+      const currentJobTitle = oldEmployee?.jobTitle ?? linkedUser?.jobTitle ?? '';
+      if (isHR && jobTitle !== undefined && jobTitle && jobTitle.trim() !== currentJobTitle) {
+        const managedTitle = await JobTitleModel.findOne({ title: jobTitle.trim() }).lean();
+        if (!managedTitle) return res.status(400).json({ success: false, message: 'Select a job title from the managed job-title list.' });
+        normalizedJobTitle = managedTitle.title;
+      }
+
       if (!oldEmployee && linkedUser) {
         const requiresEmployee = ['cug', 'dateOfBirth', 'address', 'emergencyContact', 'documents', 'startDate', 'employmentType', 'managerId', 'managerName', 'location', 'workArrangement', 'salary', 'paySchedule', 'bonus', 'allowances', 'role', 'status'];
         const hasValue = value => Array.isArray(value) ? value.length > 0 : value && typeof value === 'object' ? Object.values(value).some(Boolean) : Boolean(value);
@@ -6046,7 +6089,7 @@ async function start() {
         if (email !== undefined) userUpdateData.email = email.toLowerCase();
         if (phone !== undefined) userUpdateData.phoneNumber = phone || null;
         if (department !== undefined) userUpdateData.department = department || null;
-        if (jobTitle !== undefined) userUpdateData.jobTitle = jobTitle || null;
+        if (normalizedJobTitle !== undefined) userUpdateData.jobTitle = normalizedJobTitle || null;
         if (isHR && firstName !== undefined) userUpdateData.firstName = firstName;
         if (isHR && lastName !== undefined) userUpdateData.lastName = lastName;
         if (isHR && (firstName !== undefined || lastName !== undefined)) {
@@ -6077,6 +6120,37 @@ async function start() {
 
         if (!updatedUser) {
           return res.status(404).json({ success: false, message: 'Employee not found' });
+        }
+
+        if (normalizedJobTitle !== undefined && normalizedJobTitle && normalizedJobTitle !== linkedUser.jobTitle) {
+          await AuditLogModel.create({
+            actor: {
+              userId: String(req.user._id),
+              userName: req.user?.fullName || req.user?.email || 'System',
+              userEmail: req.user?.email || '',
+              initials: String(req.user?.fullName || req.user?.email || 'SY').substring(0, 2).toUpperCase(),
+            },
+            action: 'User Updated',
+            actionColor: 'blue',
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+            description: `Employee ${updatedUser.fullName || updatedUser.email} job title changed from ${linkedUser.jobTitle || 'Unassigned'} to ${normalizedJobTitle}`,
+            status: 'Success',
+            metadata: {
+              employeeId: String(updatedUser._id),
+              employeeName: updatedUser.fullName || [updatedUser.firstName, updatedUser.lastName].filter(Boolean).join(' '),
+              changes: [{ field: 'jobTitle', oldValue: linkedUser.jobTitle || '', newValue: normalizedJobTitle }],
+            },
+          });
+          await notifyJobTitleChange({
+            employeeId: updatedUser._id,
+            user: updatedUser,
+            email: updatedUser.email,
+            firstName: updatedUser.firstName,
+            fullName: updatedUser.fullName,
+            oldTitle: linkedUser.jobTitle,
+            newTitle: normalizedJobTitle,
+          });
         }
 
         return res.json({
@@ -6180,9 +6254,9 @@ async function start() {
         updateData.department = department;
         changes.push({ field: 'department', oldValue: oldEmployee.department, newValue: department });
       }
-      if (jobTitle !== undefined && jobTitle !== oldEmployee.jobTitle) {
-        updateData.jobTitle = jobTitle;
-        changes.push({ field: 'jobTitle', oldValue: oldEmployee.jobTitle, newValue: jobTitle });
+      if (normalizedJobTitle !== undefined && normalizedJobTitle !== oldEmployee.jobTitle) {
+        updateData.jobTitle = normalizedJobTitle;
+        changes.push({ field: 'jobTitle', oldValue: oldEmployee.jobTitle, newValue: normalizedJobTitle });
       }
       if (role !== undefined && role !== oldEmployee.role) {
         updateData.role = role;
@@ -6294,6 +6368,22 @@ async function start() {
         });
       } finally {
         await session.endSession();
+      }
+
+      const jobTitleChange = changes.find(change => change.field === 'jobTitle' && change.newValue);
+      if (jobTitleChange) {
+        const employeeUser = employee.userRef
+          ? await UserModel.findById(employee.userRef).select('_id email fullName firstName').lean()
+          : await UserModel.findOne({ employeeRef: employee._id }).select('_id email fullName firstName').lean();
+        await notifyJobTitleChange({
+          employeeId: employee._id,
+          user: employeeUser,
+          email: employeeUser?.email || employee.email,
+          firstName: employeeUser?.firstName || employee.firstName,
+          fullName: employeeUser?.fullName || [employee.firstName, employee.lastName].filter(Boolean).join(' '),
+          oldTitle: jobTitleChange.oldValue,
+          newTitle: jobTitleChange.newValue,
+        });
       }
 
       // Format response

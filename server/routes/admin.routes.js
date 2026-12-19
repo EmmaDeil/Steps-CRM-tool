@@ -1,12 +1,237 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const AuditLog = require('../models/AuditLog');
 const Role = require('../models/Role');
+const JobTitle = require('../models/JobTitle');
+const Employee = require('../models/Employee');
+const User = require('../models/User');
+const JobRequisition = require('../models/JobRequisition');
+const Notification = require('../models/Notification');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 
 // All admin routes require authentication and Admin role
 router.use(authMiddleware);
 router.use(requireRole('Admin'));
+
+const writeJobTitleAudit = (req, action, description, metadata = {}, session) => {
+    const auditEntry = {
+        actor: {
+            userId: req.user._id.toString(),
+            userName: req.user.fullName || req.user.email,
+            userEmail: req.user.email,
+            initials: (req.user.fullName || req.user.email).substring(0, 2).toUpperCase(),
+            role: req.user.role,
+        },
+        action: 'Config Update',
+        actionColor: 'purple',
+        ipAddress: req.ip || req.connection?.remoteAddress || '127.0.0.1',
+        userAgent: req.headers['user-agent'],
+        description,
+        status: 'Success',
+        metadata: { entity: 'JobTitle', operation: action, ...metadata },
+    };
+    return session ? AuditLog.create([auditEntry], { session }) : AuditLog.create(auditEntry);
+};
+
+router.get('/job-titles', async (req, res) => {
+    try {
+        const jobTitles = await JobTitle.find().sort({ title: 1 }).lean();
+        res.json({ jobTitles });
+    } catch (error) {
+        console.error('Error fetching admin job titles:', error);
+        res.status(500).json({ message: 'Failed to load job titles.' });
+    }
+});
+
+router.post('/job-titles', async (req, res) => {
+    try {
+        const title = String(req.body?.title || '').trim();
+        if (!title || title.length > 100) return res.status(400).json({ message: 'Enter a job title between 1 and 100 characters.' });
+        const jobTitle = await JobTitle.create({ title });
+        await writeJobTitleAudit(req, 'created', `Job title added: ${title}`, { jobTitleId: String(jobTitle._id), title });
+        res.status(201).json({ jobTitle });
+    } catch (error) {
+        if (error.code === 11000) return res.status(409).json({ message: 'That job title already exists.' });
+        console.error('Error creating job title:', error);
+        res.status(500).json({ message: 'Failed to add job title.' });
+    }
+});
+
+router.put('/job-titles/:id', async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid job title.' });
+        const title = String(req.body?.title || '').trim();
+        if (!title || title.length > 100) return res.status(400).json({ message: 'Enter a job title between 1 and 100 characters.' });
+        const previous = await JobTitle.findById(req.params.id).lean();
+        if (!previous) return res.status(404).json({ message: 'Job title not found.' });
+        if (previous.title === title) return res.json({ jobTitle: previous });
+        const session = await mongoose.startSession();
+        let jobTitle;
+        let affectedEmployees = [];
+        let affectedUsers = [];
+        try {
+            await session.withTransaction(async () => {
+                affectedEmployees = await Employee.find({ jobTitle: previous.title })
+                    .select('_id firstName lastName email userRef')
+                    .session(session)
+                    .lean();
+                affectedUsers = await User.find({ jobTitle: previous.title })
+                    .select('_id employeeRef email firstName fullName')
+                    .session(session)
+                    .lean();
+                jobTitle = await JobTitle.findByIdAndUpdate(req.params.id, { $set: { title } }, { new: true, runValidators: true, session });
+                await Promise.all([
+                    Employee.updateMany({ jobTitle: previous.title }, { $set: { jobTitle: title } }, { session }),
+                    User.updateMany({ jobTitle: previous.title }, { $set: { jobTitle: title } }, { session }),
+                    JobRequisition.updateMany({ title: previous.title }, { $set: { title } }, { session }),
+                ]);
+                const employeeAuditEntries = affectedEmployees.map(employee => {
+                    const employeeName = [employee.firstName, employee.lastName].filter(Boolean).join(' ') || employee.email;
+                    return {
+                        actor: {
+                            userId: req.user._id.toString(),
+                            userName: req.user.fullName || req.user.email,
+                            userEmail: req.user.email,
+                            initials: (req.user.fullName || req.user.email).substring(0, 2).toUpperCase(),
+                            role: req.user.role,
+                        },
+                        action: 'User Updated',
+                        actionColor: 'blue',
+                        ipAddress: req.ip || req.connection?.remoteAddress || '127.0.0.1',
+                        userAgent: req.headers['user-agent'],
+                        description: `Employee ${employeeName} job title changed from ${previous.title} to ${title}`,
+                        status: 'Success',
+                        metadata: {
+                            employeeId: String(employee._id),
+                            employeeName,
+                            changes: [{ field: 'jobTitle', oldValue: previous.title, newValue: title }],
+                        },
+                    };
+                });
+                const employeeIds = new Set(affectedEmployees.map(employee => String(employee._id)));
+                const accountOnlyAuditEntries = affectedUsers
+                    .filter(user => !user.employeeRef || !employeeIds.has(String(user.employeeRef)))
+                    .map(user => ({
+                        actor: {
+                            userId: req.user._id.toString(),
+                            userName: req.user.fullName || req.user.email,
+                            userEmail: req.user.email,
+                            initials: (req.user.fullName || req.user.email).substring(0, 2).toUpperCase(),
+                            role: req.user.role,
+                        },
+                        action: 'User Updated',
+                        actionColor: 'blue',
+                        ipAddress: req.ip || req.connection?.remoteAddress || '127.0.0.1',
+                        userAgent: req.headers['user-agent'],
+                        description: `Employee ${user.fullName || user.email} job title changed from ${previous.title} to ${title}`,
+                        status: 'Success',
+                        metadata: {
+                            employeeId: String(user.employeeRef || user._id),
+                            employeeName: user.fullName || user.email,
+                            changes: [{ field: 'jobTitle', oldValue: previous.title, newValue: title }],
+                        },
+                    }));
+                if (employeeAuditEntries.length || accountOnlyAuditEntries.length) {
+                    await AuditLog.insertMany([...employeeAuditEntries, ...accountOnlyAuditEntries], { session });
+                }
+                await writeJobTitleAudit(req, 'updated', `Job title updated: ${previous.title} → ${title}`, {
+                    jobTitleId: String(jobTitle._id), oldTitle: previous.title, title,
+                }, session);
+            });
+        } finally {
+            await session.endSession();
+        }
+
+        const recipientsById = new Map();
+        for (const employee of affectedEmployees) {
+            const user = affectedUsers.find(account =>
+                (employee.userRef && String(account._id) === String(employee.userRef)) ||
+                (account.employeeRef && String(account.employeeRef) === String(employee._id)) ||
+                (employee.email && account.email?.toLowerCase() === employee.email.toLowerCase()),
+            );
+            const key = user ? String(user._id) : `employee:${employee._id}`;
+            recipientsById.set(key, {
+                user,
+                email: user?.email || employee.email,
+                firstName: user?.firstName || employee.firstName,
+                fullName: user?.fullName || [employee.firstName, employee.lastName].filter(Boolean).join(' '),
+                employeeId: employee._id,
+            });
+        }
+        for (const user of affectedUsers) {
+            const linkedEmployee = affectedEmployees.find(employee =>
+                (user.employeeRef && String(employee._id) === String(user.employeeRef)) ||
+                (employee.userRef && String(employee.userRef) === String(user._id)) ||
+                (employee.email && user.email?.toLowerCase() === employee.email.toLowerCase()),
+            );
+            recipientsById.set(String(user._id), {
+                user,
+                email: user.email,
+                firstName: user.firstName,
+                fullName: user.fullName,
+                employeeId: linkedEmployee?._id || user.employeeRef || user._id,
+            });
+        }
+        for (const recipient of recipientsById.values()) {
+            try {
+                if (recipient.user?._id) {
+                    await Notification.create({
+                        title: 'Congratulations on your new role!',
+                        message: `Your job title has been updated to ${title}. Congratulations!`,
+                        type: 'success',
+                        category: 'hr',
+                        source: 'employee-job-title-change',
+                        sourceKey: `job-title-change:${recipient.employeeId}:${Date.now()}`,
+                        targetUser: recipient.user._id,
+                        metadata: { employeeId: String(recipient.employeeId), field: 'jobTitle', oldTitle: previous.title, newTitle: title },
+                    });
+                }
+                if (recipient.email && process.env.NODE_ENV === 'production') {
+                    const escapeHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+                    const { transporter } = require('../utils/emailService');
+                    await transporter.sendMail({
+                        from: process.env.EMAIL_USER,
+                        to: recipient.email,
+                        subject: 'Congratulations on your new role!',
+                        html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1f2937"><h2 style="color:#047857">Congratulations, ${escapeHtml(recipient.firstName || recipient.fullName || 'there')}!</h2><p>Your job title has been updated to <strong>${escapeHtml(title)}</strong>.</p><p>We appreciate your contribution and wish you continued success in your role.</p><p><a href="${escapeHtml(process.env.FRONTEND_URL || '')}/home">Open employee portal</a></p></div>`,
+                    });
+                } else if (recipient.email) {
+                    console.log(`📧 Job-title congratulation email would be sent to ${recipient.email}`);
+                }
+            } catch (notificationError) {
+                console.error(`Failed to notify employee about renamed job title (${recipient.employeeId}):`, notificationError);
+            }
+        }
+        res.json({ jobTitle });
+    } catch (error) {
+        if (error.code === 11000) return res.status(409).json({ message: 'That job title already exists.' });
+        console.error('Error updating job title:', error);
+        res.status(500).json({ message: 'Failed to update job title.' });
+    }
+});
+
+router.delete('/job-titles/:id', async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid job title.' });
+        const jobTitle = await JobTitle.findById(req.params.id).lean();
+        if (!jobTitle) return res.status(404).json({ message: 'Job title not found.' });
+        const [employeeCount, userCount, requisitionCount] = await Promise.all([
+            Employee.countDocuments({ jobTitle: jobTitle.title }),
+            User.countDocuments({ jobTitle: jobTitle.title }),
+            JobRequisition.countDocuments({ title: jobTitle.title }),
+        ]);
+        if (employeeCount || userCount || requisitionCount) {
+            return res.status(409).json({ message: 'This title is assigned to an employee or job posting. Update those records before deleting it.' });
+        }
+        await JobTitle.deleteOne({ _id: req.params.id });
+        await writeJobTitleAudit(req, 'deleted', `Job title deleted: ${jobTitle.title}`, { jobTitleId: String(jobTitle._id), title: jobTitle.title });
+        res.json({ success: true, message: 'Job title deleted.' });
+    } catch (error) {
+        console.error('Error deleting job title:', error);
+        res.status(500).json({ message: 'Failed to delete job title.' });
+    }
+});
 
 // ============================================================
 // GET /api/admin/logs

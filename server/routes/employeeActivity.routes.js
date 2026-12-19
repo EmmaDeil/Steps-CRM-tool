@@ -28,7 +28,9 @@ router.get('/:id/activity', authMiddleware, async (req, res) => {
         action: activity.action,
         timestamp: activity.timestamp,
         description: isHR ? activity.description : activity.action === 'User Updated'
-          ? 'Your employee profile was updated.'
+          ? activity.metadata?.changes?.find(change => change.field === 'jobTitle')
+            ? `Your job title was updated to ${activity.metadata.changes.find(change => change.field === 'jobTitle').newValue || 'a new title'}. Congratulations!`
+            : 'Your employee profile was updated.'
           : activity.action === 'Attendance Regularization'
             ? 'An attendance correction was reviewed.'
             : 'A work request was reviewed.',
