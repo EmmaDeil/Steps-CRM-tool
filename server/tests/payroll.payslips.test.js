@@ -33,6 +33,7 @@ test('payslip details use the paid snapshot and actual payroll period', () => {
   assert.ok(lines.includes('Gross pay: 13,750.00'));
   assert.ok(lines.includes('Net pay: 11,600.00'));
   assert.ok(payslipLines({ ...run, currency: undefined }, employee).includes('Currency: Not recorded'));
+  assert.ok(payslipLines({ ...run, currencySource: 'paid' }, employee).includes('Currency: NGN (configured when marked paid)'));
 });
 
 test('employees only see their own paid payslips through a consistent link', async (t) => {

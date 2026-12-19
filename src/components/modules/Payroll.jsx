@@ -42,7 +42,6 @@ const Payroll = ({ onBack }) => {
 
   // Pay Rates
   const [payRates, setPayRates] = useState({
-    regularRate: 40,
     overtimeRate: 60,
   });
 
@@ -411,17 +410,7 @@ const Payroll = ({ onBack }) => {
     "December",
   ];
 
-  // Shared deduction math (flat-rate preview — server recomputes authoritatively on save,
-  // including PAYE brackets when enabled)
-  const periodMonths =
-    selectedPeriod.paymentSchedule === "Weekly"
-      ? 12 / 52
-      : selectedPeriod.paymentSchedule === "Bi-weekly"
-        ? 12 / 26
-        : selectedPeriod.paymentSchedule === "Semi-monthly"
-          ? 0.5
-          : 1;
-
+  // Flat-rate preview; the server computes PAYE deductions on submission.
   const calcEmployeeDeductions = (emp) => {
     const gross = emp.grossPay || 0;
     const tax = (gross * (deductions.taxRate || 0)) / 100;
@@ -658,32 +647,6 @@ const Payroll = ({ onBack }) => {
                 </div>
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Regular Hourly Rate (₦)
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500">
-                      ₦
-                    </span>
-                    <input
-                      type="number"
-                      step="0.0"
-                      min="0"
-                      value={payRates.regularRate}
-                      onChange={(e) =>
-                        setPayRates({
-                          ...payRates,
-                          regularRate: parseFloat(e.target.value) || 0,
-                        })
-                      }
-                      className="w-full pl-8 pr-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                  <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                    Standard hourly rate for regular working hours
-                  </p>
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                     Overtime Hourly Rate (₦)
                   </label>
                   <div className="relative">
@@ -705,7 +668,7 @@ const Payroll = ({ onBack }) => {
                     />
                   </div>
                   <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                    Hourly rate for overtime hours (typically 1.5x regular rate)
+                    Hourly rate for overtime hours
                   </p>
                 </div>
               </div>
@@ -1131,7 +1094,9 @@ const Payroll = ({ onBack }) => {
                 <div className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
                   <p className="text-xs text-gray-500 mb-1">Net Payable</p>
                   <p className="text-lg font-bold text-blue-600 dark:text-blue-400">
-                    {formatCurrency(netPayablePreview)}
+                    {deductions.usePayeBrackets
+                      ? "Calculated on submission"
+                      : formatCurrency(netPayablePreview)}
                   </p>
                 </div>
               </div>
@@ -1159,7 +1124,9 @@ const Payroll = ({ onBack }) => {
                       Total Deductions
                     </p>
                     <p className="text-2xl font-bold text-red-900 dark:text-red-200">
-                      {formatCurrency(totalDeductionsPreview)}
+                      {deductions.usePayeBrackets
+                        ? "Calculated on submission"
+                        : formatCurrency(totalDeductionsPreview)}
                     </p>
                   </div>
                   <div className="p-4 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-800">
@@ -1167,7 +1134,9 @@ const Payroll = ({ onBack }) => {
                       Net Payable
                     </p>
                     <p className="text-2xl font-bold text-green-900 dark:text-green-200">
-                      {formatCurrency(netPayablePreview)}
+                      {deductions.usePayeBrackets
+                        ? "Calculated on submission"
+                        : formatCurrency(netPayablePreview)}
                     </p>
                   </div>
                 </div>
@@ -1191,7 +1160,9 @@ const Payroll = ({ onBack }) => {
                     <div>
                       <dt className="text-sm text-gray-500">Tax Rate</dt>
                       <dd className="text-sm font-semibold text-slate-900 dark:text-white">
-                        {deductions.taxRate}%
+                        {deductions.usePayeBrackets
+                          ? "PAYE brackets"
+                          : `${deductions.taxRate}%`}
                       </dd>
                     </div>
                     <div>

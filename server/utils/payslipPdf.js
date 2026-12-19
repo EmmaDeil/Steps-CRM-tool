@@ -15,13 +15,18 @@ function payslipLines(run, employee) {
     ? employee.overtime * rates.overtimeRate : undefined;
   const regularPay = typeof employee.regularHours === 'number' && typeof rates.regularRate === 'number'
     ? employee.regularHours * rates.regularRate : undefined;
+  const currencySource = {
+    pending_approval: 'when submitted for approval',
+    approved: 'when approved',
+    paid: 'when marked paid',
+  }[run.currencySource];
   return [
     `Employee: ${employee.name || 'Not recorded'}`,
     `Department: ${employee.department || 'Not recorded'}`,
     `Payroll schedule: ${period.paymentSchedule || 'Not recorded'}`,
     `Period: ${date(period.startDate)} to ${date(period.endDate)}`,
     `Marked paid: ${date(run.paidAt)}`,
-    `Currency: ${run.currency || 'Not recorded'}${run.currencySource === 'paid' ? ' (configured when marked paid)' : ''}`,
+    `Currency: ${run.currency || 'Not recorded'}${currencySource ? ` (configured ${currencySource})` : ''}`,
     `Base salary: ${amount(employee.baseSalary)}`,
     ...(!(employee.baseSalary > 0) ? [`Regular hours: ${employee.regularHours ?? 'Not recorded'}`, `Regular pay: ${amount(regularPay)}`] : []),
     `Bonus: ${amount(employee.bonus)}`,

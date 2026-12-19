@@ -166,7 +166,7 @@ const Attendance = () => {
           <h2 className="text-xl font-semibold">Your attendance</h2>
           <p>{data.employee ? `${data.employee.name} (${data.employee.employeeId || data.employee.id})` : "No uniquely matched employee profile."}</p>
           <p className="text-sm text-gray-600">Start: {data.schedule.startTime} ({data.schedule.timezone}) · {data.schedule.graceMinutes} min grace</p>
-          <p className="text-sm text-gray-600">Optional location is recorded for admin review.</p>
+          {/* <p className="text-sm text-gray-600">Optional location is recorded for admin review.</p> */}
           {open && <CheckedInTimer key={data.openRecord.checkInTime} checkInTime={data.openRecord.checkInTime} />}
           {(pending.length > 0 || legacyError) && (
             <div role="status" className="text-sm text-amber-700 mt-2">
@@ -182,12 +182,12 @@ const Attendance = () => {
             {saving ? "Saving..." : open ? "Check out" : !data.employee?.canCheckIn ? "Check-in unavailable" : checkedInToday ? "Already checked in today" : "Check in"}
           </button>
         </div>
-        <p className="text-sm text-slate-600">Work-from-home and half-day requests are managed in the Approval module.</p>
         <AttendanceRegularizations isAdmin={user?.role === "Admin"} onReviewed={load} />
         <div className="bg-white rounded-lg shadow overflow-hidden">
           <div className="p-4">
             <h3 className="font-semibold text-lg">Your week</h3>
-            <p className="text-sm text-slate-500 mt-1">Monday–Sunday · {data.schedule.timezone}. Absences are inferred from the current schedule and may need correction.</p>
+            <p className="text-sm text-slate-500 mt-1">Monday–Sunday · {data.schedule.timezone}.</p>
+            {/* Absences are inferred from the current schedule and may need correction. */}
           </div>
           {data.week?.length ? (
             <div className="overflow-x-auto">
