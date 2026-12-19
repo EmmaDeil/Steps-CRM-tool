@@ -44,7 +44,7 @@ const StoreLocations = () => {
     setIsSubmitting(true);
     try {
       await apiService.post("/api/store-locations", formData);
-      toast.success("Store location added");
+      toast.success("location added");
       setFormData({ code: "", name: "", address: "", description: "" });
       setIsModalOpen(false);
       fetchLocationsAndStock();
@@ -75,7 +75,7 @@ const StoreLocations = () => {
   return (
     <div className="bg-white rounded-lg shadow-sm border border-gray-200">
       <div className="p-4 border-b border-gray-200 flex justify-between items-center">
-        <h3 className="font-bold text-gray-800">Store Locations</h3>
+        <h3 className="font-bold text-gray-800">Locations</h3>
         <button onClick={() => {
           setFormData({ code: generateLocationCode(), name: "", address: "", description: "" });
           setIsModalOpen(true);
@@ -90,7 +90,7 @@ const StoreLocations = () => {
         ) : locations.length === 0 ? (
           <div className="text-center py-10">
             <i className="fa-solid fa-map-location-dot text-4xl text-gray-200 mb-3"></i>
-            <p className="text-gray-500 font-medium">No store locations defined yet</p>
+            <p className="text-gray-500 font-medium">No locations defined yet</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
