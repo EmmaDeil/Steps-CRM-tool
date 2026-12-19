@@ -1,8 +1,8 @@
 const mongoose = require('mongoose');
 
 const systemSettingsSchema = new mongoose.Schema({
-  companyName: { type: String, default: 'Acme Corp' },
-  contactEmail: { type: String, default: 'admin@acmecorp.com' },
+  companyName: { type: String, default: '' },
+  contactEmail: { type: String, default: '' },
   timezone: { type: String, default: 'UTC' },
   dateFormat: { type: String, default: 'MM/DD/YYYY' },
   currency: { type: String, default: 'NGN' },

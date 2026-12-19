@@ -53,6 +53,7 @@ const { validateLocation } = require('./utils/attendance');
 const { removeUserAuditDetails, removeAttendanceLocation } = require('./utils/auditPrivacy');
 const auditProfilePicture = require('./utils/auditProfilePicture');
 const { updateEmployeeAndAccount, resolveEmployeeForUser, normalizeWorkArrangement } = require('./utils/employeeAccount');
+const { startHeartbeat, getDowntimeSummary } = require('./utils/serverUptime');
 
 // Static lists used to seed the DB when empty
 const DEFAULT_ROLES = [
@@ -5687,16 +5688,44 @@ async function start() {
   });
 
   // Add new employee
-  app.post('/api/hr/employees', async (req, res) => {
+  app.post('/api/hr/employees', authMiddleware, requireRole('Admin', 'HR'), async (req, res) => {
     try {
-      const { name, email, phone, dateOfBirth, department, jobTitle, startDate } = req.body;
+      const {
+        name: submittedName,
+        firstName: submittedFirstName,
+        lastName: submittedLastName,
+        email: submittedEmail,
+        phone,
+        cug,
+        dateOfBirth,
+        department,
+        jobTitle,
+        startDate,
+      } = req.body || {};
+      const nameParts = String(submittedName || '').trim().split(/\s+/).filter(Boolean);
+      const firstName = String(submittedFirstName || nameParts.shift() || '').trim();
+      const lastName = String(submittedLastName || nameParts.join(' ') || '').trim();
+      const email = String(submittedEmail || '').trim().toLowerCase();
+      const normalizedDepartment = String(department || '').trim();
+      const normalizedJobTitle = String(jobTitle || '').trim();
 
-      if (!name || !email) {
-        return res.status(400).json({ message: 'Name and email are required' });
+      if (!firstName || !lastName || !email || !normalizedDepartment || !normalizedJobTitle || !startDate) {
+        return res.status(400).json({ message: 'First name, last name, email, department, job title, and start date are required' });
+      }
+      if (!/^\S+@\S+\.\S+$/.test(email)) {
+        return res.status(400).json({ message: 'Enter a valid email address' });
+      }
+      const parsedStartDate = new Date(startDate);
+      if (Number.isNaN(parsedStartDate.getTime())) {
+        return res.status(400).json({ message: 'Enter a valid start date' });
+      }
+      const managedJobTitle = await JobTitleModel.findOne({ title: normalizedJobTitle }).lean();
+      if (!managedJobTitle) {
+        return res.status(400).json({ message: 'Select a job title from the managed job titles list' });
       }
 
       // Check if email already exists
-      const existingEmployee = await EmployeeModel.findOne({ email: email.toLowerCase() });
+      const existingEmployee = await EmployeeModel.findOne({ email });
       if (existingEmployee) {
         return res.status(400).json({ message: 'Employee with this email already exists' });
       }
@@ -5706,14 +5735,16 @@ async function start() {
       const employeeId = `EMP-${String(count + 1).padStart(5, '0')}`;
 
       const newEmployee = new EmployeeModel({
-        name,
-        email: email.toLowerCase(),
+        firstName,
+        lastName,
+        email,
         phone: phone || '',
+        cug: cug || '',
         dateOfBirth: dateOfBirth || null,
-        department: department || 'Engineering',
-        role: jobTitle || 'Employee',
-        jobTitle: jobTitle || 'Employee',
-        startDate: startDate || new Date(),
+        department: normalizedDepartment,
+        role: normalizedJobTitle,
+        jobTitle: normalizedJobTitle,
+        startDate: parsedStartDate,
         status: 'Active',
         employeeId,
       });
@@ -5722,27 +5753,26 @@ async function start() {
 
       // Auto-create or link a corresponding User account
       try {
-        let existingUser = await UserModel.findOne({ email: email.toLowerCase() });
+        let existingUser = await UserModel.findOne({ email });
         if (existingUser) {
           existingUser.employeeRef = newEmployee._id;
-          if (!existingUser.department && department) existingUser.department = department;
-          if (!existingUser.jobTitle && jobTitle) existingUser.jobTitle = jobTitle;
+          if (!existingUser.department) existingUser.department = normalizedDepartment;
+          if (!existingUser.jobTitle) existingUser.jobTitle = normalizedJobTitle;
           await existingUser.save();
           newEmployee.userRef = existingUser._id;
           await newEmployee.save();
         } else {
           const crypto = require('crypto');
           const tempPassword = crypto.randomBytes(16).toString('hex');
-          const nameParts = name.split(' ');
           const newUser = await UserModel.create({
-            firstName: nameParts[0] || 'Unknown',
-            lastName: nameParts.slice(1).join(' ') || 'User',
-            fullName: name,
-            email: email.toLowerCase(),
+            firstName,
+            lastName,
+            fullName: `${firstName} ${lastName}`.trim(),
+            email,
             password: tempPassword,
-            role: jobTitle || 'Employee',
-            department: department || 'Engineering',
-            jobTitle: jobTitle || 'Employee',
+            role: normalizedJobTitle,
+            department: normalizedDepartment,
+            jobTitle: normalizedJobTitle,
             status: 'active',
             employeeRef: newEmployee._id,
           });
@@ -5758,8 +5788,11 @@ async function start() {
         id: newEmployee._id.toString(),
         _id: newEmployee._id,
         name: newEmployee.name,
+        firstName: newEmployee.firstName,
+        lastName: newEmployee.lastName,
         email: newEmployee.email,
         phone: newEmployee.phone,
+        cug: newEmployee.cug,
         dateOfBirth: newEmployee.dateOfBirth,
         department: newEmployee.department,
         role: newEmployee.role,
@@ -5772,6 +5805,12 @@ async function start() {
       res.status(201).json({ success: true, data: response });
     } catch (err) {
       console.error('Error adding employee:', err);
+      if (err.name === 'ValidationError') {
+        return res.status(400).json({ success: false, message: err.message });
+      }
+      if (err.code === 11000) {
+        return res.status(409).json({ success: false, message: 'An employee with this email already exists' });
+      }
       res.status(500).json({ success: false, message: 'Failed to add employee', error: err.message });
     }
   });
@@ -6472,6 +6511,44 @@ async function start() {
 
   app.use('/api/hr/employees', require('./routes/employeeActivity.routes'));
 
+  // Resolve who a position reports to from its department and job-title hierarchy
+  app.get('/api/hr/reporting-line', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const department = String(req.query.department || '').trim();
+      const jobTitle = String(req.query.jobTitle || '').trim();
+      if (!department || !jobTitle) {
+        return res.status(400).json({ success: false, message: 'Department and job title are required' });
+      }
+
+      const [title, departmentRecord] = await Promise.all([
+        JobTitleModel.findOne({ title: jobTitle }).populate('reportsTo', 'title').lean(),
+        DepartmentModel.findOne({ name: department }).select('headEmployeeName').lean(),
+      ]);
+      if (!title) {
+        return res.status(404).json({ success: false, message: 'Job title not found' });
+      }
+
+      const reportsTo = title.reportsTo?.title || '';
+      const holder = reportsTo
+        ? await EmployeeModel.findOne({ department, jobTitle: reportsTo, status: 'Active' })
+          .select('firstName lastName')
+          .lean()
+        : null;
+
+      res.json({
+        success: true,
+        data: {
+          reportsTo,
+          holderName: holder ? [holder.firstName, holder.lastName].filter(Boolean).join(' ') : '',
+          departmentHead: departmentRecord?.headEmployeeName || '',
+        },
+      });
+    } catch (err) {
+      console.error('Error resolving reporting line:', err);
+      res.status(500).json({ success: false, message: 'Failed to resolve reporting line' });
+    }
+  });
+
   // Requisitions - Get all job requisitions
   app.get('/api/hr/requisitions', authMiddleware, requireRecruitmentAccess, async (req, res) => {
     try {
@@ -6523,6 +6600,10 @@ async function start() {
       if (!title || !department) {
         return res.status(400).json({ message: 'Title and department are required' });
       }
+      const normalizedReportsTo = String(reportsTo || '').trim();
+      if (normalizedReportsTo && !(await JobTitleModel.exists({ title: normalizedReportsTo }))) {
+        return res.status(400).json({ message: 'Select a reporting position from the managed job titles.' });
+      }
 
       const deadline = applicationDeadline ? new Date(applicationDeadline) : null;
       if (applicationDeadline && !Number.isFinite(deadline.getTime())) {
@@ -6563,7 +6644,7 @@ async function start() {
         experienceLevel: experienceLevel || 'mid',
         description: description || '',
         jobSummary: jobSummary || '',
-        reportsTo: reportsTo || '',
+        reportsTo: normalizedReportsTo,
         salaryRange: {
           ...(salaryMin !== undefined && { min: salaryMin }),
           ...(salaryMax !== undefined && { max: salaryMax }),
@@ -8772,6 +8853,15 @@ async function start() {
             : 'Stable';
       previousSystemCpuSample = { usage: process.cpuUsage(), capturedAt, load: systemLoad, hasBaseline: true };
       const uptime = Math.floor(process.uptime());
+      let downtime = { available: false, reason: 'serverless' };
+      if (!isServerlessRuntime) {
+        try {
+          downtime = await getDowntimeSummary();
+        } catch (downtimeError) {
+          console.error('Error calculating server downtime:', downtimeError);
+          downtime = { available: false, reason: 'error' };
+        }
+      }
 
       res.json({
         success: true,
@@ -8779,6 +8869,7 @@ async function start() {
           systemLoad,
           loadTrend,
           uptime,
+          downtime,
           totalUsers: users + employees,
           timestamp: new Date()
         }
@@ -8901,6 +8992,7 @@ async function start() {
     server = httpServer.listen(port, () => {
       console.log(`Ping backend listening on http://localhost:${port}`);
       console.log('WebSocket server ready for real-time updates');
+      startHeartbeat();
     });
   }
 

@@ -1,142 +1,300 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { apiService } from "../../services/api";
 import { useCurrency } from "../../context/useCurrency";
 import { useAuth } from "../../context/useAuth";
 
+const TIMEZONES = [
+  "UTC",
+  "Africa/Lagos",
+  "Africa/Accra",
+  "Africa/Nairobi",
+  "Africa/Johannesburg",
+  "Europe/London",
+  "Europe/Paris",
+  "America/New_York",
+  "America/Chicago",
+  "America/Los_Angeles",
+  "Asia/Dubai",
+  "Asia/Kolkata",
+  "Asia/Singapore",
+  "Australia/Sydney",
+];
+
+const LEGACY_TIMEZONES = {
+  EST: "America/New_York",
+  PST: "America/Los_Angeles",
+};
+
+const DATE_FORMATS = ["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"];
+
+const CURRENCIES = [
+  ["NGN", "Nigerian Naira (₦)"],
+  ["USD", "US Dollar ($)"],
+  ["EUR", "Euro (€)"],
+  ["GBP", "British Pound (£)"],
+  ["GHS", "Ghanaian Cedi (₵)"],
+  ["KES", "Kenyan Shilling (KSh)"],
+  ["ZAR", "South African Rand (R)"],
+  ["CAD", "Canadian Dollar (CA$)"],
+  ["AUD", "Australian Dollar (A$)"],
+  ["INR", "Indian Rupee (₹)"],
+  ["CNY", "Chinese Yuan (¥)"],
+  ["JPY", "Japanese Yen (¥)"],
+];
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// Values created by earlier versions of the app that should not be shown as real settings.
+const PLACEHOLDER_VALUES = new Set(["Acme Corp", "admin@acmecorp.com"]);
+
+const DEFAULT_SETTINGS = {
+  companyName: "",
+  contactEmail: "",
+  timezone: "Africa/Lagos",
+  dateFormat: "DD/MM/YYYY",
+  currency: "NGN",
+  primaryColor: "#137fec",
+  logoUrl: "",
+  attendanceSchedule: {
+    startTime: "09:00",
+    timezone: "Africa/Lagos",
+    graceMinutes: 20,
+    workdays: [1, 2, 3, 4, 5],
+  },
+  maintenanceMode: false,
+};
+
+const DEFAULT_PREFERENCES = {
+  timezone: "Africa/Lagos",
+  dateFormat: "DD/MM/YYYY",
+  currency: "NGN",
+  emailNotifications: true,
+  inAppNotifications: true,
+  weeklyDigest: false,
+};
+
+const inputClass =
+  "w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 outline-none focus:border-[#137fec] focus:ring-1 focus:ring-[#137fec] transition-shadow";
+
+const normalizeTimezone = (value, fallback) =>
+  LEGACY_TIMEZONES[value] || value || fallback;
+
+const cleanText = (value) => (PLACEHOLDER_VALUES.has(value) ? "" : value || "");
+
+const fromServer = (response) => ({
+  companyName: cleanText(response.companyName),
+  contactEmail: cleanText(response.contactEmail),
+  timezone: normalizeTimezone(response.timezone, DEFAULT_SETTINGS.timezone),
+  dateFormat: DATE_FORMATS.includes(response.dateFormat)
+    ? response.dateFormat
+    : DEFAULT_SETTINGS.dateFormat,
+  currency: response.currency || DEFAULT_SETTINGS.currency,
+  primaryColor: response.primaryColor || DEFAULT_SETTINGS.primaryColor,
+  logoUrl: response.logoUrl || "",
+  attendanceSchedule: {
+    ...DEFAULT_SETTINGS.attendanceSchedule,
+    ...(response.attendanceSchedule || {}),
+    workdays: Array.isArray(response.attendanceSchedule?.workdays)
+      ? response.attendanceSchedule.workdays
+      : DEFAULT_SETTINGS.attendanceSchedule.workdays,
+  },
+  maintenanceMode: Boolean(response.maintenanceMode),
+});
+
+const Section = ({ icon, title, description, children, tone = "default" }) => (
+  <section
+    className={`rounded-xl border ${tone === "danger" ? "border-red-200 bg-red-50/40" : "border-gray-200 bg-white"}`}
+  >
+    <div
+      className={`px-6 py-4 border-b ${tone === "danger" ? "border-red-200" : "border-gray-100"}`}
+    >
+      <h3
+        className={`text-base font-semibold flex items-center gap-2 ${tone === "danger" ? "text-red-700" : "text-gray-900"}`}
+      >
+        <i
+          className={`fa-solid ${icon} ${tone === "danger" ? "text-red-500" : "text-gray-400"}`}
+        ></i>
+        {title}
+      </h3>
+      {description && (
+        <p
+          className={`text-sm mt-1 ${tone === "danger" ? "text-red-600" : "text-gray-500"}`}
+        >
+          {description}
+        </p>
+      )}
+    </div>
+    <div className="p-6">{children}</div>
+  </section>
+);
+
+const Field = ({ label, hint, htmlFor, children, className = "" }) => (
+  <div className={className}>
+    <label
+      htmlFor={htmlFor}
+      className="block text-sm font-medium text-gray-700 mb-1"
+    >
+      {label}
+    </label>
+    {children}
+    {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
+  </div>
+);
+
+const TimezoneSelect = ({ id, value, onChange }) => (
+  <select id={id} value={value} onChange={onChange} className={inputClass}>
+    {!TIMEZONES.includes(value) && value && <option value={value}>{value}</option>}
+    {TIMEZONES.map((zone) => (
+      <option key={zone} value={zone}>
+        {zone.replace("_", " ")}
+      </option>
+    ))}
+  </select>
+);
+
+const Toggle = ({ checked, onChange, label }) => (
+  <label className="relative inline-flex items-center cursor-pointer">
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={onChange}
+      aria-label={label}
+      className="sr-only peer"
+    />
+    <div className="w-11 h-6 bg-gray-200 rounded-full peer peer-checked:bg-red-600 peer-focus-visible:ring-2 peer-focus-visible:ring-red-500 peer-focus-visible:ring-offset-2 peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border after:border-gray-300 after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+  </label>
+);
+
 const SystemSettings = () => {
   const { user } = useAuth();
   const { setCurrency } = useCurrency();
-  const [generalSettings, setGeneralSettings] = useState({
-    companyName: "Acme Corp",
-    contactEmail: "admin@acmecorp.com",
-    timezone: "UTC",
-    dateFormat: "MM/DD/YYYY",
-    currency: "NGN",
-  });
 
-  const [themeSettings, setThemeSettings] = useState({
-    primaryColor: "#137fec",
-    logoUrl: "",
-  });
-
-  const [integrations, setIntegrations] = useState({
-    slackEnabled: false,
-    emailSmtp: "smtp.mailtrap.io",
-    attendanceApiKey: "",
-  });
-  const [attendanceSchedule, setAttendanceSchedule] = useState({
-    startTime: "09:00", timezone: "Africa/Lagos", graceMinutes: 20, workdays: [1, 2, 3, 4, 5],
-  });
-
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
-  const [userStandardSettings, setUserStandardSettings] = useState({
-    theme: "system",
-    language: "en",
-    timezone: "UTC",
-    dateFormat: "MM/DD/YYYY",
-    currency: "NGN",
-    emailNotifications: true,
-    inAppNotifications: true,
-    weeklyDigest: false,
-  });
-
-  const [isSaving, setIsSaving] = useState(false);
-  const [isSavingUserSettings, setIsSavingUserSettings] = useState(false);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [savedSettings, setSavedSettings] = useState(DEFAULT_SETTINGS);
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSavingPreferences, setIsSavingPreferences] = useState(false);
+
+  const loadSettings = useCallback(async () => {
+    setLoadError(false);
+    try {
+      const response = await apiService.get("/api/admin/system-settings");
+      const loaded = fromServer(response || {});
+      setSettings(loaded);
+      setSavedSettings(loaded);
+    } catch (error) {
+      console.error("Error fetching system settings:", error);
+      setLoadError(true);
+      toast.error("Failed to load system settings");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const response = await apiService.get("/api/admin/system-settings");
-        if (response) {
-          setGeneralSettings({
-            companyName: response.companyName || "Acme Corp",
-            contactEmail: response.contactEmail || "admin@acmecorp.com",
-            timezone: response.timezone || "UTC",
-            dateFormat: response.dateFormat || "MM/DD/YYYY",
-            currency: response.currency || "NGN",
-          });
-          setThemeSettings({
-            primaryColor: response.primaryColor || "#137fec",
-            logoUrl: response.logoUrl || "",
-          });
-          setIntegrations({
-            slackEnabled: response.slackEnabled || false,
-            emailSmtp: response.emailSmtp || "smtp.mailtrap.io",
-            attendanceApiKey: response.attendanceApiKey || "",
-          });
-          if (response.attendanceSchedule) setAttendanceSchedule(response.attendanceSchedule);
-          setMaintenanceMode(Boolean(response.maintenanceMode));
-        }
-      } catch (error) {
-        console.error("Error fetching system settings:", error);
-        toast.error("Failed to load settings");
-      } finally {
-        setIsLoading(false);
-      }
-    };
+    loadSettings();
+  }, [loadSettings]);
 
-    const fetchUserSettings = async () => {
-      if (!user?._id) return;
-
-      try {
-        const response = await apiService.get(`/api/user/settings/${user._id}`);
-        if (response?.data?.preferences) {
-          setUserStandardSettings((prev) => ({
-            ...prev,
-            ...response.data.preferences,
+  useEffect(() => {
+    if (!user?._id) return;
+    apiService
+      .get(`/api/user/settings/${user._id}`)
+      .then((response) => {
+        const stored = response?.data?.preferences;
+        if (stored) {
+          setPreferences((current) => ({
+            ...current,
+            ...stored,
+            timezone: normalizeTimezone(stored.timezone, current.timezone),
           }));
         }
-      } catch (error) {
-        console.error("Error fetching user settings:", error);
-      }
-    };
-
-    fetchSettings();
-    fetchUserSettings();
+      })
+      .catch((error) => console.error("Error fetching user settings:", error));
   }, [user?._id]);
 
-  // Handlers
-  const handleGeneralChange = (e) => {
-    const { name, value } = e.target;
-    setGeneralSettings((prev) => ({ ...prev, [name]: value }));
-  };
+  const isDirty = useMemo(
+    () => JSON.stringify(settings) !== JSON.stringify(savedSettings),
+    [settings, savedSettings],
+  );
 
-  const handleThemeChange = (e) => {
-    const { name, value } = e.target;
-    setThemeSettings((prev) => ({ ...prev, [name]: value }));
-  };
+  const updateSetting = (name, value) =>
+    setSettings((current) => ({ ...current, [name]: value }));
 
-  const handleIntegrationChange = (e) => {
-    const { name, value, type, checked } = e.target;
-    setIntegrations((prev) => ({
-      ...prev,
-      [name]: type === "checkbox" ? checked : value,
+  const updateSchedule = (name, value) =>
+    setSettings((current) => ({
+      ...current,
+      attendanceSchedule: { ...current.attendanceSchedule, [name]: value },
     }));
+
+  const toggleWorkday = (day) =>
+    setSettings((current) => {
+      const workdays = current.attendanceSchedule.workdays;
+      return {
+        ...current,
+        attendanceSchedule: {
+          ...current.attendanceSchedule,
+          workdays: workdays.includes(day)
+            ? workdays.filter((value) => value !== day)
+            : [...workdays, day].sort((a, b) => a - b),
+        },
+      };
+    });
+
+  const handleMaintenanceToggle = (event) => {
+    const enabled = event.target.checked;
+    if (
+      enabled &&
+      !window.confirm(
+        "Maintenance mode blocks all non-admin users once saved. Enable it?",
+      )
+    ) {
+      return;
+    }
+    updateSetting("maintenanceMode", enabled);
   };
 
-  const handleUserSettingChange = (e) => {
-    const { name, value, type, checked } = e.target;
-    setUserStandardSettings((prev) => ({
-      ...prev,
-      [name]: type === "checkbox" ? checked : value,
-    }));
+  const validate = () => {
+    if (settings.contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.contactEmail)) {
+      return "Enter a valid contact email address.";
+    }
+    if (!/^#[0-9a-fA-F]{6}$/.test(settings.primaryColor)) {
+      return "Enter the brand color as a 6-digit hex value, for example #137FEC.";
+    }
+    if (settings.logoUrl && !/^https?:\/\//i.test(settings.logoUrl)) {
+      return "The logo URL must start with http:// or https://.";
+    }
+    const { graceMinutes, workdays } = settings.attendanceSchedule;
+    const grace = Number(graceMinutes);
+    if (graceMinutes === "" || !Number.isInteger(grace) || grace < 0 || grace > 1439) {
+      return "Grace period must be a whole number between 0 and 1439 minutes.";
+    }
+    if (workdays.length === 0) return "Select at least one working day.";
+    return "";
   };
 
-  const handleSaveAll = async () => {
+  const handleSave = async () => {
+    const problem = validate();
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
     setIsSaving(true);
     try {
       const payload = {
-        ...generalSettings,
-        ...themeSettings,
-        ...integrations,
-        attendanceSchedule,
-        maintenanceMode,
+        ...settings,
+        attendanceSchedule: {
+          ...settings.attendanceSchedule,
+          graceMinutes: Number(settings.attendanceSchedule.graceMinutes),
+        },
       };
       await apiService.patch("/api/admin/system-settings", payload);
-      setCurrency(generalSettings.currency);
-      toast.success("System settings updated successfully!");
+      setSavedSettings(payload);
+      setSettings(payload);
+      setCurrency(payload.currency);
+      toast.success("System settings saved");
     } catch (error) {
       console.error("Error saving system settings:", error);
       toast.error(error.serverData?.message || "Failed to save settings");
@@ -145,463 +303,390 @@ const SystemSettings = () => {
     }
   };
 
-  const handleSaveUserSettings = async () => {
+  const handleSavePreferences = async () => {
     if (!user?._id) {
-      toast.error("Unable to identify current user");
+      toast.error("Unable to identify the current user");
       return;
     }
-
-    setIsSavingUserSettings(true);
+    setIsSavingPreferences(true);
     try {
-      await apiService.patch(`/api/user/settings/${user._id}`, {
-        preferences: userStandardSettings,
-      });
-
-      setCurrency(userStandardSettings.currency || generalSettings.currency);
-      toast.success("Your settings were saved successfully");
+      await apiService.patch(`/api/user/settings/${user._id}`, { preferences });
+      setCurrency(preferences.currency || settings.currency);
+      toast.success("Your preferences were saved");
     } catch (error) {
       console.error("Error saving user settings:", error);
-      toast.error(error?.serverData?.error || "Failed to save user settings");
+      toast.error(error?.serverData?.error || "Failed to save your preferences");
     } finally {
-      setIsSavingUserSettings(false);
+      setIsSavingPreferences(false);
     }
+  };
+
+  const updatePreference = (event) => {
+    const { name, value, type, checked } = event.target;
+    setPreferences((current) => ({
+      ...current,
+      [name]: type === "checkbox" ? checked : value,
+    }));
   };
 
   if (isLoading) {
     return (
       <div className="flex justify-center items-center h-full pt-10">
-        <i className="fa-solid fa-spinner fa-spin text-3xl text-blue-500"></i>
+        <i className="fa-solid fa-spinner fa-spin text-3xl text-[#137fec]"></i>
       </div>
     );
   }
 
+  if (loadError) {
+    return (
+      <div className="bg-white rounded-xl border border-gray-200 p-10 text-center">
+        <i className="fa-solid fa-triangle-exclamation text-3xl text-amber-500 mb-3"></i>
+        <h2 className="text-lg font-semibold text-gray-900">
+          System settings could not be loaded
+        </h2>
+        <p className="text-sm text-gray-500 mt-1 mb-4">
+          Check your connection and try again.
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setIsLoading(true);
+            loadSettings();
+          }}
+          className="px-4 py-2 bg-[#137fec] text-white rounded-lg text-sm font-medium hover:bg-blue-600 transition-colors"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  const { attendanceSchedule } = settings;
+
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200 h-[calc(100vh-140px)] flex flex-col overflow-hidden">
       {/* Header */}
-      <div className="p-6 border-b border-gray-200 flex justify-between items-center bg-gray-50/50">
+      <div className="px-6 py-5 border-b border-gray-200 flex flex-wrap gap-3 justify-between items-center bg-gray-50/50">
         <div>
           <h2 className="text-xl font-bold text-[#111418]">System Settings</h2>
           <p className="text-sm text-gray-500 mt-1">
-            Manage global configuration, branding, and integrations for the
-            platform.
+            Organization-wide configuration that applies to every module and
+            user.
           </p>
         </div>
-        <button
-          onClick={handleSaveAll}
-          disabled={isSaving}
-          className="px-4 py-2 bg-[#137fec] text-white rounded-lg text-sm font-medium hover:bg-blue-600 transition-colors disabled:opacity-50 flex items-center gap-2"
-        >
-          {isSaving ? (
-            <i className="fa-solid fa-spinner fa-spin"></i>
-          ) : (
-            <i className="fa-solid fa-check"></i>
+        <div className="flex items-center gap-3">
+          {isDirty && (
+            <span className="text-sm text-amber-600 font-medium">
+              Unsaved changes
+            </span>
           )}
-          Save Changes
-        </button>
+          <button
+            type="button"
+            onClick={() => setSettings(savedSettings)}
+            disabled={!isDirty || isSaving}
+            className="px-4 py-2 border border-gray-300 bg-white text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors disabled:opacity-50"
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={!isDirty || isSaving}
+            className="px-4 py-2 bg-[#137fec] text-white rounded-lg text-sm font-medium hover:bg-blue-600 transition-colors disabled:opacity-50 flex items-center gap-2"
+          >
+            <i
+              className={`fa-solid ${isSaving ? "fa-spinner fa-spin" : "fa-check"}`}
+            ></i>
+            Save Changes
+          </button>
+        </div>
       </div>
 
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-6">
-        <div className="w-full space-y-8">
-          {/* General Settings Section */}
-          <section>
-            <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-              <i className="fa-solid fa-sliders text-gray-400"></i>
-              General Settings
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-gray-50 p-6 rounded-xl border border-gray-100">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Company Name
-                </label>
+      <div className="flex-1 overflow-y-auto p-6 bg-gray-50">
+        <div className="w-full space-y-6">
+          <Section
+            icon="fa-building"
+            title="Organization"
+            description="Defaults applied to new users, reports, and notifications."
+          >
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <Field label="Company name" htmlFor="companyName">
                 <input
+                  id="companyName"
                   type="text"
-                  name="companyName"
-                  value={generalSettings.companyName}
-                  onChange={handleGeneralChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
+                  maxLength={120}
+                  value={settings.companyName}
+                  onChange={(e) => updateSetting("companyName", e.target.value)}
+                  placeholder="Your organization's legal or trading name"
+                  className={inputClass}
                 />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Contact Email
-                </label>
-                <input
-                  type="email"
-                  name="contactEmail"
-                  value={generalSettings.contactEmail}
-                  onChange={handleGeneralChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Default Timezone
-                </label>
-                <select
-                  name="timezone"
-                  value={generalSettings.timezone}
-                  onChange={handleGeneralChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                >
-                  <option value="UTC">UTC (Universal Time)</option>
-                  <option value="EST">EST (Eastern Standard Time)</option>
-                  <option value="PST">PST (Pacific Standard Time)</option>
-                  <option value="GMT">GMT (Greenwich Mean Time)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Date Format
-                </label>
-                <select
-                  name="dateFormat"
-                  value={generalSettings.dateFormat}
-                  onChange={handleGeneralChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                >
-                  <option value="MM/DD/YYYY">MM/DD/YYYY</option>
-                  <option value="DD/MM/YYYY">DD/MM/YYYY</option>
-                  <option value="YYYY-MM-DD">YYYY-MM-DD</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Currency
-                </label>
-                <select
-                  name="currency"
-                  value={generalSettings.currency}
-                  onChange={handleGeneralChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                >
-                  <option value="NGN">NGN - Nigerian Naira (₦)</option>
-                  <option value="USD">USD - US Dollar ($)</option>
-                  <option value="EUR">EUR - Euro (€)</option>
-                  <option value="GBP">GBP - British Pound (£)</option>
-                  <option value="JPY">JPY - Japanese Yen (¥)</option>
-                  <option value="CAD">CAD - Canadian Dollar (CA$)</option>
-                  <option value="AUD">AUD - Australian Dollar (A$)</option>
-                  <option value="ZAR">ZAR - South African Rand (R)</option>
-                  <option value="GHS">GHS - Ghanaian Cedi (₵)</option>
-                  <option value="KES">KES - Kenyan Shilling (KSh)</option>
-                  <option value="INR">INR - Indian Rupee (₹)</option>
-                  <option value="CNY">CNY - Chinese Yuan (¥)</option>
-                </select>
-                <p className="text-xs text-gray-500 mt-1">
-                  This currency will be used across all modules in the
-                  application.
-                </p>
-              </div>
-            </div>
-          </section>
-
-          {/* User Standard Settings Section */}
-          <section>
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-                <i className="fa-solid fa-user-gear text-gray-400"></i>
-                User Standard Settings
-              </h3>
-              <button
-                onClick={handleSaveUserSettings}
-                disabled={isSavingUserSettings}
-                className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50 flex items-center gap-2"
+              </Field>
+              <Field
+                label="Operations contact email"
+                htmlFor="contactEmail"
+                hint="Receives operational alerts such as inventory expiry notices."
               >
-                {isSavingUserSettings ? (
-                  <i className="fa-solid fa-spinner fa-spin"></i>
-                ) : (
-                  <i className="fa-solid fa-floppy-disk"></i>
-                )}
-                Save My Settings
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-gray-50 p-6 rounded-xl border border-gray-100">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Theme
-                </label>
+                <input
+                  id="contactEmail"
+                  type="email"
+                  value={settings.contactEmail}
+                  onChange={(e) => updateSetting("contactEmail", e.target.value)}
+                  placeholder="operations@yourcompany.com"
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Default timezone" htmlFor="timezone">
+                <TimezoneSelect
+                  id="timezone"
+                  value={settings.timezone}
+                  onChange={(e) => updateSetting("timezone", e.target.value)}
+                />
+              </Field>
+              <Field label="Date format" htmlFor="dateFormat">
                 <select
-                  name="theme"
-                  value={userStandardSettings.theme}
-                  onChange={handleUserSettingChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
+                  id="dateFormat"
+                  value={settings.dateFormat}
+                  onChange={(e) => updateSetting("dateFormat", e.target.value)}
+                  className={inputClass}
                 >
-                  <option value="system">System Default</option>
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Language
-                </label>
-                <select
-                  name="language"
-                  value={userStandardSettings.language}
-                  onChange={handleUserSettingChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                >
-                  <option value="en">English</option>
-                  <option value="fr">French</option>
-                  <option value="es">Spanish</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Timezone
-                </label>
-                <select
-                  name="timezone"
-                  value={userStandardSettings.timezone}
-                  onChange={handleUserSettingChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                >
-                  <option value="UTC">UTC</option>
-                  <option value="Africa/Lagos">Africa/Lagos</option>
-                  <option value="America/New_York">America/New_York</option>
-                  <option value="Europe/London">Europe/London</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Date Format
-                </label>
-                <select
-                  name="dateFormat"
-                  value={userStandardSettings.dateFormat}
-                  onChange={handleUserSettingChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                >
-                  <option value="MM/DD/YYYY">MM/DD/YYYY</option>
-                  <option value="DD/MM/YYYY">DD/MM/YYYY</option>
-                  <option value="YYYY-MM-DD">YYYY-MM-DD</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Preferred Currency
-                </label>
-                <select
-                  name="currency"
-                  value={userStandardSettings.currency}
-                  onChange={handleUserSettingChange}
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                >
-                  <option value="NGN">NGN</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                  <option value="GBP">GBP</option>
-                  <option value="KES">KES</option>
-                  <option value="GHS">GHS</option>
-                </select>
-              </div>
-
-              <div className="space-y-3 md:col-span-2">
-                <label className="flex items-center gap-3">
-                  <input
-                    type="checkbox"
-                    name="emailNotifications"
-                    checked={userStandardSettings.emailNotifications}
-                    onChange={handleUserSettingChange}
-                  />
-                  <span className="text-sm text-gray-700">
-                    Email notifications
-                  </span>
-                </label>
-
-                <label className="flex items-center gap-3">
-                  <input
-                    type="checkbox"
-                    name="inAppNotifications"
-                    checked={userStandardSettings.inAppNotifications}
-                    onChange={handleUserSettingChange}
-                  />
-                  <span className="text-sm text-gray-700">
-                    In-app notifications
-                  </span>
-                </label>
-
-                <label className="flex items-center gap-3">
-                  <input
-                    type="checkbox"
-                    name="weeklyDigest"
-                    checked={userStandardSettings.weeklyDigest}
-                    onChange={handleUserSettingChange}
-                  />
-                  <span className="text-sm text-gray-700">
-                    Weekly digest summary
-                  </span>
-                </label>
-              </div>
-            </div>
-          </section>
-
-          <section>
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Attendance schedule</h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-50 p-6 rounded-xl border border-gray-100">
-              <label>Start time
-                <input type="time" value={attendanceSchedule.startTime} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, startTime: e.target.value })} className="block w-full rounded border-gray-300" />
-              </label>
-              <label>Timezone (IANA)
-                <input type="text" value={attendanceSchedule.timezone} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, timezone: e.target.value })} className="block w-full rounded border-gray-300" />
-              </label>
-              <label>Grace period (minutes)
-                <input type="number" min="0" max="1439" value={attendanceSchedule.graceMinutes} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, graceMinutes: Number(e.target.value) })} className="block w-full rounded border-gray-300" />
-              </label>
-              <fieldset className="md:col-span-3">
-                <legend>Working days</legend>
-                <div className="flex flex-wrap gap-3 mt-2">
-                  {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day, index) => (
-                    <label key={day} className="flex items-center gap-1">
-                      <input type="checkbox" checked={attendanceSchedule.workdays.includes(index)} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, workdays: e.target.checked ? [...attendanceSchedule.workdays, index] : attendanceSchedule.workdays.filter(value => value !== index) })} /> {day}
-                    </label>
+                  {DATE_FORMATS.map((format) => (
+                    <option key={format} value={format}>
+                      {format}
+                    </option>
                   ))}
-                </div>
-              </fieldset>
+                </select>
+              </Field>
+              <Field
+                label="Currency"
+                htmlFor="currency"
+                hint="Used for amounts across Finance, Procurement, Payroll, and Sales."
+              >
+                <select
+                  id="currency"
+                  value={settings.currency}
+                  onChange={(e) => updateSetting("currency", e.target.value)}
+                  className={inputClass}
+                >
+                  {CURRENCIES.map(([code, name]) => (
+                    <option key={code} value={code}>
+                      {code} - {name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
             </div>
-          </section>
+          </Section>
 
-          {/* Theme & Branding Section */}
-          <section>
-            <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-              <i className="fa-solid fa-paint-roller text-gray-400"></i>
-              Theme & Branding
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-gray-50 p-6 rounded-xl border border-gray-100">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Primary Color
-                </label>
+          <Section
+            icon="fa-id-badge"
+            title="Attendance Schedule"
+            description="Staff who check in after the start time plus grace period are marked late."
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <Field label="Work start time" htmlFor="startTime">
+                <input
+                  id="startTime"
+                  type="time"
+                  value={attendanceSchedule.startTime}
+                  onChange={(e) => updateSchedule("startTime", e.target.value)}
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Schedule timezone" htmlFor="scheduleTimezone">
+                <TimezoneSelect
+                  id="scheduleTimezone"
+                  value={attendanceSchedule.timezone}
+                  onChange={(e) => updateSchedule("timezone", e.target.value)}
+                />
+              </Field>
+              <Field label="Grace period (minutes)" htmlFor="graceMinutes">
+                <input
+                  id="graceMinutes"
+                  type="number"
+                  min="0"
+                  max="1439"
+                  value={attendanceSchedule.graceMinutes}
+                  onChange={(e) => updateSchedule("graceMinutes", e.target.value)}
+                  className={inputClass}
+                />
+              </Field>
+            </div>
+            <fieldset className="mt-6">
+              <legend className="block text-sm font-medium text-gray-700 mb-2">
+                Working days
+              </legend>
+              <div className="flex flex-wrap gap-2">
+                {WEEKDAYS.map((day, index) => {
+                  const selected = attendanceSchedule.workdays.includes(index);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleWorkday(index)}
+                      className={`h-9 w-14 rounded-lg border text-sm font-medium transition-colors ${selected ? "bg-[#137fec] border-[#137fec] text-white" : "bg-white border-gray-300 text-gray-600 hover:bg-gray-50"}`}
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          </Section>
+
+          <Section
+            icon="fa-palette"
+            title="Branding"
+            description="Applied to outgoing e-signature request emails."
+          >
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <Field label="Brand color" htmlFor="primaryColorHex">
                 <div className="flex gap-3">
                   <input
                     type="color"
-                    name="primaryColor"
-                    value={themeSettings.primaryColor}
-                    onChange={handleThemeChange}
-                    className="h-10 w-12 p-1 rounded border border-gray-300 cursor-pointer"
+                    aria-label="Pick brand color"
+                    value={/^#[0-9a-fA-F]{6}$/.test(settings.primaryColor) ? settings.primaryColor : "#137fec"}
+                    onChange={(e) => updateSetting("primaryColor", e.target.value)}
+                    className="h-10 w-12 p-1 rounded border border-gray-300 cursor-pointer bg-white"
                   />
                   <input
+                    id="primaryColorHex"
                     type="text"
-                    name="primaryColor"
-                    value={themeSettings.primaryColor}
-                    onChange={handleThemeChange}
-                    className="flex-1 h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 font-mono uppercase"
+                    maxLength={7}
+                    value={settings.primaryColor}
+                    onChange={(e) => updateSetting("primaryColor", e.target.value)}
+                    className={`${inputClass} flex-1 font-mono uppercase`}
                   />
                 </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Company Logo
-                </label>
-                <div className="flex items-center gap-4">
-                  <div className="h-10 w-10 rounded bg-gray-200 border border-gray-300 flex items-center justify-center overflow-hidden">
-                    {themeSettings.logoUrl ? (
+              </Field>
+              <Field
+                label="Logo URL"
+                htmlFor="logoUrl"
+                hint="Use a publicly accessible https image URL."
+              >
+                <div className="flex items-center gap-3">
+                  <div className="h-10 w-10 shrink-0 rounded border border-gray-200 bg-gray-100 flex items-center justify-center overflow-hidden">
+                    {settings.logoUrl ? (
                       <img
-                        src={themeSettings.logoUrl}
-                        alt="Logo"
-                        className="h-full w-full object-cover"
+                        src={settings.logoUrl}
+                        alt="Logo preview"
+                        className="h-full w-full object-contain"
                       />
                     ) : (
                       <i className="fa-solid fa-image text-gray-400"></i>
                     )}
                   </div>
-                  <button className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors">
-                    Upload Image
-                  </button>
+                  <input
+                    id="logoUrl"
+                    type="url"
+                    value={settings.logoUrl}
+                    onChange={(e) => updateSetting("logoUrl", e.target.value)}
+                    placeholder="https://yourcompany.com/logo.png"
+                    className={inputClass}
+                  />
                 </div>
-              </div>
+              </Field>
             </div>
-          </section>
+          </Section>
 
-          {/* Integrations Section */}
-          <section>
-            <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-              <i className="fa-solid fa-plug text-gray-400"></i>
-              Integrations & Services
-            </h3>
-            <div className="bg-gray-50 p-6 rounded-xl border border-gray-100 space-y-6">
-              <div className="flex items-center justify-between py-2 border-b border-gray-200 pb-4">
-                <div>
-                  <h4 className="font-medium text-gray-900">
-                    Slack Notifications
-                  </h4>
-                  <p className="text-sm text-gray-500">
-                    Send system alerts right to your workspace channels.
-                  </p>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
+          <Section
+            icon="fa-triangle-exclamation"
+            title="Maintenance Mode"
+            tone="danger"
+            description="Temporarily blocks access for all non-admin users while you perform critical updates. Takes effect when you save."
+          >
+            <div className="flex items-center justify-between gap-4">
+              <p className="text-sm text-red-700">
+                {settings.maintenanceMode
+                  ? "Maintenance mode is on. Non-admin users cannot use the system."
+                  : "Maintenance mode is off. All users have normal access."}
+              </p>
+              <Toggle
+                label="Maintenance mode"
+                checked={settings.maintenanceMode}
+                onChange={handleMaintenanceToggle}
+              />
+            </div>
+          </Section>
+
+          <Section
+            icon="fa-user-gear"
+            title="My Preferences"
+            description="Personal defaults that apply only to your account."
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <Field label="Timezone" htmlFor="prefTimezone">
+                <TimezoneSelect
+                  id="prefTimezone"
+                  value={preferences.timezone}
+                  onChange={(e) =>
+                    setPreferences((current) => ({ ...current, timezone: e.target.value }))
+                  }
+                />
+              </Field>
+              <Field label="Date format" htmlFor="prefDateFormat">
+                <select
+                  id="prefDateFormat"
+                  name="dateFormat"
+                  value={preferences.dateFormat}
+                  onChange={updatePreference}
+                  className={inputClass}
+                >
+                  {DATE_FORMATS.map((format) => (
+                    <option key={format} value={format}>
+                      {format}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Currency" htmlFor="prefCurrency">
+                <select
+                  id="prefCurrency"
+                  name="currency"
+                  value={preferences.currency}
+                  onChange={updatePreference}
+                  className={inputClass}
+                >
+                  {CURRENCIES.map(([code]) => (
+                    <option key={code} value={code}>
+                      {code}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <div className="mt-6 space-y-3">
+              {[
+                ["emailNotifications", "Email notifications"],
+                ["inAppNotifications", "In-app notifications"],
+                ["weeklyDigest", "Weekly summary email"],
+              ].map(([name, label]) => (
+                <label key={name} className="flex items-center gap-3 text-sm text-gray-700">
                   <input
                     type="checkbox"
-                    name="slackEnabled"
-                    checked={integrations.slackEnabled}
-                    onChange={handleIntegrationChange}
-                    className="sr-only peer"
+                    name={name}
+                    checked={Boolean(preferences[name])}
+                    onChange={updatePreference}
+                    className="h-4 w-4 rounded border-gray-300 text-[#137fec] focus:ring-[#137fec]"
                   />
-                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                  {label}
                 </label>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  SMTP Server Address
-                </label>
-                <input
-                  type="text"
-                  name="emailSmtp"
-                  value={integrations.emailSmtp}
-                  onChange={handleIntegrationChange}
-                  placeholder="e.g. smtp.gmail.com"
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Attendance App API Key
-                </label>
-                <input
-                  type="password"
-                  name="attendanceApiKey"
-                  value={integrations.attendanceApiKey}
-                  onChange={handleIntegrationChange}
-                  placeholder="Enter token for module 8"
-                  className="w-full h-10 px-3 rounded-lg border border-gray-300 bg-white text-sm outline-none focus:ring-1 focus:ring-blue-500 transition-shadow"
-                />
-              </div>
+              ))}
             </div>
-          </section>
-
-          {/* Maintenance Mode Section */}
-          <section>
-            <div className="bg-red-50 border border-red-200 rounded-xl p-6 flex items-start justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-red-700 flex items-center gap-2">
-                  <i className="fa-solid fa-triangle-exclamation"></i>
-                  Maintenance Mode
-                </h3>
-                <p className="text-sm text-red-600 mt-1 max-w-lg">
-                  Enabling maintenance mode will temporarily disable access for
-                  all non-admin users. Use this only when performing critical
-                  system updates.
-                </p>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer mt-1">
-                <input
-                  type="checkbox"
-                  checked={maintenanceMode}
-                  onChange={(e) => setMaintenanceMode(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-red-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-red-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-red-600"></div>
-              </label>
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={handleSavePreferences}
+                disabled={isSavingPreferences}
+                className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50 flex items-center gap-2"
+              >
+                <i
+                  className={`fa-solid ${isSavingPreferences ? "fa-spinner fa-spin" : "fa-floppy-disk"}`}
+                ></i>
+                Save My Preferences
+              </button>
             </div>
-          </section>
+          </Section>
         </div>
       </div>
     </div>

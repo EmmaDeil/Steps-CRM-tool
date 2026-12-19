@@ -499,7 +499,7 @@ async function sendSignatureRequestEmail(documentData, recipientEmail, recipient
       const SystemSettings = require('../models/SystemSettings');
       const settings = await SystemSettings.findOne();
       if (settings) {
-        companyName = settings.companyName || 'Acme Corp';
+        companyName = settings.companyName || '';
         companyLogo = settings.logoUrl || '';
         primaryColor = settings.primaryColor || '#137fec';
       }

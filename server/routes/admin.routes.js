@@ -543,21 +543,92 @@ router.get('/system-settings', async (req, res) => {
 // PATCH /api/admin/system-settings
 // Update system settings
 // ============================================================
+const SUPPORTED_CURRENCIES = ['NGN', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'ZAR', 'GHS', 'KES', 'INR', 'CNY'];
+const SUPPORTED_DATE_FORMATS = ['MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD'];
+
+const isValidTimezone = (value) => {
+    try {
+        new Intl.DateTimeFormat('en-US', { timeZone: value });
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+const isHttpUrl = (value) => {
+    try {
+        const url = new URL(value);
+        return url.protocol === 'https:' || url.protocol === 'http:';
+    } catch {
+        return false;
+    }
+};
+
+// Validates and normalises the organisation-wide settings an admin may change.
+// Anything not listed here (API keys, usage timestamps, legacy fields) is ignored.
+const buildSystemSettingsUpdate = (body = {}) => {
+    const update = {};
+    const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
+
+    if (has('companyName')) {
+        const value = String(body.companyName ?? '').trim();
+        if (value.length > 120) return { error: 'Company name must be 120 characters or fewer.' };
+        update.companyName = value;
+    }
+    if (has('contactEmail')) {
+        const value = String(body.contactEmail ?? '').trim().toLowerCase();
+        if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return { error: 'Enter a valid contact email address.' };
+        update.contactEmail = value;
+    }
+    if (has('timezone')) {
+        const value = String(body.timezone ?? '').trim();
+        if (!value || !isValidTimezone(value)) return { error: 'Select a valid default timezone.' };
+        update.timezone = value;
+    }
+    if (has('dateFormat')) {
+        if (!SUPPORTED_DATE_FORMATS.includes(body.dateFormat)) return { error: 'Select a supported date format.' };
+        update.dateFormat = body.dateFormat;
+    }
+    if (has('currency')) {
+        if (!SUPPORTED_CURRENCIES.includes(body.currency)) return { error: 'Select a supported currency.' };
+        update.currency = body.currency;
+    }
+    if (has('primaryColor')) {
+        const value = String(body.primaryColor ?? '').trim();
+        if (!/^#[0-9a-fA-F]{6}$/.test(value)) return { error: 'Enter the brand color as a 6-digit hex value, for example #137FEC.' };
+        update.primaryColor = value;
+    }
+    if (has('logoUrl')) {
+        const value = String(body.logoUrl ?? '').trim();
+        if (value && (value.length > 2048 || !isHttpUrl(value))) return { error: 'Enter a valid http(s) logo URL.' };
+        update.logoUrl = value;
+    }
+    if (has('maintenanceMode')) {
+        if (typeof body.maintenanceMode !== 'boolean') return { error: 'Maintenance mode must be on or off.' };
+        update.maintenanceMode = body.maintenanceMode;
+    }
+    if (has('attendanceSchedule')) {
+        const error = validateSchedule(body.attendanceSchedule);
+        if (error) return { error };
+        update.attendanceSchedule = body.attendanceSchedule;
+    }
+    return { update };
+};
+
 router.patch('/system-settings', async (req, res) => {
     try {
-        if (Object.prototype.hasOwnProperty.call(req.body, 'attendanceSchedule')) {
-            const error = validateSchedule(req.body.attendanceSchedule);
-            if (error) return res.status(400).json({ message: error });
-        }
+        const { update, error } = buildSystemSettingsUpdate(req.body);
+        if (error) return res.status(400).json({ message: error });
+
         let settings = await SystemSettings.findOne();
         if (!settings) {
-            settings = new SystemSettings(req.body);
+            settings = new SystemSettings(update);
         } else {
-            Object.assign(settings, req.body);
+            settings.set(update);
         }
         await settings.save();
-        
-        // Audit log for setting update
+
+        // Audit log for setting update (field names only; values may be sensitive)
         await AuditLog.create({
             actor: {
                 userId: req.user._id.toString(),
@@ -569,7 +640,7 @@ router.patch('/system-settings', async (req, res) => {
             actionColor: 'orange',
             ipAddress: req.ip || req.connection?.remoteAddress || '127.0.0.1',
             userAgent: req.headers['user-agent'],
-            description: `System settings updated by ${req.user.email}`,
+            description: `System settings updated by ${req.user.email}: ${Object.keys(update).join(', ') || 'no changes'}`,
             status: 'Success',
         });
 

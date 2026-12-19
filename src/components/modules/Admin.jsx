@@ -63,6 +63,16 @@ const formatUptime = (seconds) => {
   return [days && `${days}d`, hours && `${hours}h`, `${minutes}m`].filter(Boolean).join(" ");
 };
 
+const formatDuration = (totalSeconds) => {
+  const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  if (seconds < 60) return `${seconds}s`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainingSeconds = seconds % 60;
+  if (hours) return `${hours}h ${minutes}m`;
+  return remainingSeconds ? `${minutes}m ${remainingSeconds}s` : `${minutes}m`;
+};
+
 const Admin = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -72,8 +82,7 @@ const Admin = () => {
     usersGrowth: 0,
     pendingApprovals: 0,
     totalRequests: 0,
-    totalRevenue: 0,
-    revenueGrowth: null,
+    downtime: null,
     systemLoad: null,
     loadTrend: "Sampling",
     uptime: 0,
@@ -277,13 +286,12 @@ const Admin = () => {
     setStatsLoading(true);
     try {
       // Fetch all data for dashboard
-      const [advanceRes, refundRes, retirementRes, usersRes, salesStatsRes] =
+      const [advanceRes, refundRes, retirementRes, usersRes] =
         await Promise.all([
           apiService.get("/api/advance-requests"),
           apiService.get("/api/refund-requests"),
           apiService.get("/api/retirement-breakdown"),
           apiService.get("/api/users"),
-          apiService.get("/api/sales/stats"),
         ]);
 
       const asArray = (response) => Array.isArray(response)
@@ -302,7 +310,6 @@ const Admin = () => {
         (u) => u.status === "Pending",
       ).length;
       const isApprovalPending = (item) => ["pending", "awaiting"].includes(String(item?.status || "").toLowerCase());
-      const salesStats = salesStatsRes?.stats || salesStatsRes?.data?.stats || {};
 
       const pendingApprovals = advanceRequests.filter(isApprovalPending).length
         + refundRequests.filter(isApprovalPending).length
@@ -313,10 +320,7 @@ const Admin = () => {
         usersGrowth: null,
         pendingApprovals,
         totalRequests: advanceRequests.length + refundRequests.length,
-        totalRevenue: Number(salesStats.totalRevenue) || 0,
-        revenueGrowth: Number.isFinite(salesStats.revenueGrowthPercent)
-          ? salesStats.revenueGrowthPercent
-          : null,
+        downtime: null,
         systemLoad: null,
         loadTrend: "Sampling",
         uptime: 0,
@@ -379,6 +383,7 @@ const Admin = () => {
           systemLoad: Number.isFinite(response.data.systemLoad) ? response.data.systemLoad : null,
           loadTrend: response.data.loadTrend || "Sampling",
           uptime: Number(response.data.uptime) || 0,
+          downtime: response.data.downtime || null,
         }));
       }
     } catch (error) {
@@ -2307,27 +2312,33 @@ const Admin = () => {
                 </p>
               </div>
 
-              {/* Total Revenue */}
+              {/* Average Server Downtime (24h) */}
               <div className="bg-white rounded-lg p-6 border border-gray-200">
                 <div className="flex items-center justify-between mb-4">
                   <div>
                     <p className="text-sm font-medium text-gray-600 mb-1">
-                      Total Revenue
+                      Avg. Server Downtime (24h)
                     </p>
                     <p className="text-3xl font-bold text-[#111418]">
-                      {systemStats.totalRevenue >= 1000
-                        ? `$${(systemStats.totalRevenue / 1000).toFixed(1)}k`
-                        : `$${systemStats.totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      {!systemStats.downtime?.available
+                        ? "—"
+                        : systemStats.downtime.outageCount === 0
+                          ? "None"
+                          : formatDuration(systemStats.downtime.averageDowntimeSeconds)}
                     </p>
                   </div>
-                  <div className="w-14 h-14 bg-green-100 rounded-lg flex items-center justify-center">
-                    <i className="fa-solid fa-chart-line text-green-600 text-2xl"></i>
+                  <div className={`w-14 h-14 rounded-lg flex items-center justify-center ${systemStats.downtime?.available && systemStats.downtime.outageCount > 0 ? "bg-amber-100" : "bg-green-100"}`}>
+                    <i className={`fa-solid fa-server text-2xl ${systemStats.downtime?.available && systemStats.downtime.outageCount > 0 ? "text-amber-600" : "text-green-600"}`}></i>
                   </div>
                 </div>
-                <p className={`text-sm font-semibold ${systemStats.revenueGrowth === null ? "text-gray-500" : systemStats.revenueGrowth >= 0 ? "text-green-600" : "text-red-600"}`}>
-                  {systemStats.revenueGrowth === null
-                    ? "No prior 30-day sales to compare"
-                    : <><i className={`fa-solid ${systemStats.revenueGrowth >= 0 ? "fa-arrow-up" : "fa-arrow-down"} mr-1`}></i>{Math.abs(systemStats.revenueGrowth)}% vs previous 30 days</>}
+                <p className="text-sm font-semibold text-gray-600">
+                  {!systemStats.downtime?.available
+                    ? systemStats.downtime?.reason === "serverless"
+                      ? "Not tracked on serverless hosting"
+                      : "Collecting uptime data"
+                    : systemStats.downtime.outageCount === 0
+                      ? `${systemStats.downtime.availabilityPercent}% availability`
+                      : `${systemStats.downtime.outageCount} ${systemStats.downtime.outageCount === 1 ? "outage" : "outages"} · ${formatDuration(systemStats.downtime.totalDowntimeSeconds)} total · ${systemStats.downtime.availabilityPercent}% availability`}
                 </p>
               </div>
 

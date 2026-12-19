@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Breadcrumb from "../Breadcrumb";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
@@ -159,6 +159,7 @@ const HRM = ({ moduleName = "HRM" }) => {
   const [jobLocations, setJobLocations] = useState([]);
   const [jobTitleOptions, setJobTitleOptions] = useState([]);
   const [jobTitlesLoading, setJobTitlesLoading] = useState(false);
+  const [jobTitlesError, setJobTitlesError] = useState("");
   const [createdJobLink, setCreatedJobLink] = useState("");
   const [selectedRecruitment, setSelectedRecruitment] = useState(null);
   const [jobApplications, setJobApplications] = useState([]);
@@ -170,13 +171,72 @@ const HRM = ({ moduleName = "HRM" }) => {
       .catch(() => setJobLocations([]));
   }, []);
 
-  useEffect(() => {
+  const loadJobTitles = useCallback(async () => {
     setJobTitlesLoading(true);
-    apiService.get("/api/job-titles")
-      .then((response) => setJobTitleOptions(Array.isArray(response?.jobTitles) ? response.jobTitles : []))
-      .catch(() => setJobTitleOptions([]))
-      .finally(() => setJobTitlesLoading(false));
+    setJobTitlesError("");
+    try {
+      const response = await apiService.get("/api/job-titles");
+      setJobTitleOptions(Array.isArray(response?.jobTitles) ? response.jobTitles : []);
+    } catch (error) {
+      setJobTitleOptions([]);
+      setJobTitlesError(
+        error.serverData?.message || "Could not load job titles. Try again.",
+      );
+    } finally {
+      setJobTitlesLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadJobTitles();
+  }, [loadJobTitles]);
+
+  const [reportingLine, setReportingLine] = useState({
+    loading: false,
+    holderName: "",
+    departmentHead: "",
+    resolved: false,
+  });
+
+  const selectedJobTitle = jobForm.title;
+  const selectedJobDepartment = jobForm.department;
+
+  useEffect(() => {
+    const title = selectedJobTitle;
+    const department = selectedJobDepartment;
+    if (!showCreateJobModal || !title || !department) {
+      setReportingLine({ loading: false, holderName: "", departmentHead: "", resolved: false });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setReportingLine((current) => ({ ...current, loading: true }));
+    apiService
+      .get(`/api/hr/reporting-line?${new URLSearchParams({ department, jobTitle: title })}`)
+      .then((response) => {
+        if (cancelled) return;
+        const data = response?.data || {};
+        setJobForm((current) =>
+          current.title === title && current.department === department
+            ? { ...current, reportsTo: data.reportsTo || "" }
+            : current,
+        );
+        setReportingLine({
+          loading: false,
+          holderName: data.holderName || "",
+          departmentHead: data.departmentHead || "",
+          resolved: true,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setReportingLine({ loading: false, holderName: "", departmentHead: "", resolved: false });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedJobTitle, selectedJobDepartment, showCreateJobModal]);
 
   const loadJobApplications = async (requisition) => {
     setSelectedRecruitment(requisition);
@@ -352,7 +412,7 @@ const HRM = ({ moduleName = "HRM" }) => {
     }
   };
 
-  const fetchAll = async () => {
+  const fetchAll = async (employeePageToLoad = employeePage) => {
     if (fetchAllInFlightRef.current) {
       return;
     }
@@ -371,7 +431,7 @@ const HRM = ({ moduleName = "HRM" }) => {
         apiService.get("/api/hr/leave-allocations"),
       ]);
 
-      const employeesLoaded = await fetchEmployees(employeePage);
+      const employeesLoaded = await fetchEmployees(employeePageToLoad);
 
       const [reqRes, anaRes, leaveRes, perfRes, trainRes, payRes, allocRes] =
         await dashboardPromise;
@@ -2018,9 +2078,11 @@ const HRM = ({ moduleName = "HRM" }) => {
                   {/* Content */}
                   <div className="modal-content flex-1 overflow-y-auto p-6 md:p-8 space-y-6">
                     <form
+                      id="add-employee-form"
                       className="space-y-6"
                       onSubmit={async (e) => {
                         e.preventDefault();
+                        if (employeeFormLoading) return;
                         setEmployeeFormLoading(true);
                         try {
                           const fullName =
@@ -2028,8 +2090,10 @@ const HRM = ({ moduleName = "HRM" }) => {
                           const response = await apiService.post(
                             "/api/hr/employees",
                             {
+                              firstName: employeeForm.firstName.trim(),
+                              lastName: employeeForm.lastName.trim(),
                               name: fullName,
-                              email: employeeForm.email,
+                              email: employeeForm.email.trim(),
                               phone: employeeForm.phone,
                               cug: employeeForm.cug,
                               dateOfBirth: employeeForm.dateOfBirth,
@@ -2056,10 +2120,12 @@ const HRM = ({ moduleName = "HRM" }) => {
                           });
 
                           // Refresh employee list
-                          await fetchAll();
+                          setEmployeePage(1);
+                          await fetchAll(1);
                         } catch (error) {
                           console.error("Error adding employee:", error);
                           toast.error(
+                            error.serverData?.message ||
                             error.response?.data?.message ||
                             error.message ||
                             "Failed to add employee",
@@ -2238,7 +2304,9 @@ const HRM = ({ moduleName = "HRM" }) => {
                               <option value="">
                                 {jobTitlesLoading
                                   ? "Loading job titles..."
-                                  : jobTitleOptions.length === 0
+                                  : jobTitlesError
+                                    ? "Job titles unavailable"
+                                    : jobTitleOptions.length === 0
                                     ? "No job titles available"
                                     : "Select Job Title"}
                               </option>
@@ -2248,6 +2316,16 @@ const HRM = ({ moduleName = "HRM" }) => {
                                 </option>
                               ))}
                             </select>
+                            {jobTitlesError && (
+                              <button
+                                type="button"
+                                onClick={loadJobTitles}
+                                disabled={jobTitlesLoading}
+                                className="mt-2 self-start text-sm font-medium text-primary hover:underline disabled:opacity-50"
+                              >
+                                Retry loading job titles
+                              </button>
+                            )}
                           </label>
                           <label className="flex flex-col w-full">
                             <p className="text-slate-700 text-sm font-medium pb-2">
@@ -2281,13 +2359,9 @@ const HRM = ({ moduleName = "HRM" }) => {
                       Cancel
                     </button>
                     <button
-                      onClick={() => {
-                        const form = document.querySelector("form");
-                        form?.dispatchEvent(
-                          new Event("submit", { bubbles: true }),
-                        );
-                      }}
-                      disabled={employeeFormLoading}
+                      type="submit"
+                      form="add-employee-form"
+                      disabled={employeeFormLoading || jobTitlesLoading || jobTitleOptions.length === 0}
                       className="flex items-center justify-center px-6 py-3 rounded-lg text-sm font-medium bg-primary text-white shadow-md shadow-blue-500/20 hover:bg-blue-700 transition-all gap-2 disabled:opacity-50"
                     >
                       <i className="fa-solid fa-check text-lg"></i>
@@ -2394,7 +2468,7 @@ const HRM = ({ moduleName = "HRM" }) => {
                             required
                             value={jobForm.title}
                             onChange={(e) =>
-                              setJobForm({ ...jobForm, title: e.target.value })
+                              setJobForm({ ...jobForm, title: e.target.value, reportsTo: "" })
                             }
                             className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all cursor-pointer"
                           >
@@ -2413,6 +2487,7 @@ const HRM = ({ moduleName = "HRM" }) => {
                               setJobForm({
                                 ...jobForm,
                                 department: e.target.value,
+                                reportsTo: "",
                               })
                             }
                             className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 appearance-none focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all cursor-pointer"
@@ -2476,7 +2551,34 @@ const HRM = ({ moduleName = "HRM" }) => {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                         <label className="flex flex-col w-full">
                           <p className="text-slate-700 text-sm font-medium pb-2">Reports to</p>
-                          <input type="text" maxLength={160} placeholder="e.g. Head of Operations" value={jobForm.reportsTo} onChange={(e) => setJobForm({ ...jobForm, reportsTo: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4" />
+                          <select
+                            value={jobForm.reportsTo}
+                            disabled={!jobForm.title || !jobForm.department || reportingLine.loading}
+                            onChange={(e) => setJobForm({ ...jobForm, reportsTo: e.target.value })}
+                            className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                          >
+                            <option value="">
+                              {!jobForm.title || !jobForm.department
+                                ? "Select job title and department first"
+                                : reportingLine.loading
+                                  ? "Resolving reporting line..."
+                                  : "No reporting position"}
+                            </option>
+                            {jobTitleOptions
+                              .filter((title) => title !== jobForm.title)
+                              .map((title) => (
+                                <option key={title} value={title}>{title}</option>
+                              ))}
+                          </select>
+                          {reportingLine.resolved && !reportingLine.loading && (
+                            <span className="mt-1 text-xs text-slate-500">
+                              {jobForm.reportsTo
+                                ? reportingLine.holderName
+                                  ? `Set from the job title hierarchy. Current ${jobForm.reportsTo} in ${jobForm.department}: ${reportingLine.holderName}.`
+                                  : `Set from the job title hierarchy. No active ${jobForm.reportsTo} is assigned in ${jobForm.department} yet.`
+                                : "No reporting line is defined for this title. Set one in Admin → User Management → Job Titles, or choose a position here."}
+                            </span>
+                          )}
                         </label>
                         <label className="flex flex-col w-full">
                           <p className="text-slate-700 text-sm font-medium pb-2">Work arrangement</p>
