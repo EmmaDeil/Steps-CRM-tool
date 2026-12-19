@@ -2,7 +2,7 @@ import { useConnectivity } from '../hooks/useConnectivity';
 import { checkNow } from '../services/connectivity';
 
 const MESSAGES = {
-  offline: 'You are offline. Some features may be unavailable until your connection is restored.',
+  offline: 'You are offline. Features will be unavailable until your connection is restored.',
   unreachable: 'Cannot reach the server. Please check your connection and retry.',
 };
 

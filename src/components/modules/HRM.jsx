@@ -45,7 +45,7 @@ const StatCard = ({ label, icon, value, trend, trendType }) => (
   </div>
 );
 
-const HRM = () => {
+const HRM = ({ moduleName = "HRM" }) => {
   const { user } = useAuth();
   const {
     departments,
@@ -1080,7 +1080,7 @@ const HRM = () => {
               items={[
                 { label: "Home", href: "/home", icon: "fa-house" },
                 {
-                  label: "Dashboard",
+                  label: moduleName,
                   icon: "fa-user-tie",
                   onClick: () => setShowEmployeeDirectoryPage(false),
                 },
@@ -1122,7 +1122,7 @@ const HRM = () => {
               items={[
                 { label: "Home", href: "/home", icon: "fa-house" },
                 {
-                  label: "Dashboard",
+                  label: moduleName,
                   icon: "fa-user-tie",
                   onClick: () => setShowOrganogramPage(false),
                 },
@@ -1363,7 +1363,7 @@ const HRM = () => {
           <Breadcrumb
             items={[
               { label: "Home", href: "/home", icon: "fa-house" },
-              { label: "Dashboard", icon: "fa-user-tie" },
+              { label: moduleName, icon: "fa-user-tie" },
             ]}
           />
           <div className="p-2">
@@ -2223,10 +2223,9 @@ const HRM = () => {
                             <p className="text-slate-700 text-sm font-medium pb-2">
                               Job Title <span className="text-red-500">*</span>
                             </p>
-                            <input
-                              type="text"
-                              placeholder="e.g. Senior Product Designer"
+                            <select
                               required
+                              disabled={jobTitlesLoading || jobTitleOptions.length === 0}
                               value={employeeForm.jobTitle}
                               onChange={(e) =>
                                 setEmployeeForm({
@@ -2234,8 +2233,21 @@ const HRM = () => {
                                   jobTitle: e.target.value,
                                 })
                               }
-                              className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 placeholder:text-slate-400 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all"
-                            />
+                              className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                            >
+                              <option value="">
+                                {jobTitlesLoading
+                                  ? "Loading job titles..."
+                                  : jobTitleOptions.length === 0
+                                    ? "No job titles available"
+                                    : "Select Job Title"}
+                              </option>
+                              {jobTitleOptions.map((title) => (
+                                <option key={title} value={title}>
+                                  {title}
+                                </option>
+                              ))}
+                            </select>
                           </label>
                           <label className="flex flex-col w-full">
                             <p className="text-slate-700 text-sm font-medium pb-2">
