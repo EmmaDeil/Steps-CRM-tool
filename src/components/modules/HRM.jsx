@@ -919,14 +919,7 @@ const HRM = () => {
               </button>
             </>
           )}
-          {fullPage ? (
-            <button
-              onClick={() => setShowEmployeeDirectoryPage(false)}
-              className="text-primary text-sm font-bold hover:underline"
-            >
-              Back to Dashboard
-            </button>
-          ) : (
+          {!fullPage && (
             <button
               onClick={() => {
                 setSearch("");

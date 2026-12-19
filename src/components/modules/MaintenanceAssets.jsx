@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import Breadcrumb from "../Breadcrumb";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
+import { useDepartments } from "../../context/useDepartments";
 
 const CATEGORY_OPTIONS = [
   "HVAC",
@@ -262,6 +263,7 @@ const MaintenanceAssets = ({ onBack }) => {
 };
 
 const CreateAssetModal = ({ onClose, onSuccess }) => {
+  const { departments, loading: departmentsLoading } = useDepartments();
   const [formData, setFormData] = useState({
     name: "",
     category: "",
@@ -276,22 +278,94 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
     department: "",
     notes: "",
   });
+  const [attachments, setAttachments] = useState([]);
+  const [preventiveMaintenance, setPreventiveMaintenance] = useState({
+    frequency: "",
+    customIntervalDays: 30,
+  });
   const [submitting, setSubmitting] = useState(false);
+
+  const handleAttachmentChange = (event) => {
+    const files = Array.from(event.target.files || []);
+    if (!files.length) return;
+
+    const oversized = files.find((file) => file.size > 5 * 1024 * 1024);
+    if (oversized) {
+      toast.error(`${oversized.name} exceeds the 5 MB limit`);
+      event.target.value = "";
+      return;
+    }
+
+    setAttachments((current) => {
+      const combined = [...current, ...files];
+      if (combined.length > 5) {
+        toast.error("Maximum 5 documents can be uploaded");
+        return combined.slice(0, 5);
+      }
+      if (combined.reduce((total, file) => total + file.size, 0) > 7 * 1024 * 1024) {
+        toast.error("Total document size must be 7 MB or less");
+        return current;
+      }
+      return combined;
+    });
+    event.target.value = "";
+  };
+
+  const removeAttachment = (index) => {
+    setAttachments((current) => current.filter((_, attachmentIndex) => attachmentIndex !== index));
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!formData.name.trim() || !formData.category || !formData.location.building.trim() || !formData.purchaseDate || !formData.department || !preventiveMaintenance.frequency) {
+      toast.error("Complete the required asset information");
+      return;
+    }
+
+    if (preventiveMaintenance.frequency === "Custom" && Number(preventiveMaintenance.customIntervalDays) < 1) {
+      toast.error("Custom maintenance interval must be at least 1 day");
+      return;
+    }
+
     setSubmitting(true);
     try {
+      const encodedAttachments = await Promise.all(
+        attachments.map((file) => new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve({
+            filename: file.name,
+            name: file.name,
+            url: reader.result,
+            size: file.size,
+            type: file.type,
+          });
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        }))
+      );
+
       const payload = {
         ...formData,
+        name: formData.name.trim(),
         purchaseCost: formData.purchaseCost ? Number(formData.purchaseCost) : undefined,
+        department: formData.department || undefined,
+        attachments: encodedAttachments,
+        preventiveMaintenance: {
+          frequency: preventiveMaintenance.frequency,
+          customIntervalDays: preventiveMaintenance.frequency === "Custom"
+            ? Number(preventiveMaintenance.customIntervalDays)
+            : undefined,
+        },
       };
-      await apiService.post("/api/maintenance/assets", payload);
-      toast.success("Asset created successfully!");
+
+      const response = await apiService.post("/api/maintenance/assets", payload);
+      toast.success(response?.preventiveSchedule
+        ? "Asset and preventive maintenance schedule created"
+        : "Asset created successfully!");
       onSuccess();
     } catch (error) {
       console.error("Error creating asset:", error);
-      toast.error(error.serverData?.error || "Failed to create asset");
+      toast.error(error?.serverData?.error || error?.response?.data?.error || "Failed to create asset");
     } finally {
       setSubmitting(false);
     }
@@ -402,9 +476,12 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Purchase Date</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                Purchase Date <span className="text-red-500">*</span>
+              </label>
               <input
                 type="date"
+                required
                 value={formData.purchaseDate}
                 onChange={(e) => setFormData({ ...formData, purchaseDate: e.target.value })}
                 className="block w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -444,13 +521,28 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Department / Custodian Notes</label>
-            <input
-              type="text"
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">
+              Department <span className="text-red-500">*</span>
+            </label>
+            <select
+              required
               value={formData.department}
               onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-              className="block w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            />
+              disabled={departmentsLoading}
+              className="block w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100"
+            >
+              <option value="">
+                {departmentsLoading ? "Loading departments..." : "Select department"}
+              </option>
+              {departments.map((department) => (
+                <option key={department._id || department.name} value={department.name}>
+                  {department.name}
+                </option>
+              ))}
+            </select>
+            {!departmentsLoading && departments.length === 0 && (
+              <p className="mt-1 text-xs text-red-600">No departments are available from HRM.</p>
+            )}
           </div>
 
           <div>
@@ -461,6 +553,83 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
               onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
               className="block w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
+          </div>
+
+          <div className="border-t border-gray-200 pt-6">
+            <h4 className="text-lg font-semibold text-gray-900 mb-4">Asset Documents</h4>
+            <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-center transition hover:border-blue-400 hover:bg-blue-50">
+              <span className="mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-blue-100 text-blue-700">
+                <i className="fa-solid fa-cloud-arrow-up text-lg"></i>
+              </span>
+              <span className="text-sm font-semibold text-gray-700">Upload asset documents</span>
+              <span className="mt-1 text-xs text-gray-500">PDF, DOC, DOCX, JPG or PNG · Up to 5 MB each · Maximum 5 files</span>
+              <input
+                type="file"
+                accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                onChange={handleAttachmentChange}
+                className="sr-only"
+                multiple
+              />
+            </label>
+            <div className="mt-3">
+              {attachments.length > 0 && (
+                <ul className="list-disc list-inside space-y-1">
+                  {attachments.map((file, index) => (
+                    <li key={index} className="text-sm text-gray-700 flex items-center">
+                      <i className="fa-solid fa-file mr-2"></i>
+                      {file.name} ({(file.size / 1024 / 1024).toFixed(1)} MB)
+                      <button
+                        onClick={() => removeAttachment(index)}
+                        className="ml-2 text-red-600 hover:text-red-800"
+                        type="button"
+                      >
+                        <i className="fa-solid fa-trash"></i>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          <div className="border-t border-gray-200 pt-6">
+            <h4 className="text-lg font-semibold text-gray-900">Preventive maintenance</h4>
+            {/* <p className="mt-1 text-sm text-gray-600">A recurring maintenance schedule is created automatically. The purchase date anchors the first due date.</p> */}
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-gray-700">Frequency <span className="text-red-500">*</span></label>
+                <select
+                  required
+                  value={preventiveMaintenance.frequency}
+                  onChange={(e) => setPreventiveMaintenance({ ...preventiveMaintenance, frequency: e.target.value })}
+                  className="block w-full rounded-lg border border-gray-300 px-3 py-2.5 focus:border-transparent focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Select frequency</option>
+                  <option value="Weekly">Weekly</option>
+                  <option value="Monthly">Monthly</option>
+                  <option value="Quarterly">Quarterly</option>
+                  <option value="Semi-Annually">Every 6 months</option>
+                  <option value="Yearly">Yearly</option>
+                  <option value="Custom">Custom interval</option>
+                </select>
+              </div>
+              {preventiveMaintenance.frequency === "Custom" && (
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-gray-700">Repeat every (days) <span className="text-red-500">*</span></label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={preventiveMaintenance.customIntervalDays}
+                    onChange={(e) => setPreventiveMaintenance({ ...preventiveMaintenance, customIntervalDays: e.target.value })}
+                    className="block w-full rounded-lg border border-gray-300 px-3 py-2.5 focus:border-transparent focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              )}
+            </div>
+            {/* <p className="mt-3 rounded-lg bg-blue-50 p-3 text-xs leading-relaxed text-blue-800">
+              The selected department receives reminders 30, 21, 14 and 7 days before maintenance is due, daily for the final 6 days, and one overdue warning after 7 days if the maintenance ticket is still not completed.
+            </p> */}
           </div>
 
           <div className="flex gap-3 pt-4 border-t border-gray-200">

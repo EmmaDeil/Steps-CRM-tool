@@ -78,7 +78,7 @@ const Approval = () => {
     reason: "",
     approver: "",
     approverEmail: "",
-    currency: "USD",
+    currency: "NGN",
     purpose: "",
   });
   const [refundFormData, setRefundFormData] = useState({
@@ -460,7 +460,7 @@ const Approval = () => {
         reason: "",
         approver: "",
         approverEmail: "",
-        currency: "USD",
+        currency: "NGN",
         purpose: "",
       });
       toast.success("Request submitted successfully");
@@ -525,7 +525,7 @@ const Approval = () => {
         transactionDate: "",
         approver: "",
         approverEmail: "",
-        currency: "USD",
+        currency: "NGN",
       });
       toast.success("Refund request submitted successfully");
       fetchData(); // Refresh data
@@ -1197,6 +1197,7 @@ const Approval = () => {
                       }
                       required
                     >
+                      <option value="NGN">NGN</option>
                       <option value="USD">USD</option>
                       <option value="EUR">EUR</option>
                       <option value="GBP">GBP</option>

@@ -129,22 +129,87 @@ router.get("/:id/history", verifyToken, async (req, res) => {
 
 // Create new asset
 router.post("/", verifyToken, requireMaintenanceAction("canManageAssets"), async (req, res) => {
+  let assetId;
   try {
+    const {
+      preventiveMaintenance,
+      attachments,
+      ...assetFields
+    } = req.body;
+
     const assetData = {
-      ...req.body,
+      ...assetFields,
+      attachments: Array.isArray(attachments)
+        ? attachments.map((attachment) => ({
+            filename: String(attachment.filename || attachment.name || "document").slice(0, 255),
+            url: typeof attachment.url === "string" ? attachment.url : "",
+            uploadedAt: new Date(),
+          })).filter((attachment) => attachment.url)
+        : [],
       createdBy: req.user._id,
     };
 
     const asset = new Asset(assetData);
     await asset.save();
+    assetId = asset._id;
+
+    const frequency = String(preventiveMaintenance?.frequency || "");
+    const customIntervalDays = frequency === "Custom"
+      ? Number(preventiveMaintenance.customIntervalDays)
+      : undefined;
+    const startDate = asset.purchaseDate ? new Date(asset.purchaseDate) : null;
+
+    if (!startDate || Number.isNaN(startDate.getTime())) {
+      await Asset.findByIdAndDelete(asset._id);
+      return res.status(400).json({ error: "A valid purchase date is required to schedule preventive maintenance" });
+    }
+
+    if (!frequency || !["Weekly", "Monthly", "Quarterly", "Semi-Annually", "Yearly", "Custom"].includes(frequency)) {
+      await Asset.findByIdAndDelete(asset._id);
+      return res.status(400).json({ error: "Select a valid preventive maintenance frequency" });
+    }
+
+    if (frequency === "Custom" && (!Number.isInteger(customIntervalDays) || customIntervalDays < 1)) {
+      await Asset.findByIdAndDelete(asset._id);
+      return res.status(400).json({ error: "Custom preventive maintenance interval must be at least 1 day" });
+    }
+
+    if (!asset.department) {
+      await Asset.findByIdAndDelete(asset._id);
+      return res.status(400).json({ error: "Select a department to receive maintenance reminders" });
+    }
+
+    const preventiveSchedule = new PreventiveMaintenanceSchedule({
+      title: `Preventive maintenance - ${asset.name}`,
+      description: `Scheduled preventive maintenance for ${asset.name} (${asset.assetTag}).`,
+      asset: asset._id,
+      frequency,
+      customIntervalDays,
+      assignedTeam: asset.department,
+      startDate,
+      nextDueDate: PreventiveMaintenanceSchedule.computeNextDueDate(startDate, frequency, customIntervalDays),
+      leadTimeDays: 30,
+      autoGenerateTicket: true,
+      isActive: true,
+      createdBy: req.user._id,
+    });
+    await preventiveSchedule.save();
+    assetId = null;
+
     await asset.populate("custodian", "firstName lastName email");
 
     res.status(201).json({
-      message: "Asset created successfully",
+      message: "Asset and preventive maintenance schedule created successfully",
       asset,
+      preventiveSchedule,
     });
   } catch (error) {
     console.error("Error creating asset:", error);
+    if (assetId) await Asset.findByIdAndDelete(assetId).catch(() => {});
+    if (error?.name === "ValidationError") {
+      const details = Object.values(error.errors || {}).map((entry) => entry.message).join(", ");
+      return res.status(400).json({ error: details || "Invalid asset or maintenance data" });
+    }
     res.status(500).json({ error: "Failed to create asset" });
   }
 });

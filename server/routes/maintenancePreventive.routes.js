@@ -47,12 +47,6 @@ const generateTicketForSchedule = async (schedule, userId) => {
     generatedAt: new Date(),
     cycleDueDate: schedule.nextDueDate,
   });
-  schedule.lastCompletedDate = schedule.nextDueDate;
-  schedule.nextDueDate = PreventiveMaintenanceSchedule.computeNextDueDate(
-    schedule.nextDueDate,
-    schedule.frequency,
-    schedule.customIntervalDays
-  );
   await schedule.save();
 
   await NotificationModel.create({

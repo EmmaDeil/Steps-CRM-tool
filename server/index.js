@@ -42,6 +42,8 @@ const BudgetCategoryModel = require('./models/BudgetCategory');
 const InventoryItemModel = require('./models/InventoryItem');
 const NotificationModel = require('./models/Notification');
 const PreventiveMaintenanceScheduleModel = require('./models/PreventiveMaintenanceSchedule');
+const MaintenanceTicketModel = require('./models/MaintenanceTicket');
+const AssetModel = require('./models/Asset');
 const { generateTicketForSchedule } = require('./routes/maintenancePreventive.routes');
 const { validatePassword } = require('./utils/passwordValidator');
 const { auditRequestContext, getClientIP } = require('./utils/auditContext');
@@ -133,7 +135,7 @@ const DEFAULT_JOB_TITLES = [
 ];
 const VendorModel = require('./models/Vendor');
 const approvalRuleRoutes = require('./routes/approvalRule.routes');
-const { sendApprovalEmail, sendPOReviewEmail, sendPasswordResetEmail, sendTemporaryPasswordEmail, sendSecurityAlertEmail, sendNotificationRuleEmail, sendEmailOTP, sendInventoryExpiryAlertEmail, sendWelcomeVerificationEmail, sendLeaveRelieverEmail } = require('./utils/emailService');
+const { sendApprovalEmail, sendPOReviewEmail, sendPasswordResetEmail, sendTemporaryPasswordEmail, sendSecurityAlertEmail, sendNotificationRuleEmail, sendEmailOTP, sendInventoryExpiryAlertEmail, sendWelcomeVerificationEmail, sendLeaveRelieverEmail, transporter } = require('./utils/emailService');
 const { sendSMSOTP } = require('./utils/smsService');
 const { buildApprovalChain } = require('./utils/approvalRuleHelper');
 const { Server } = require('socket.io');
@@ -8152,6 +8154,14 @@ async function start() {
   // SYSTEM ADMIN ENDPOINTS
   // =====================================================
 
+  const systemCpuCoreCount = Math.max(1, require('os').cpus().length);
+  let previousSystemCpuSample = {
+    usage: process.cpuUsage(),
+    capturedAt: process.hrtime.bigint(),
+    load: null,
+    hasBaseline: false,
+  };
+
   // Get system statistics
   app.get('/api/admin/system-stats', authMiddleware, requireRole('Admin', 'Security Admin'), async (req, res) => {
     try {
@@ -8160,22 +8170,28 @@ async function start() {
         EmployeeModel.countDocuments()
       ]);
 
-      // Calculate system load based on recent activity
-      const recentActivity = await AuditLogModel.countDocuments({
-        timestamp: { $gte: new Date(Date.now() - 60 * 60 * 1000) } // Last hour
-      });
-
-      // System load as percentage (scale based on activity)
-      const systemLoad = Math.min(Math.round((recentActivity / 100) * 100), 100);
-
-      // Calculate uptime (mock for now - would need actual server start time)
-      const uptime = 99.9;
+      const capturedAt = process.hrtime.bigint();
+      const elapsedMicroseconds = Number(capturedAt - previousSystemCpuSample.capturedAt) / 1000;
+      const cpuUsage = process.cpuUsage(previousSystemCpuSample.usage);
+      const cpuLoad = previousSystemCpuSample.hasBaseline && elapsedMicroseconds > 0
+        ? Math.min(100, Math.max(0, ((cpuUsage.user + cpuUsage.system) / (elapsedMicroseconds * systemCpuCoreCount)) * 100))
+        : null;
+      const systemLoad = Number.isFinite(cpuLoad) ? Math.round(cpuLoad * 10) / 10 : null;
+      const loadTrend = systemLoad === null || previousSystemCpuSample.load === null
+        ? 'Sampling'
+        : systemLoad > previousSystemCpuSample.load + 1
+          ? 'Rising'
+          : systemLoad < previousSystemCpuSample.load - 1
+            ? 'Falling'
+            : 'Stable';
+      previousSystemCpuSample = { usage: process.cpuUsage(), capturedAt, load: systemLoad, hasBaseline: true };
+      const uptime = Math.floor(process.uptime());
 
       res.json({
         success: true,
         data: {
           systemLoad,
-          loadTrend: systemLoad > 80 ? 'high' : systemLoad > 50 ? 'moderate' : 'low',
+          loadTrend,
           uptime,
           totalUsers: users + employees,
           timestamp: new Date()
@@ -8528,30 +8544,132 @@ async function start() {
   const runPreventiveMaintenanceJob = async () => {
     try {
       const now = new Date();
-      const dueSchedules = await PreventiveMaintenanceScheduleModel.find({
-        isActive: true,
-        autoGenerateTicket: true,
-      });
+      const schedules = await PreventiveMaintenanceScheduleModel.find({ isActive: true });
 
       let generatedCount = 0;
-      for (const schedule of dueSchedules) {
-        const leadTimeMs = (schedule.leadTimeDays || 0) * 24 * 60 * 60 * 1000;
-        const triggerAt = new Date(schedule.nextDueDate.getTime() - leadTimeMs);
-        if (triggerAt > now) continue;
+      let reminderCount = 0;
+      const utcDay = (date) => Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+      const escapeHtml = (value) => String(value || '').replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      })[character]);
 
+      for (const schedule of schedules) {
         try {
-          await generateTicketForSchedule(schedule, schedule.createdBy);
-          generatedCount += 1;
+          const asset = await AssetModel.findById(schedule.asset)
+            .select('assetTag name location department isActive')
+            .lean();
+          if (!asset || asset.isActive === false) continue;
+          const dueDate = new Date(schedule.nextDueDate);
+          const cycleDueDate = dueDate.toISOString().slice(0, 10);
+          const daysUntilDue = Math.ceil((utcDay(dueDate) - utcDay(now)) / 86400000);
+
+          if (schedule.autoGenerateTicket) {
+            const triggerAt = new Date(dueDate.getTime() - (schedule.leadTimeDays || 0) * 86400000);
+            const existingCycleTicket = await MaintenanceTicketModel.findOne({
+              relatedPMSchedule: schedule._id,
+              dueDate,
+              status: { $nin: ['Completed', 'Cancelled'] },
+            }).select('_id');
+            if (triggerAt <= now && !existingCycleTicket) {
+              await generateTicketForSchedule(schedule, schedule.createdBy);
+              generatedCount += 1;
+            }
+          }
+
+          const reminderKey = daysUntilDue === 30 ? '30-days'
+            : daysUntilDue === 21 ? '21-days'
+              : daysUntilDue === 14 ? '14-days'
+                : daysUntilDue === 7 ? '7-days'
+                  : daysUntilDue >= 0 && daysUntilDue <= 6 ? `${daysUntilDue}-days`
+                    : daysUntilDue <= -7 ? 'overdue-7-days' : null;
+          if (!reminderKey || schedule.remindersSent?.some((reminder) =>
+            reminder.reminderKey === reminderKey &&
+            new Date(reminder.cycleDueDate).toISOString().slice(0, 10) === cycleDueDate
+          )) continue;
+
+          const overdue = daysUntilDue <= -7;
+          const timing = overdue
+            ? 'Preventive maintenance is 7 days overdue.'
+            : daysUntilDue === 0
+              ? 'Preventive maintenance is due today.'
+              : `Preventive maintenance will be due in ${daysUntilDue} day${daysUntilDue === 1 ? '' : 's'}.`;
+          const title = overdue ? `Overdue maintenance: ${asset.name}` : `Maintenance due soon: ${asset.name}`;
+          const message = overdue
+            ? `${asset.name} (${asset.assetTag}) at ${asset.location?.building || 'Unknown building'}, floor ${asset.location?.floor || 'N/A'} has not been marked complete and may be at risk of damage.`
+            : `${asset.name} (${asset.assetTag}) at ${asset.location?.building || 'Unknown building'}, floor ${asset.location?.floor || 'N/A'}: ${timing}`;
+
+          const team = schedule.assignedTeam || asset.department;
+          const [teamUsers, teamEmployees, completedTicket] = await Promise.all([
+            team ? UserModel.find({ department: team, status: 'Active' }).select('email') : [],
+            team ? EmployeeModel.find({ department: team, status: 'Active' }).select('email') : [],
+            overdue ? MaintenanceTicketModel.findOne({
+              relatedPMSchedule: schedule._id,
+              dueDate,
+              status: 'Completed',
+            }).select('_id') : null,
+          ]);
+          if (overdue && completedTicket) continue;
+
+          const recipients = [...new Set([...teamUsers, ...teamEmployees]
+            .map((person) => String(person.email || '').trim().toLowerCase())
+            .filter((email) => /^\S+@\S+\.\S+$/.test(email)))];
+          const html = `<div style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#1f2937"><h2 style="color:${overdue ? '#b91c1c' : '#1d4ed8'}">${escapeHtml(title)}</h2><p>${escapeHtml(timing)}</p><table style="border-collapse:collapse;width:100%"><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Asset</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(asset.name)}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Unique asset ID</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(asset.assetTag)}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Building</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(asset.location?.building || 'N/A')}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Floor</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(asset.location?.floor || 'N/A')}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Due date</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(dueDate.toLocaleDateString())}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Assigned department</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(team || 'Unassigned')}</td></tr></table>${overdue ? '<p style="color:#b91c1c;font-weight:bold">The asset may be at risk of damage. Please arrange maintenance and update the maintenance ticket.</p>' : ''}<p style="font-size:12px;color:#6b7280">Automated preventive maintenance reminder.</p></div>`;
+
+          const notificationSourceKey = `asset-pm-${schedule._id}-${cycleDueDate}-${reminderKey}`;
+          const existingNotification = await NotificationModel.findOne({
+            sourceKey: { $regex: `^${notificationSourceKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` },
+          }).select('_id');
+          if (!existingNotification) {
+            const notificationTargets = [...new Set(teamUsers.map((user) => String(user._id)))];
+            if (notificationTargets.length) {
+              await NotificationModel.insertMany(notificationTargets.map((targetUser) => ({
+                title,
+                message,
+                type: overdue ? 'error' : daysUntilDue <= 7 ? 'warning' : 'info',
+                category: 'maintenance',
+                source: 'preventive-maintenance-reminder',
+                sourceKey: `${notificationSourceKey}-${targetUser}`,
+                targetUser,
+                metadata: { assetId: asset._id, assetTag: asset.assetTag, scheduleId: schedule._id, dueDate },
+              })));
+            } else {
+              await NotificationModel.create({
+                title,
+                message,
+                type: overdue ? 'error' : daysUntilDue <= 7 ? 'warning' : 'info',
+                category: 'maintenance',
+                source: 'preventive-maintenance-reminder',
+                sourceKey: notificationSourceKey,
+                metadata: { assetId: asset._id, assetTag: asset.assetTag, scheduleId: schedule._id, dueDate },
+              });
+            }
+          }
+
+          if (!recipients.length) {
+            console.warn(`No active email recipients found for PM team "${team || 'Unassigned'}" (${asset.assetTag}); email reminder will retry.`);
+            continue;
+          }
+
+          if (process.env.NODE_ENV === 'production') {
+            await transporter.sendMail({
+              from: process.env.EMAIL_USER,
+              to: recipients.join(', '),
+              subject: title,
+              html,
+            });
+          } else {
+            console.log(`📧 Preventive maintenance reminder would be emailed to ${recipients.join(', ')}: ${asset.assetTag} (${reminderKey})`);
+          }
+
+          schedule.remindersSent.push({ cycleDueDate: dueDate, reminderKey, sentAt: now });
+          await schedule.save();
+          reminderCount += 1;
         } catch (err) {
-          console.error(`Error generating ticket for PM schedule ${schedule.scheduleNumber}:`, err);
+          console.error(`Error processing PM schedule ${schedule.scheduleNumber}:`, err);
         }
       }
 
-      if (generatedCount > 0) {
-        console.log(`🛠️ Preventive maintenance job: generated ${generatedCount} ticket(s)`);
-      } else {
-        console.log('🛠️ Preventive maintenance job: no schedules due');
-      }
+      console.log(`🛠️ Preventive maintenance job: generated ${generatedCount} ticket(s), sent ${reminderCount} reminder(s)`);
     } catch (error) {
       console.error('❌ Error running preventive maintenance job:', error);
     }
