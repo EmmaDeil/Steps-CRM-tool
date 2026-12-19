@@ -1,447 +1,193 @@
+import { useState } from "react";
 import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
+import apiService from "../../services/api";
 
-const VendorDetails = ({ vendor, onBack }) => {
-  const handleDeactivate = () => {
-    if (window.confirm("Are you sure you want to deactivate this vendor?")) {
-      toast("Deactivate vendor feature coming soon");
+const VendorDetails = ({ vendor, onBack, onEdit, onVendorUpdated }) => {
+  const [documents, setDocuments] = useState(vendor.documents || []);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [documentAction, setDocumentAction] = useState(null);
+  const vendorId = vendor._id || vendor.id;
+  const vendorName = String(vendor.companyName || vendor.name || "Vendor").trim();
+  const location = [vendor.address, [vendor.city, vendor.state, vendor.zipCode || vendor.zip].filter(Boolean).join(", ")]
+    .filter(Boolean)
+    .join("\n");
+
+  const initials = vendorName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
+  const statusStyles = {
+    Active: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+    Pending: "bg-amber-50 text-amber-700 ring-amber-600/20",
+    Inactive: "bg-slate-100 text-slate-600 ring-slate-500/20",
+  };
+
+  const handleStatusToggle = async () => {
+    const nextStatus = vendor.status === "Active" ? "Inactive" : "Active";
+    if (!window.confirm(`${nextStatus === "Inactive" ? "Deactivate" : "Activate"} ${vendorName}?`)) return;
+    try {
+      setIsUpdatingStatus(true);
+      const response = await apiService.put(`/api/vendors/${vendorId}`, { status: nextStatus });
+      const updatedVendor = response?.data || { ...vendor, status: nextStatus };
+      onVendorUpdated?.(updatedVendor);
+      toast.success(`${vendorName} ${nextStatus.toLowerCase()}`);
+    } catch (error) {
+      toast.error(error?.serverData?.error || "Could not update vendor status");
+    } finally {
+      setIsUpdatingStatus(false);
     }
   };
 
-  const handleContact = () => {
-    window.location.href = `mailto:${vendor.email}`;
+  const handleDocumentDownload = async (vendorDocument, index) => {
+    try {
+      setDocumentAction(`download-${index}`);
+      const response = await apiService.get(`/api/vendors/${vendorId}/documents/${index}`);
+      const payload = response?.data || response;
+      if (!payload?.data) throw new Error("Document data is unavailable");
+      const link = window.document.createElement("a");
+      link.href = payload.data;
+      link.download = payload.name || vendorDocument.name || `vendor-document-${index + 1}`;
+      link.rel = "noopener";
+      link.click();
+    } catch (error) {
+      toast.error(error?.serverData?.error || "Could not download document");
+    } finally {
+      setDocumentAction(null);
+    }
   };
 
-  const handleEdit = () => {
-    toast("Edit vendor feature coming soon");
+  const handleDocumentDelete = async (document, index) => {
+    if (!window.confirm(`Remove ${document.name || "this document"} from ${vendorName}?`)) return;
+    try {
+      setDocumentAction(`delete-${index}`);
+      await apiService.delete(`/api/vendors/${vendorId}/documents/${index}`);
+      setDocuments((current) => current.filter((_, itemIndex) => itemIndex !== index));
+      toast.success("Document removed");
+    } catch (error) {
+      toast.error(error?.serverData?.error || "Could not remove document");
+    } finally {
+      setDocumentAction(null);
+    }
   };
 
-  const getStatusBadge = (status) => {
-    const badges = {
-      Active: "bg-green-50 text-green-700 ring-green-600/20",
-      Pending: "bg-yellow-50 text-yellow-700 ring-yellow-600/20",
-      Inactive: "bg-slate-100 text-slate-700 ring-slate-600/20",
-    };
-    return badges[status] || badges.Inactive;
-  };
-
-  // Sample transaction data (should come from API)
-  const transactions = [
-    {
-      id: "INV-00921",
-      date: "Oct 24, 2023",
-      description: "Office Equipment Q4",
-      amount: 5200.0,
-      status: "Paid",
-    },
-    {
-      id: "INV-00854",
-      date: "Sep 15, 2023",
-      description: "Bulk Paper Supply",
-      amount: 1850.5,
-      status: "Paid",
-    },
-    {
-      id: "INV-00722",
-      date: "Aug 02, 2023",
-      description: "IT Peripherals",
-      amount: 12400.0,
-      status: "Paid",
-    },
-    {
-      id: "INV-01004",
-      date: "Nov 01, 2023",
-      description: "Q4 Services Retainer",
-      amount: 2000.0,
-      status: "Pending",
-    },
-  ];
-
-  // Sample contract data (should come from API)
-  const contracts = [
-    {
-      id: 1,
-      name: "Master Service Agreement 2023",
-      expiry: "Dec 31, 2024",
-      type: "pdf",
-      archived: false,
-    },
-    {
-      id: 2,
-      name: "Non-Disclosure Agreement",
-      effective: "Oct 10, 2021",
-      type: "pdf",
-      archived: false,
-    },
-    {
-      id: 3,
-      name: "Old Contract 2022 (Archived)",
-      status: "Expired",
-      type: "archived",
-      archived: true,
-    },
-  ];
+  const InfoItem = ({ label, value, icon, href }) => (
+    <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+      <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <i className={`fa-solid ${icon} text-slate-400`} aria-hidden="true"></i>{label}
+      </div>
+      {href && value ? (
+        <a className="break-words text-sm font-medium text-blue-700 hover:underline" href={href}>{value}</a>
+      ) : (
+        <p className="break-words whitespace-pre-line text-sm font-medium text-slate-900">{value || "Not provided"}</p>
+      )}
+    </div>
+  );
 
   return (
-    <div className="flex flex-col h-full bg-slate-50">
-      {/* Breadcrumbs */}
-      <Breadcrumb
-        items={[
-          { label: "Home", href: "/home", icon: "fa-house" },
-          { label: "Finance", icon: "fa-coins" },
-          { label: "Vendor Management", icon: "fa-users", onClick: onBack },
-          {
-            label: vendor.name || "Vendor Details",
-            icon: "fa-building",
-          },
-        ]}
-      />
+    <div className="flex min-h-full flex-col bg-slate-50">
+      <Breadcrumb items={[
+        { label: "Home", href: "/home", icon: "fa-house" },
+        { label: "Finance", icon: "fa-coins" },
+        { label: "Vendor Management", icon: "fa-users", onClick: onBack },
+        { label: vendorName, icon: "fa-building" },
+      ]} />
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-auto">
-        <div className="w-full px-2 py-8">
-          {/* Page Header */}
-          <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 pb-6 border-b border-slate-200 mb-6">
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-3">
-                <h1 className="text-slate-900 text-3xl md:text-4xl font-black leading-tight tracking-tight">
-                  {vendor.name}
-                </h1>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ring-1 ring-inset ${getStatusBadge(
-                    vendor.status,
-                  )}`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-current"></span>
-                  {vendor.status}
-                </span>
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <button onClick={onBack} className="mb-4 inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-blue-700">
+          <i className="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to vendors
+        </button>
+
+        <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="h-2 bg-gradient-to-r from-blue-700 via-indigo-600 to-cyan-500" />
+          <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-7">
+            <div className="flex min-w-0 items-center gap-4">
+              <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-xl font-bold text-blue-700 ring-1 ring-blue-100">{initials || "V"}</div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h1 className="truncate text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{vendorName}</h1>
+                  <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ${statusStyles[vendor.status] || statusStyles.Inactive}`}>
+                    <span className="size-1.5 rounded-full bg-current" />{vendor.status || "Inactive"}
+                  </span>
+                </div>
+                <p className="mt-1 text-sm text-slate-500">Vendor ID <span className="font-mono font-semibold text-slate-700">{vendor.vendorId || "Not assigned"}</span>
+                  {vendor.createdAt && <> <span className="mx-1">·</span> Added {new Date(vendor.createdAt).toLocaleDateString()}</>}
+                </p>
               </div>
-              <p className="text-slate-500 text-base font-normal">
-                Vendor ID:{" "}
-                <span className="font-mono text-slate-900">
-                  {vendor._id || "#VEN-0000"}
-                </span>{" "}
-                • Since{" "}
-                {vendor.createdAt
-                  ? new Date(vendor.createdAt).toLocaleDateString("en-US", {
-                      month: "short",
-                      year: "numeric",
-                    })
-                  : "N/A"}
-              </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                onClick={handleDeactivate}
-                className="flex items-center justify-center rounded-lg h-10 px-4 bg-white border border-slate-200 text-red-600 gap-2 text-sm font-bold hover:bg-red-50 transition-colors"
-              >
-                <i className="fa-solid fa-ban text-sm"></i>
-                <span className="hidden sm:inline">Deactivate</span>
+            <div className="flex flex-wrap gap-2">
+              {vendor.email && <a href={`mailto:${vendor.email}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"><i className="fa-regular fa-envelope" /> Email</a>}
+              {vendor.phone && <a href={`tel:${vendor.phone}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"><i className="fa-solid fa-phone" /> Call</a>}
+              <button onClick={handleStatusToggle} disabled={isUpdatingStatus} className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+                <i className={`fa-solid ${isUpdatingStatus ? "fa-spinner fa-spin" : vendor.status === "Active" ? "fa-ban" : "fa-circle-check"}`} />{vendor.status === "Active" ? "Deactivate" : "Activate"}
               </button>
-              <button
-                onClick={handleContact}
-                className="flex items-center justify-center rounded-lg h-10 px-4 bg-white border border-slate-200 text-slate-900 gap-2 text-sm font-bold hover:bg-slate-50 transition-colors"
-              >
-                <i className="fa-solid fa-envelope text-sm"></i>
-                <span>Contact</span>
-              </button>
-              <button
-                onClick={handleEdit}
-                className="flex items-center justify-center rounded-lg h-10 px-6 bg-primary text-white gap-2 text-sm font-bold shadow-sm hover:bg-blue-600 transition-colors"
-              >
-                <i className="fa-solid fa-pen text-sm"></i>
-                <span>Edit Details</span>
-              </button>
+              <button onClick={onEdit} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800"><i className="fa-solid fa-pen" /> Edit vendor</button>
             </div>
           </div>
+        </section>
 
-          {/* Dashboard Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Left Column (General Info + Transactions) */}
-            <div className="lg:col-span-2 flex flex-col gap-6">
-              {/* General Information Card */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <i className="fa-solid fa-building text-primary"></i>
-                    General Information
-                  </h3>
-                </div>
-                <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-y-6 gap-x-8">
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                      Headquarters
-                    </span>
-                    <span className="text-slate-900 text-base font-medium flex items-start gap-2">
-                      {vendor.address || "123 Business St, Suite 400"}
-                      <br />
-                      {vendor.city || "City"}, {vendor.state || "ST"}{" "}
-                      {vendor.zip || "00000"}
-                    </span>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                      Main Contact
-                    </span>
-                    <div className="flex items-center gap-3 mt-1">
-                      <div className="size-10 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 font-semibold">
-                        {vendor.contactName
-                          ?.split(" ")
-                          .map((n) => n[0])
-                          .join("")
-                          .toUpperCase() || "N/A"}
-                      </div>
-                      <div>
-                        <p className="text-slate-900 text-sm font-bold">
-                          {vendor.contactName || "N/A"}
-                        </p>
-                        <p className="text-slate-500 text-xs">
-                          {vendor.contactTitle || "Contact Person"}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                      Phone Number
-                    </span>
-                    <a
-                      className="text-slate-900 text-base font-medium hover:text-primary transition-colors"
-                      href={`tel:${vendor.phone}`}
-                    >
-                      {vendor.phone || "N/A"}
-                    </a>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                      Email Address
-                    </span>
-                    <a
-                      className="text-slate-900 text-base font-medium hover:text-primary transition-colors"
-                      href={`mailto:${vendor.email}`}
-                    >
-                      {vendor.email || "N/A"}
-                    </a>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                      Website
-                    </span>
-                    <a
-                      className="text-primary text-base font-medium hover:underline flex items-center gap-1"
-                      href={vendor.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {vendor.website?.replace(/^https?:\/\//, "") || "N/A"}
-                      {vendor.website && (
-                        <i className="fa-solid fa-external-link text-xs"></i>
-                      )}
-                    </a>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                      Tax ID (EIN)
-                    </span>
-                    <span className="text-slate-900 text-base font-medium">
-                      {vendor.taxId || "XX-XXX0000"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Transaction History Card */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex-1">
-                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <i className="fa-solid fa-receipt text-primary"></i>
-                    Transaction History
-                  </h3>
-                  <button
-                    onClick={() => toast("View all transactions coming soon")}
-                    className="text-sm font-bold text-primary hover:text-blue-600"
-                  >
-                    View All
-                  </button>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200">
-                        <th className="py-3 px-6 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                          Date
-                        </th>
-                        <th className="py-3 px-6 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                          Invoice #
-                        </th>
-                        <th className="py-3 px-6 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                          Description
-                        </th>
-                        <th className="py-3 px-6 text-xs font-semibold text-slate-500 uppercase tracking-wider text-right">
-                          Amount
-                        </th>
-                        <th className="py-3 px-6 text-xs font-semibold text-slate-500 uppercase tracking-wider text-center">
-                          Status
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {transactions.map((transaction) => (
-                        <tr
-                          key={transaction.id}
-                          className="hover:bg-slate-50 transition-colors"
-                        >
-                          <td className="py-4 px-6 text-sm text-slate-900 font-medium">
-                            {transaction.date}
-                          </td>
-                          <td className="py-4 px-6 text-sm text-primary font-medium cursor-pointer hover:underline">
-                            {transaction.id}
-                          </td>
-                          <td className="py-4 px-6 text-sm text-slate-500">
-                            {transaction.description}
-                          </td>
-                          <td className="py-4 px-6 text-sm text-slate-900 font-bold text-right">
-                            ${transaction.amount.toFixed(2)}
-                          </td>
-                          <td className="py-4 px-6 text-center">
-                            <span
-                              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                                transaction.status === "Paid"
-                                  ? "bg-green-100 text-green-800"
-                                  : "bg-yellow-100 text-yellow-800"
-                              }`}
-                            >
-                              {transaction.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-sm lg:col-span-2">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6">
+              <div><h2 className="font-bold text-slate-900">Vendor profile</h2><p className="mt-1 text-sm text-slate-500">Contact and service information on record</p></div>
+              <span className="flex size-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700"><i className="fa-solid fa-building" /></span>
             </div>
+            <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 sm:p-6">
+              <InfoItem label="Primary contact" value={vendor.contactPerson || vendor.contactName} icon="fa-user" />
+              <InfoItem label="Contact title" value={vendor.contactTitle} icon="fa-id-badge" />
+              <InfoItem label="Email address" value={vendor.email} icon="fa-envelope" href={vendor.email ? `mailto:${vendor.email}` : null} />
+              <InfoItem label="Phone number" value={vendor.phone} icon="fa-phone" href={vendor.phone ? `tel:${vendor.phone}` : null} />
+              <InfoItem label="Service category" value={vendor.serviceType} icon="fa-layer-group" />
+              <InfoItem label="Website" value={vendor.website?.replace(/^https?:\/\//, "")} icon="fa-globe" href={vendor.website ? (/^https?:\/\//i.test(vendor.website) ? vendor.website : `https://${vendor.website}`) : null} />
+              <InfoItem label="Business address" value={location} icon="fa-location-dot" />
+              <InfoItem label="Tax ID" value={vendor.taxId} icon="fa-file-invoice" />
+            </div>
+          </section>
 
-            {/* Right Column (Payment Info + Contracts) */}
-            <div className="lg:col-span-1 flex flex-col gap-6">
-              {/* Payment Information Card */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200 flex items-center bg-slate-50/50">
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <i className="fa-solid fa-credit-card text-primary"></i>
-                    Payment Details
-                  </h3>
-                </div>
-                <div className="p-6 flex flex-col gap-4">
-                  <div className="flex items-center justify-between py-2 border-b border-dashed border-slate-200">
-                    <span className="text-sm text-slate-500">
-                      Payment Method
-                    </span>
-                    <span className="text-sm font-semibold text-slate-900">
-                      {vendor.paymentMethod || "Wire Transfer"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-2 border-b border-dashed border-slate-200">
-                    <span className="text-sm text-slate-500">Bank Name</span>
-                    <span className="text-sm font-semibold text-slate-900">
-                      {vendor.bankName || "N/A"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-2 border-b border-dashed border-slate-200">
-                    <span className="text-sm text-slate-500">
-                      Account Number
-                    </span>
-                    <span className="text-sm font-semibold text-slate-900 font-mono">
-                      •••• {vendor.accountNumber?.slice(-4) || "0000"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-2 border-b border-dashed border-slate-200">
-                    <span className="text-sm text-slate-500">
-                      Routing Number
-                    </span>
-                    <span className="text-sm font-semibold text-slate-900 font-mono">
-                      •••• {vendor.routingNumber?.slice(-4) || "0000"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <span className="text-sm text-slate-500">
-                      Payment Terms
-                    </span>
-                    <span className="inline-flex items-center rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-inset ring-blue-700/10">
-                      {vendor.paymentTerms || "Net 30"}
-                    </span>
-                  </div>
-                </div>
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
+              <h2 className="font-bold text-slate-900">Payment preferences</h2>
+              <p className="mt-1 text-sm text-slate-500">Saved settlement details</p>
+            </div>
+            <dl className="divide-y divide-slate-100 px-5 sm:px-6">
+              <div className="flex justify-between gap-4 py-4"><dt className="text-sm text-slate-500">Method</dt><dd className="text-right text-sm font-semibold text-slate-900">{vendor.paymentMethod || "Not provided"}</dd></div>
+              <div className="flex justify-between gap-4 py-4"><dt className="text-sm text-slate-500">Payment terms</dt><dd className="text-right text-sm font-semibold text-slate-900">{vendor.paymentTerms || "Not provided"}</dd></div>
+              <div className="flex justify-between gap-4 py-4"><dt className="text-sm text-slate-500">Bank</dt><dd className="text-right text-sm font-semibold text-slate-900">{vendor.bankName || "Not provided"}</dd></div>
+              <div className="flex justify-between gap-4 py-4"><dt className="text-sm text-slate-500">Account</dt><dd className="font-mono text-sm font-semibold text-slate-900">{vendor.accountNumber ? `•••• ${vendor.accountNumber.slice(-4)}` : "Not provided"}</dd></div>
+            </dl>
+            <p className="mx-5 mb-5 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 sm:mx-6">Bank details are masked for privacy. Edit the vendor to update payment information.</p>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-sm lg:col-span-3">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6">
+              <div><h2 className="font-bold text-slate-900">Vendor documents</h2><p className="mt-1 text-sm text-slate-500">Files attached to this vendor record</p></div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{documents.length} {documents.length === 1 ? "file" : "files"}</span>
+            </div>
+            {documents.length === 0 ? (
+              <div className="px-6 py-10 text-center">
+                <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500"><i className="fa-regular fa-folder-open text-lg" /></span>
+                <p className="mt-3 font-semibold text-slate-800">No documents uploaded</p>
+                <p className="mt-1 text-sm text-slate-500">You can attach compliance or contract files when editing this vendor.</p>
+                <button onClick={onEdit} className="mt-4 text-sm font-semibold text-blue-700 hover:underline">Edit vendor details</button>
               </div>
-
-              {/* Contracts / Agreements Card */}
-              <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex-1">
-                <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/50">
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <i className="fa-solid fa-file-contract text-primary"></i>
-                    Contracts
-                  </h3>
-                  <button
-                    onClick={() => toast("Upload contract feature coming soon")}
-                    className="text-primary hover:text-blue-600 transition-colors"
-                    title="Upload New Contract"
-                  >
-                    <i className="fa-solid fa-circle-plus text-lg"></i>
-                  </button>
-                </div>
-                <div className="p-4 flex flex-col gap-3">
-                  {contracts.map((contract) => (
-                    <div
-                      key={contract.id}
-                      className={`flex items-center p-3 rounded-lg border border-slate-100 hover:bg-slate-50 transition-colors group ${
-                        contract.archived ? "opacity-70" : ""
-                      }`}
-                    >
-                      <div
-                        className={`size-10 rounded-lg flex items-center justify-center mr-3 ${
-                          contract.archived
-                            ? "bg-slate-100 text-slate-500"
-                            : "bg-red-100 text-red-600"
-                        }`}
-                      >
-                        <i
-                          className={`fa-solid ${
-                            contract.archived ? "fa-folder" : "fa-file-pdf"
-                          }`}
-                        ></i>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 truncate">
-                          {contract.name}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {contract.expiry
-                            ? `Expires: ${contract.expiry}`
-                            : contract.effective
-                              ? `Effective: ${contract.effective}`
-                              : contract.status}
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => toast("Download feature coming soon")}
-                        className="size-8 flex items-center justify-center rounded-full text-slate-500 hover:bg-white hover:text-primary transition-colors"
-                      >
-                        <i className="fa-solid fa-download text-sm"></i>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {documents.map((file, index) => (
+                  <li key={`${file.name || "document"}-${index}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600"><i className="fa-regular fa-file-lines" /></span>
+                      <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{file.name || `Document ${index + 1}`}</p><p className="mt-1 text-xs text-slate-500">{file.type || "File"}{file.size ? ` · ${(file.size / 1024).toFixed(0)} KB` : ""}{file.uploadedAt ? ` · ${new Date(file.uploadedAt).toLocaleDateString()}` : ""}</p></div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => handleDocumentDownload(file, index)} disabled={Boolean(documentAction)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" title="Download document">
+                        {documentAction === `download-${index}` ? <i className="fa-solid fa-spinner fa-spin" /> : <><i className="fa-solid fa-download mr-1.5" />Download</>}
+                      </button>
+                      <button onClick={() => handleDocumentDelete(file, index)} disabled={Boolean(documentAction)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50" title="Remove document">
+                        {documentAction === `delete-${index}` ? <i className="fa-solid fa-spinner fa-spin" /> : <><i className="fa-solid fa-trash mr-1.5" />Remove</>}
                       </button>
                     </div>
-                  ))}
-                </div>
-                <div className="p-3 bg-slate-50/50 border-t border-slate-200 text-center">
-                  <button
-                    onClick={() => toast("View all documents coming soon")}
-                    className="text-xs font-semibold text-primary hover:underline"
-                  >
-                    View All Documents
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
       </main>
     </div>

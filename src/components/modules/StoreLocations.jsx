@@ -1,174 +1,291 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { apiService } from "../../services/api";
 import { toast } from "react-hot-toast";
+
+const emptyForm = { code: "", name: "", address: "", description: "" };
 
 const StoreLocations = () => {
   const [locations, setLocations] = useState([]);
   const [inventoryItems, setInventoryItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [formData, setFormData] = useState({ code: "", name: "", address: "", description: "" });
+  const [editingLocation, setEditingLocation] = useState(null);
+  const [formData, setFormData] = useState(emptyForm);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showInactive, setShowInactive] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [busyLocationId, setBusyLocationId] = useState(null);
 
   const generateLocationCode = () => {
-    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let code = "LOC-";
-    for (let i = 0; i < 6; i++) {
-      code += chars[Math.floor(Math.random() * chars.length)];
-    }
-    return code;
+    const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+    return `LOC-${code}`;
   };
 
   const fetchLocationsAndStock = useCallback(async () => {
     try {
       setLoading(true);
-      const [resLoc, resInv] = await Promise.all([
-        apiService.get("/api/store-locations"),
-        apiService.get("/api/inventory?limit=500"), // Fetching up to 500 items to calculate quantities
+      const [locationsResponse, inventoryResponse] = await Promise.all([
+        apiService.get(`/api/store-locations${showInactive ? "?includeInactive=true" : ""}`),
+        apiService.get("/api/inventory?limit=500"),
       ]);
-      setLocations(resLoc?.locations || resLoc || []);
-      setInventoryItems(resInv?.items || []);
-    } catch {
-      toast.error("Failed to load store locations data");
+      setLocations(Array.isArray(locationsResponse) ? locationsResponse : locationsResponse?.locations || []);
+      setInventoryItems(inventoryResponse?.items || inventoryResponse?.data?.items || []);
+    } catch (error) {
+      toast.error(error?.serverData?.message || "Failed to load store locations data");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showInactive]);
 
   useEffect(() => {
     fetchLocationsAndStock();
   }, [fetchLocationsAndStock]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setIsSubmitting(true);
+  const getLocationStats = useCallback((location) => {
+    const locationId = String(location?._id || "");
+    let quantity = 0;
+    let uniqueItems = 0;
+    inventoryItems.forEach((item) => {
+      const levels = Array.isArray(item.stockLevels) ? item.stockLevels : [];
+      if (levels.length) {
+        const level = levels.find((stock) => String(stock.locationId?._id || stock.locationId || "") === locationId);
+        if (level) {
+          const amount = Number(level.quantity) || 0;
+          quantity += amount;
+          if (amount > 0) uniqueItems += 1;
+        }
+        return;
+      }
+      const legacyLocationId = String(item.locationId?._id || item.locationId || "");
+      if ((legacyLocationId && legacyLocationId === locationId) || item.location === location.name || item.location === location.code) {
+        const amount = Number(item.quantity) || 0;
+        quantity += amount;
+        if (amount > 0) uniqueItems += 1;
+      }
+    });
+    return { quantity, uniqueItems };
+  }, [inventoryItems]);
+
+  const visibleLocations = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return locations.filter((location) => !query || [location.name, location.code, location.address, location.description]
+      .some((value) => String(value || "").toLowerCase().includes(query)));
+  }, [locations, searchQuery]);
+
+  const summary = useMemo(() => {
+    const activeCount = locations.filter((location) => location.isActive !== false).length;
+    const stock = locations.reduce((totals, location) => {
+      const stats = getLocationStats(location);
+      totals.units += stats.quantity;
+      totals.items += stats.uniqueItems;
+      return totals;
+    }, { units: 0, items: 0 });
+    return { activeCount, ...stock };
+  }, [locations, getLocationStats]);
+
+  const openCreateModal = () => {
+    setEditingLocation(null);
+    setFormData({ ...emptyForm, code: generateLocationCode() });
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (location) => {
+    setEditingLocation(location);
+    setFormData({
+      code: location.code || "",
+      name: location.name || "",
+      address: location.address || "",
+      description: location.description || "",
+    });
+    setIsModalOpen(true);
+  };
+
+  const closeModal = () => {
+    if (isSubmitting) return;
+    setIsModalOpen(false);
+    setEditingLocation(null);
+    setFormData(emptyForm);
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    const payload = {
+      name: formData.name.trim(),
+      address: formData.address.trim(),
+      description: formData.description.trim(),
+    };
+    if (!payload.name) return toast.error("Location name is required");
     try {
-      await apiService.post("/api/store-locations", formData);
-      toast.success("location added");
-      setFormData({ code: "", name: "", address: "", description: "" });
+      setIsSubmitting(true);
+      if (editingLocation) {
+        await apiService.put(`/api/store-locations/${editingLocation._id}`, payload);
+        toast.success("Location updated");
+      } else {
+        await apiService.post("/api/store-locations", { ...payload, code: formData.code.trim().toUpperCase() });
+        toast.success("Location added");
+      }
       setIsModalOpen(false);
-      fetchLocationsAndStock();
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to add location");
+      setEditingLocation(null);
+      setFormData(emptyForm);
+      await fetchLocationsAndStock();
+    } catch (error) {
+      toast.error(error?.serverData?.message || "Could not save this location");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const getLocationStats = (locId) => {
-    let quantity = 0;
-    let uniqueItems = 0;
-    inventoryItems.forEach(item => {
-      // Check for stock specific to this location if multi-location is supported
-      const stockLevel = item.stockLevels?.find(sl => sl.locationId === locId);
-      if (stockLevel) {
-        if (stockLevel.quantity > 0) uniqueItems++;
-        quantity += stockLevel.quantity;
-      } else if (item.locationId === locId || item.location === locations.find(l => l._id === locId)?.name) {
-        if (item.quantity > 0) uniqueItems++;
-        quantity += item.quantity;
-      }
-    });
-    return { quantity, uniqueItems };
+  const toggleLocationStatus = async (location) => {
+    const nextActive = location.isActive === false;
+    try {
+      setBusyLocationId(location._id);
+      await apiService.put(`/api/store-locations/${location._id}`, { isActive: nextActive });
+      toast.success(`${location.name} ${nextActive ? "activated" : "paused"}`);
+      await fetchLocationsAndStock();
+    } catch (error) {
+      toast.error(error?.serverData?.message || "Could not update location status");
+    } finally {
+      setBusyLocationId(null);
+    }
+  };
+
+  const archiveLocation = async (location) => {
+    if (!window.confirm(`Archive ${location.name}? Inventory records will remain, but this location will no longer appear in active location lists.`)) return;
+    try {
+      setBusyLocationId(location._id);
+      await apiService.delete(`/api/store-locations/${location._id}`);
+      toast.success("Location archived");
+      await fetchLocationsAndStock();
+    } catch (error) {
+      toast.error(error?.serverData?.message || "Could not archive this location");
+    } finally {
+      setBusyLocationId(null);
+    }
   };
 
   return (
-    <div className="bg-white rounded-lg shadow-sm border border-gray-200">
-      <div className="p-4 border-b border-gray-200 flex justify-between items-center">
-        <h3 className="font-bold text-gray-800">Locations</h3>
-        <button onClick={() => {
-          setFormData({ code: generateLocationCode(), name: "", address: "", description: "" });
-          setIsModalOpen(true);
-        }} className="px-3 py-1.5 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 flex items-center gap-2 transition-colors">
-          <i className="fa-solid fa-plus"></i> Add
-        </button>
-      </div>
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <header className="border-b border-slate-200 bg-gradient-to-r from-slate-50 to-white px-5 py-5 sm:px-7">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700"><i className="fa-solid fa-warehouse" /></span>
+            <div>
+              <h2 className="text-xl font-bold tracking-tight text-slate-900">Store locations</h2>
+              <p className="mt-1 text-sm text-slate-500">Manage sites and see the inventory assigned to each location.</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={fetchLocationsAndStock} disabled={loading} className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" title="Refresh locations and stock">
+              <i className={`fa-solid fa-rotate-right ${loading ? "animate-spin" : ""}`} /> Refresh
+            </button>
+            <button type="button" onClick={openCreateModal} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-blue-800">
+              <i className="fa-solid fa-plus" /> Add location
+            </button>
+          </div>
+        </div>
+      </header>
 
-      <div className="p-6">
+      <div className="space-y-5 p-4 sm:p-6">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Active locations</span><i className="fa-solid fa-circle-check text-emerald-600" /></div>
+            <p className="mt-2 text-2xl font-bold text-slate-900">{summary.activeCount}</p>
+            <p className="mt-1 text-xs text-slate-500">{locations.length} currently loaded</p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Units across locations</span><i className="fa-solid fa-boxes-stacked text-blue-600" /></div>
+            <p className="mt-2 text-2xl font-bold text-slate-900">{summary.units.toLocaleString()}</p>
+            <p className="mt-1 text-xs text-slate-500">From inventory records currently loaded</p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Location-item pairs</span><i className="fa-solid fa-cubes text-violet-600" /></div>
+            <p className="mt-2 text-2xl font-bold text-slate-900">{summary.items.toLocaleString()}</p>
+            <p className="mt-1 text-xs text-slate-500">Unique stocked items summed by location</p>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <label className="relative block w-full sm:max-w-md">
+            <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400" />
+            <input type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search name, code, address..." className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-100" />
+          </label>
+          <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-600">
+            <input type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} className="rounded border-slate-300 text-blue-700 focus:ring-blue-600" /> Include inactive locations
+          </label>
+        </div>
+
         {loading ? (
-          <div className="flex justify-center py-12 text-gray-400"><i className="fa-solid fa-spinner fa-spin text-2xl"></i></div>
-        ) : locations.length === 0 ? (
-          <div className="text-center py-10">
-            <i className="fa-solid fa-map-location-dot text-4xl text-gray-200 mb-3"></i>
-            <p className="text-gray-500 font-medium">No locations defined yet</p>
+          <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-xl border border-slate-200 bg-slate-50/60 text-slate-500">
+            <i className="fa-solid fa-spinner fa-spin text-2xl text-blue-600" /><p className="text-sm">Loading locations and stock…</p>
+          </div>
+        ) : visibleLocations.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-12 text-center">
+            <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-white text-slate-400 shadow-sm"><i className="fa-solid fa-warehouse text-lg" /></span>
+            <h3 className="mt-4 font-semibold text-slate-900">{searchQuery ? "No matching locations" : "No store locations yet"}</h3>
+            <p className="mt-1 text-sm text-slate-500">{searchQuery ? "Try a different search or clear the search field." : "Create a location to start tracking stock across your sites."}</p>
+            {!searchQuery && <button type="button" onClick={openCreateModal} className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"><i className="fa-solid fa-plus mr-2" />Create first location</button>}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {locations.map(loc => {
-              const stats = getLocationStats(loc._id);
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            {visibleLocations.map((location) => {
+              const stats = getLocationStats(location);
+              const active = location.isActive !== false;
               return (
-              <div key={loc._id} className="border border-gray-200 rounded-lg p-4 hover:border-blue-300 transition-colors shadow-sm flex flex-col">
-                <div className="flex justify-between items-start mb-2">
-                  <h4 className="font-bold text-gray-800 flex items-center gap-2">
-                    <i className="fa-solid fa-warehouse text-gray-500"></i>
-                    {loc.name}
-                  </h4>
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 uppercase">{loc.code}</span>
-                </div>
-                {loc.address && <p className="text-sm text-gray-500 mb-2 whitespace-pre-wrap"><i className="fa-solid fa-location-dot mr-1 text-gray-400"></i>{loc.address}</p>}
-                {loc.description && <p className="text-xs text-gray-400 mb-2"><i className="fa-solid fa-circle-info mr-1 text-gray-300"></i>{loc.description}</p>}
-                
-                <div className="mt-auto pt-3 flex gap-2">
-                   <div className="flex-1 bg-green-50 border border-green-100 rounded p-2 text-center">
-                      <p className="text-xl font-bold text-green-700">{stats.quantity}</p>
-                      <p className="text-[10px] text-green-600 font-medium uppercase tracking-wide">Total Units</p>
-                   </div>
-                   <div className="flex-1 bg-blue-50 border border-blue-100 rounded p-2 text-center">
-                      <p className="text-xl font-bold text-blue-700">{stats.uniqueItems}</p>
-                      <p className="text-[10px] text-blue-600 font-medium uppercase tracking-wide">Unique Items</p>
-                   </div>
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-gray-100 flex justify-between items-center text-xs text-gray-500">
-                  <span>ID: <code className="bg-gray-50 px-1 rounded">{loc._id.toString().slice(-6)}</code></span>
-                </div>
-              </div>
-            )})}
+                <article key={location._id} className={`group rounded-xl border bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${active ? "border-slate-200" : "border-slate-200 bg-slate-50/70"}`}>
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${active ? "bg-blue-50 text-blue-700" : "bg-slate-200 text-slate-500"}`}><i className="fa-solid fa-location-dot" /></span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="truncate font-bold text-slate-900">{location.name}</h3>
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${active ? "bg-emerald-50 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{active ? "Active" : "Inactive"}</span>
+                        </div>
+                        <p className="mt-1 font-mono text-xs font-semibold tracking-wide text-slate-500">{location.code}</p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-1 opacity-100 transition sm:opacity-70 sm:group-hover:opacity-100">
+                      <button type="button" onClick={() => openEditModal(location)} className="flex size-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-blue-700" aria-label={`Edit ${location.name}`} title="Edit location"><i className="fa-solid fa-pen text-xs" /></button>
+                      <button type="button" onClick={() => toggleLocationStatus(location)} disabled={busyLocationId === location._id} className="flex size-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-amber-700 disabled:opacity-50" aria-label={`${active ? "Pause" : "Activate"} ${location.name}`} title={active ? "Pause location" : "Activate location"}><i className={`fa-solid ${busyLocationId === location._id ? "fa-spinner fa-spin" : active ? "fa-pause" : "fa-play"} text-xs`} /></button>
+                      <button type="button" onClick={() => archiveLocation(location)} disabled={busyLocationId === location._id} className="flex size-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50" aria-label={`Archive ${location.name}`} title="Archive location"><i className="fa-solid fa-box-archive text-xs" /></button>
+                    </div>
+                  </div>
+                  <div className="mt-4 min-h-10 space-y-1">
+                    {location.address ? <p className="line-clamp-2 text-sm text-slate-600"><i className="fa-solid fa-map-pin mr-2 text-slate-400" />{location.address}</p> : <p className="text-sm italic text-slate-400">No address provided</p>}
+                    {location.description && <p className="line-clamp-2 pl-5 text-xs text-slate-500">{location.description}</p>}
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4">
+                    <div className="rounded-lg bg-blue-50/70 p-3"><p className="text-xl font-bold tabular-nums text-blue-800">{stats.quantity.toLocaleString()}</p><p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-700">Units in stock</p></div>
+                    <div className="rounded-lg bg-violet-50/70 p-3"><p className="text-xl font-bold tabular-nums text-violet-800">{stats.uniqueItems.toLocaleString()}</p><p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700">Unique stocked items</p></div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
+        <p className="text-xs text-slate-400">Stock totals reflect the inventory records returned by the current list request. Newly added locations may show zero until stock is assigned.</p>
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm">
-            <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
-              <h3 className="font-bold text-gray-800">Add Location</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600"><i className="fa-solid fa-xmark"></i></button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="location-modal-title" className="w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6">
+              <div><h3 id="location-modal-title" className="font-bold text-slate-900">{editingLocation ? "Edit location" : "Add store location"}</h3><p className="mt-1 text-xs text-slate-500">{editingLocation ? "Update the location details." : "Set up a new stock-holding site."}</p></div>
+              <button type="button" onClick={closeModal} disabled={isSubmitting} className="flex size-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100" aria-label="Close dialog"><i className="fa-solid fa-xmark" /></button>
             </div>
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Location Code *</label>
-                <div className="w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded text-sm font-mono text-gray-600 flex items-center justify-between">
-                  <span>{formData.code}</span>
-                  <span className="text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 font-sans">Auto-generated</span>
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
-                <input type="text" required value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })}
-                  placeholder="e.g. Main Warehouse" className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 text-sm" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
-                <textarea rows="2" value={formData.address} onChange={e => setFormData({ ...formData, address: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 text-sm" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-                <input type="text" value={formData.description} onChange={e => setFormData({ ...formData, description: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 text-sm" />
-              </div>
-              <div className="flex justify-end gap-3 pt-2">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded text-sm font-medium">Cancel</button>
-                <button type="submit" disabled={isSubmitting} className="px-4 py-2 bg-blue-600 text-white rounded text-sm font-medium flex gap-2">
-                  {isSubmitting ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-save"></i>} Save
-                </button>
+            <form onSubmit={handleSubmit} className="space-y-4 p-5 sm:p-6">
+              <label className="block"><span className="mb-1.5 block text-sm font-semibold text-slate-700">Location code <span className="text-red-500">*</span></span><input value={formData.code} readOnly className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-sm font-semibold text-slate-600" /><span className="mt-1 block text-xs text-slate-400">Automatically generated and unique</span></label>
+              <label className="block"><span className="mb-1.5 block text-sm font-semibold text-slate-700">Location name <span className="text-red-500">*</span></span><input autoFocus required maxLength={100} value={formData.name} onChange={(event) => setFormData((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Central Distribution Centre" className="h-11 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100" /></label>
+              <label className="block"><span className="mb-1.5 block text-sm font-semibold text-slate-700">Street address</span><textarea rows={2} maxLength={300} value={formData.address} onChange={(event) => setFormData((current) => ({ ...current, address: event.target.value }))} placeholder="Street, city, region" className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100" /></label>
+              <label className="block"><span className="mb-1.5 block text-sm font-semibold text-slate-700">Description</span><textarea rows={3} maxLength={500} value={formData.description} onChange={(event) => setFormData((current) => ({ ...current, description: event.target.value }))} placeholder="Optional notes about this location" className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100" /></label>
+              <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
+                <button type="button" onClick={closeModal} disabled={isSubmitting} className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+                <button type="submit" disabled={isSubmitting} className="h-10 rounded-lg bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60">{isSubmitting ? <><i className="fa-solid fa-spinner fa-spin mr-2" />Saving…</> : <><i className="fa-solid fa-check mr-2" />{editingLocation ? "Save changes" : "Create location"}</>}</button>
               </div>
             </form>
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 };
 

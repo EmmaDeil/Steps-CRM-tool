@@ -10,10 +10,12 @@ const VendorManagement = ({ onBack }) => {
   const [loading, setLoading] = useState(true);
   const [vendors, setVendors] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [serviceTypeFilter, setServiceTypeFilter] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [totalVendors, setTotalVendors] = useState(0);
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedVendor, setSelectedVendor] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -40,12 +42,16 @@ const VendorManagement = ({ onBack }) => {
           page: currentPage,
           status: statusFilter,
           serviceType: serviceTypeFilter,
-          search: searchQuery,
+          search: debouncedSearch,
         },
       });
       if (response.success) {
         setVendors(response.data.vendors || []);
         setTotalPages(response.data.totalPages || 1);
+        setTotalVendors(response.data.total || 0);
+      } else {
+        setVendors([]);
+        setTotalVendors(0);
       }
     } catch (error) {
       console.error("Error fetching vendors:", error);
@@ -53,7 +59,12 @@ const VendorManagement = ({ onBack }) => {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, statusFilter, serviceTypeFilter, searchQuery]);
+  }, [currentPage, statusFilter, serviceTypeFilter, debouncedSearch]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     fetchVendors();
@@ -82,7 +93,7 @@ const VendorManagement = ({ onBack }) => {
     "Unknown Vendor";
 
   const handleViewDetails = (vendorId) => {
-    const vendor = vendors.find((v) => v._id === vendorId);
+    const vendor = vendors.find((v) => String(v._id || v.id) === String(vendorId));
     if (vendor) {
       setSelectedVendor(vendor);
     }
@@ -111,6 +122,28 @@ const VendorManagement = ({ onBack }) => {
       zipCode: String(vendor.zipCode || vendor.zip || ""),
     });
     setShowEditModal(true);
+  };
+
+  const handleVendorUpdated = (updatedVendor) => {
+    setVendors((prev) => prev.map((vendor) =>
+      String(vendor._id || vendor.id) === String(updatedVendor._id || updatedVendor.id)
+        ? { ...vendor, ...updatedVendor }
+        : vendor,
+    ));
+    setSelectedVendor(updatedVendor);
+  };
+
+  const handleDeleteVendor = async (vendor) => {
+    const name = getVendorDisplayName(vendor);
+    if (!window.confirm(`Permanently remove ${name} from the vendor directory?`)) return;
+    try {
+      await apiService.delete(`/api/vendors/${vendor._id || vendor.id}`);
+      toast.success(`${name} removed`);
+      if (vendors.length === 1 && currentPage > 1) setCurrentPage((page) => page - 1);
+      else fetchVendors();
+    } catch (error) {
+      toast.error(error?.serverData?.error || "Could not remove vendor");
+    }
   };
 
   const handleEditFormChange = (e) => {
@@ -193,6 +226,12 @@ const VendorManagement = ({ onBack }) => {
       <VendorDetails
         vendor={selectedVendor}
         onBack={() => setSelectedVendor(null)}
+        onEdit={() => {
+          const vendorId = selectedVendor._id || selectedVendor.id;
+          setSelectedVendor(null);
+          handleEditVendor(vendorId);
+        }}
+        onVendorUpdated={handleVendorUpdated}
       />
     );
   }
@@ -230,15 +269,15 @@ const VendorManagement = ({ onBack }) => {
 
       {/* Main Content */}
       <main className="flex-1 overflow-auto">
-        <div className="w-full px-2 py-6">
+        <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
           {/* Header */}
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
             <div className="flex flex-col gap-1">
               <h1 className="text-slate-900 tracking-tight text-3xl font-bold leading-tight">
-                All Vendors
+                Vendor directory
               </h1>
               <p className="text-slate-500 text-sm font-normal leading-normal">
-                Manage your vendor directory and contacts efficiently.
+                Keep supplier contacts, service coverage, and account status organized in one place.
               </p>
             </div>
             <button
@@ -246,8 +285,26 @@ const VendorManagement = ({ onBack }) => {
               className="flex items-center gap-2 bg-primary hover:bg-blue-600 text-white px-5 py-2.5 rounded-lg font-medium transition-colors shadow-sm"
             >
               <i className="fa-solid fa-plus"></i>
-              Add New Vendor
+              Add vendor
             </button>
+          </div>
+
+          <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Matching vendors</p>
+              <p className="mt-2 text-2xl font-bold text-slate-900">{totalVendors}</p>
+              <p className="mt-1 text-xs text-slate-500">Based on current filters</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Active on this page</p>
+              <p className="mt-2 text-2xl font-bold text-emerald-700">{vendors.filter((vendor) => vendor.status === "Active").length}</p>
+              <p className="mt-1 text-xs text-slate-500">Current page only</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Service categories</p>
+              <p className="mt-2 text-2xl font-bold text-blue-700">{new Set(vendors.map((vendor) => vendor.serviceType).filter(Boolean)).size}</p>
+              <p className="mt-1 text-xs text-slate-500">Represented on this page</p>
+            </div>
           </div>
 
           {/* Filters */}
@@ -261,14 +318,14 @@ const VendorManagement = ({ onBack }) => {
                 placeholder="Search vendors by name, email or ID..."
                 type="search"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
               />
             </div>
             <div className="flex flex-wrap gap-3">
               <div className="relative">
                 <select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
                   className="flex items-center gap-2 h-10 pl-4 pr-8 rounded-lg bg-white border border-slate-200 text-slate-900 hover:bg-slate-50 transition-colors text-sm font-medium appearance-none cursor-pointer"
                 >
                   <option value="">Status: All</option>
@@ -281,7 +338,7 @@ const VendorManagement = ({ onBack }) => {
               <div className="relative">
                 <select
                   value={serviceTypeFilter}
-                  onChange={(e) => setServiceTypeFilter(e.target.value)}
+                  onChange={(e) => { setServiceTypeFilter(e.target.value); setCurrentPage(1); }}
                   className="flex items-center gap-2 h-10 pl-4 pr-8 rounded-lg bg-white border border-slate-200 text-slate-900 hover:bg-slate-50 transition-colors text-sm font-medium appearance-none cursor-pointer"
                 >
                   <option value="">Service Type: All</option>
@@ -302,6 +359,7 @@ const VendorManagement = ({ onBack }) => {
                   setStatusFilter("");
                   setServiceTypeFilter("");
                   setSearchQuery("");
+                  setCurrentPage(1);
                 }}
                 className="flex items-center justify-center size-10 rounded-lg border border-slate-200 text-slate-500 hover:text-primary hover:bg-slate-50 bg-white"
                 title="Clear filters"
@@ -366,7 +424,7 @@ const VendorManagement = ({ onBack }) => {
                     <div className="flex items-center gap-3 text-sm">
                       <i className="fa-solid fa-user text-slate-400 text-base"></i>
                       <span className="text-slate-900">
-                        {vendor.contactName || "N/A"}
+                          {vendor.contactPerson || vendor.contactName || "Contact not provided"}
                       </span>
                     </div>
                     <div className="flex items-center gap-3 text-sm">
@@ -394,6 +452,14 @@ const VendorManagement = ({ onBack }) => {
                     >
                       <i className="fa-solid fa-pen text-sm"></i>
                     </button>
+                    <button
+                      onClick={() => handleDeleteVendor(vendor)}
+                      className="flex items-center justify-center size-[38px] rounded-lg border border-slate-200 text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
+                      title="Remove vendor"
+                      aria-label={`Remove ${getVendorDisplayName(vendor)}`}
+                    >
+                      <i className="fa-solid fa-trash text-sm"></i>
+                    </button>
                   </div>
                 </div>
               ))
@@ -406,15 +472,15 @@ const VendorManagement = ({ onBack }) => {
               <div className="text-sm text-slate-500">
                 Showing{" "}
                 <span className="font-medium text-slate-900">
-                  {(currentPage - 1) * 10 + 1}
+                  {(currentPage - 1) * 12 + 1}
                 </span>{" "}
                 to{" "}
                 <span className="font-medium text-slate-900">
-                  {Math.min(currentPage * 10, vendors.length)}
+                  {Math.min(currentPage * 12, totalVendors)}
                 </span>{" "}
                 of{" "}
                 <span className="font-medium text-slate-900">
-                  {vendors.length}
+                  {totalVendors}
                 </span>{" "}
                 results
               </div>
