@@ -9,19 +9,10 @@ const Regularization = require('../models/AttendanceRegularization');
 const WorkRequest = require('../models/AttendanceWorkRequest');
 const AuditLog = require('../models/AuditLog');
 const Settings = require('../models/SystemSettings');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, weekDates, weeklyAttendance } = require('../utils/attendance');
+const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateRequestId, teamStatus, scheduleForWorkRequest, weekDates, weeklyAttendance } = require('../utils/attendance');
 
 const router = express.Router();
 router.use(authMiddleware);
-
-const legacySyncDeadline = process.env.ATTENDANCE_LEGACY_SYNC_UNTIL;
-if (legacySyncDeadline && !Number.isFinite(Date.parse(legacySyncDeadline))) {
-  throw new Error('ATTENDANCE_LEGACY_SYNC_UNTIL must be a valid timestamp');
-}
-
-function legacySyncEnabled(now) {
-  return Boolean(legacySyncDeadline && now.getTime() < Date.parse(legacySyncDeadline));
-}
 
 async function schedule() {
   const settings = await Settings.findOne().lean();
@@ -57,24 +48,25 @@ function respondError(res, error) {
 
 router.get('/', async (req, res) => {
   try {
-    const currentSchedule = await schedule();
+    const [currentSchedule, employee] = await Promise.all([
+      schedule(),
+      employeeFor(req.user, null, true).catch(error => {
+        if (req.user.role !== 'Admin' || ![403, 409].includes(error.status)) throw error;
+        return null;
+      }),
+    ]);
     const now = new Date();
     const today = localTime(now, currentSchedule.timezone);
-    let employee;
-    try {
-      employee = await employeeFor(req.user, null, true);
-    } catch (error) {
-      if (req.user.role !== 'Admin' || ![403, 409].includes(error.status)) throw error;
-    }
-    const ownRecords = employee
-      ? await CheckIn.find({ employee: employee._id }).sort({ checkInTime: -1 }).limit(30).lean()
-      : [];
+    const [ownRecords, openRecord] = employee ? await Promise.all([
+      CheckIn.find({ employee: employee._id }).sort({ checkInTime: -1 }).limit(30).lean(),
+      CheckIn.findOne({ employee: employee._id, open: true }).lean(),
+    ]) : [[], null];
     const response = {
       date: today.date,
       schedule: currentSchedule,
       employee: employee ? { id: employee._id, employeeId: employee.employeeId, name: `${employee.firstName} ${employee.lastName}`, canCheckIn: employee.status === 'Active' } : null,
       records: ownRecords,
-      openRecord: employee ? await CheckIn.findOne({ employee: employee._id, open: true }).lean() : null,
+      openRecord,
     };
     if (employee) {
       const dates = weekDates(today.date);
@@ -367,19 +359,14 @@ router.post('/regularizations/:id/review', requireRole('Admin'), async (req, res
 router.post('/', async (req, res) => {
   let location;
   let requestId;
-  let clientTime;
   const now = new Date();
   const body = req.body || {};
   try {
-    if (body.legacyUserId && body.legacyUserId !== String(req.user._id)) {
-      return res.status(403).json({ message: 'The offline action belongs to a different account.' });
-    }
-    if (body.clientTimestamp !== undefined && !legacySyncEnabled(now)) {
+    if (body.clientTimestamp !== undefined || body.legacyUserId !== undefined) {
       return res.status(410).json({ message: 'Legacy offline sync is closed. Request an attendance correction.' });
     }
     location = validateLocation(body.location);
     requestId = validateRequestId(body.clientRequestId);
-    if (body.clientTimestamp !== undefined) clientTime = validateClientTime(body.clientTimestamp, now);
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }
@@ -395,23 +382,21 @@ router.post('/', async (req, res) => {
       const employee = await employeeFor(req.user, session);
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
       const currentSchedule = await schedule();
-      const checkInTime = clientTime || now;
+      const checkInTime = now;
       const date = localTime(checkInTime, currentSchedule.timezone).date;
       const halfDay = await WorkRequest.findOne({ employee: employee._id, date, type: 'half-day', status: 'approved' }).session(session).lean();
       const result = await CheckIn.create([{
         employee: employee._id, user: req.user._id, date, timezone: currentSchedule.timezone,
         status: isLate(checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present', checkInTime,
-        ...(clientTime && { offline: true, recordedAt: now }),
         ...(requestId && { clientRequestId: requestId }),
       }], { session });
       record = result[0];
       await AuditLog.create([{
         actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
         action: 'Attendance Check-in', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
-        description: `${clientTime ? 'Offline check-in synced' : 'Check-in'} for ${employee.firstName} ${employee.lastName}`,
+        description: `Check-in for ${employee.firstName} ${employee.lastName}`,
         metadata: {
           employeeId: String(employee._id), checkInId: String(record._id),
-          ...(clientTime && { offline: true, claimedTime: clientTime.toISOString(), recordedAt: now.toISOString() }),
         },
         attendanceLocation: location,
       }], { session });
@@ -427,10 +412,7 @@ router.post('/', async (req, res) => {
 router.post('/checkout', async (req, res) => {
   let session;
   const now = new Date();
-  if (req.body?.legacyUserId && req.body.legacyUserId !== String(req.user._id)) {
-    return res.status(403).json({ message: 'The offline action belongs to a different account.' });
-  }
-  if (req.body?.clientTimestamp !== undefined && !legacySyncEnabled(now)) {
+  if (req.body?.clientTimestamp !== undefined || req.body?.legacyUserId !== undefined) {
     return res.status(410).json({ message: 'Legacy offline sync is closed. Request an attendance correction.' });
   }
   try {
@@ -449,20 +431,9 @@ router.post('/checkout', async (req, res) => {
     await session.withTransaction(async () => {
       const employee = await employeeFor(req.user, session, true);
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
-      let checkOutTime = now;
-      const offline = req.body?.clientTimestamp !== undefined;
-      if (offline) {
-        const open = await CheckIn.findOne({ employee: employee._id, open: true }).session(session).lean();
-        try {
-          checkOutTime = validateClientTime(req.body.clientTimestamp, now, open?.checkInTime);
-        } catch (validationError) {
-          validationError.status = 400;
-          throw validationError;
-        }
-      }
       record = await CheckIn.findOneAndUpdate(
         { employee: employee._id, open: true },
-        { $set: { open: false, checkOutTime, ...(offline && { checkOutOffline: true, checkOutRecordedAt: now }), ...(requestId && { checkOutRequestId: requestId }) } },
+        { $set: { open: false, checkOutTime: now, ...(requestId && { checkOutRequestId: requestId }) } },
         { new: true, session }
       );
       if (!record) {
@@ -473,10 +444,9 @@ router.post('/checkout', async (req, res) => {
       await AuditLog.create([{
         actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
         action: 'Attendance Check-out', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
-        description: `${offline ? 'Offline check-out synced' : 'Check-out'} for ${employee.firstName} ${employee.lastName}`,
+        description: `Check-out for ${employee.firstName} ${employee.lastName}`,
         metadata: {
           employeeId: String(employee._id), checkInId: String(record._id),
-          ...(offline && { offline: true, claimedTime: checkOutTime.toISOString(), recordedAt: now.toISOString() }),
         },
       }], { session });
     });

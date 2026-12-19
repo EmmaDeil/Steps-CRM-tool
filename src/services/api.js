@@ -103,7 +103,7 @@ export const apiService = {
 
   // Module-specific endpoints
   attendance: {
-    getAll: () => api.get('/api/attendance'),
+    getAll: () => api.get('/api/attendance', { timeout: 12000, noRetry: true }),
     create: (data) => api.post('/api/attendance', data),
     checkOut: (data) => api.post('/api/attendance/checkout', data),
     getRegularizations: () => api.get('/api/attendance/regularizations'),

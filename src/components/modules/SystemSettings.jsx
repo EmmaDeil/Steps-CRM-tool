@@ -28,6 +28,7 @@ const SystemSettings = () => {
   const [attendanceSchedule, setAttendanceSchedule] = useState({
     startTime: "09:00", timezone: "Africa/Lagos", graceMinutes: 20, workdays: [1, 2, 3, 4, 5],
   });
+  const [reverseGeocoderPath, setReverseGeocoderPath] = useState("");
 
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [userStandardSettings, setUserStandardSettings] = useState({
@@ -67,6 +68,7 @@ const SystemSettings = () => {
             attendanceApiKey: response.attendanceApiKey || "",
           });
           if (response.attendanceSchedule) setAttendanceSchedule(response.attendanceSchedule);
+          setReverseGeocoderPath(response.reverseGeocoderPath || "");
           setMaintenanceMode(Boolean(response.maintenanceMode));
         }
       } catch (error) {
@@ -132,6 +134,7 @@ const SystemSettings = () => {
         ...themeSettings,
         ...integrations,
         attendanceSchedule,
+        reverseGeocoderPath,
         maintenanceMode,
       };
       await apiService.patch("/api/admin/system-settings", payload);
@@ -464,6 +467,15 @@ const SystemSettings = () => {
                   ))}
                 </div>
               </fieldset>
+            </div>
+          </section>
+
+          <section>
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">Audit location lookup</h3>
+            <div className="bg-gray-50 p-6 rounded-xl border border-gray-100">
+              <label className="block text-sm font-medium text-gray-700" htmlFor="reverse-geocoder-path">Self-hosted reverse-geocoder path</label>
+              <input id="reverse-geocoder-path" type="text" value={reverseGeocoderPath} onChange={(e) => setReverseGeocoderPath(e.target.value)} placeholder="/geocoder/reverse" className="mt-2 block w-full rounded border-gray-300" />
+              <p className="text-sm text-gray-600 mt-2">Configure a same-origin path proxied to your Nominatim-compatible service. Lookups send coordinates to that service only when an administrator requests them. Leave blank to disable.</p>
             </div>
           </section>
 

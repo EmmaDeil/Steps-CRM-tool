@@ -818,20 +818,20 @@ Backend startup requires `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRO
 
 Connectivity handling (frontend):
 
-- A banner appears when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry now".
-- Failed GET requests retry twice (0.8s, 2s) on network errors and 502/503/504. POST/PUT/DELETE are never retried automatically.
+- A shared banner appears throughout the app when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry connection".
+- Failed GET requests retry twice (0.8s, 2s) on network errors and 502/503/504, except attendance loading, which times out after 12 seconds and offers a manual retry. POST/PUT/DELETE are never retried automatically.
 - When the connection returns, Signup and Attendance reload their data.
 - Signup shows a "Try again" notice if departments, job titles, or the password policy cannot be loaded.
 
-Attendance and legacy migration:
+Attendance and old browser actions:
 
-- New check-ins and check-outs require a connection and use server time. If a response is lost, refresh attendance to check whether the server recorded itgit add- Employees can request work from home or a half day for a selected date in Approval. Half-day requests require a reason and description for the reviewer. Their current direct manager can approve or reject requests in Approval. Both need access to the Approval module and uniquely matched active user and employee accounts; the manager must be assigned in the employee profile. Existing work requests remain available.
+- New check-ins and check-outs require a connection and use server time. If a response is lost, refresh attendance to check whether the server recorded it.
+- Employees can request work from home or a half day for a selected date in Approval. Half-day requests require a reason and description for the reviewer. Their current direct manager can approve or reject requests in Approval. Both need access to the Approval module and uniquely matched active user and employee accounts; the manager must be assigned in the employee profile. Existing work requests remain available.
 - Both arrangements still require check-in and check-out. Approved work-from-home requests appear beside the normal attendance status. For an approved half day, the employee enters same-day working hours in the attendance timezone; before the start they are off duty, then the grace period captured at submission and absence rules apply from that start. Approval recalculates an existing check-in's lateness. The end time is informational and does not automatically check the employee out.
 - One pending or approved request of each type is allowed per employee per day. Rejected requests may be resubmitted. MongoDB must create the work-request indexes to enforce this during concurrent submissions.
 - Employees can request a correction with check-in, check-out, and a reason. Admins see pending requests and the current record, then approve or reject them. Approval creates or updates the record and records the before/after values and reason in the audit log. A changed record must be reviewed again. The employee's weekly view refreshes on focus and every 15 seconds while open.
-- To attempt a final replay of old browser queues, set `ATTENDANCE_LEGACY_SYNC_UNTIL` on every backend instance to the same future ISO timestamp with timezone, for example `2027-01-01T00:00:00Z`, and restart them. Without it, or after the deadline, legacy timestamps are rejected. Only enable this temporary compatibility window during migration; its timestamps remain device-claimed and cannot be independently verified.
-- Users must sign in with the same account on the same browser during that window; replay runs while the app is open. Legacy actions still must be at most 24 hours old and no more than two minutes in the future. Rejected actions stay on the device for reference and may be submitted as correction requests. After an action is reconciled, "Mark handled" moves a copy to a browser-local archive and lets later queued actions sync. Do not clear browser storage before reconciliation.
-- Afterwards remove the deadline and restart the backend instances. Existing offline records and their audit metadata remain available.
+- Offline replay is removed, even if `ATTENDANCE_LEGACY_SYNC_UNTIL` is set. Old actions remain visible on the same browser and account for manual correction; "Mark handled" moves a copy into a browser-local archive after reconciliation. Do not clear browser storage before reconciliation. Previously recorded offline entries and their audit metadata remain available.
+- Admins can configure a same-origin reverse-geocoder path in System Settings, such as `/geocoder/reverse`, and configure their web server to proxy it to an organization-controlled Nominatim-compatible reverse endpoint. It must accept `format=jsonv2`, `lat` and `lon`, and return `display_name`. No API key is stored or sent by the application. Admins can then explicitly look up an approximate address in an audit entry; coordinates are sent to the configured path only on request, and the original self-reported coordinates and accuracy remain unchanged. The address and device position cannot prove an exact location.
 
 HR, accounts and payroll:
 

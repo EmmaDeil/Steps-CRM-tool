@@ -39,23 +39,25 @@ const SecurityLogs = () => {
           <button type="button" onClick={load} className="rounded border border-gray-300 bg-white px-3 py-2 text-sm">Refresh</button>
         </div>
         {error ? <p role="alert" className="text-red-700">{error}</p> : (
-          <div className="overflow-x-auto rounded-lg bg-white shadow">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr>
+          <div className="min-w-0 rounded-lg bg-white shadow">
+            <table className="block lg:table w-full lg:table-fixed text-left text-sm">
+              <thead className="hidden lg:table-header-group bg-slate-50 text-xs uppercase text-slate-500"><tr>
                 <th scope="col" className="p-3">Time</th><th scope="col" className="p-3">Account</th><th scope="col" className="p-3">Action</th>
-                <th scope="col" className="p-3">Status</th><th scope="col" className="p-3">IP</th><th scope="col" className="p-3"><span className="sr-only">Details</span></th>
+                <th scope="col" className="p-3">Status</th><th scope="col" className="p-3">IP</th><th scope="col" className="w-14 p-3"><span className="sr-only">Details</span></th>
               </tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {!logs.length && <tr><td colSpan={6} className="p-6 text-center text-slate-500">No audit events found.</td></tr>}
-                {logs.map(log => <tr key={log._id}>
-                  <td className="p-3 whitespace-nowrap">{new Date(log.timestamp).toLocaleString()}</td>
-                  <td className="p-3"><div className="flex items-center gap-2"><AuditAvatar log={log} className="w-8 h-8 text-xs" /><div>
+              <tbody className="block lg:table-row-group divide-y divide-slate-100">
+                {!logs.length && <tr className="block lg:table-row"><td colSpan={6} className="block lg:table-cell p-6 text-center text-slate-500">No audit events found.</td></tr>}
+                {logs.map(log => <tr key={log._id} className="block lg:table-row py-3 lg:py-0">
+                  <td className="block lg:table-cell px-4 lg:px-3 py-1 lg:py-3 align-top break-words"><span className="lg:hidden text-xs font-semibold text-slate-500">Time: </span>{new Date(log.timestamp).toLocaleString()}</td>
+                  <td className="block lg:table-cell px-4 lg:px-3 py-1 lg:py-3 align-top break-words"><span className="lg:hidden text-xs font-semibold text-slate-500">Account</span><div className="flex items-center gap-2"><AuditAvatar log={log} className="w-8 h-8 text-xs" /><div className="min-w-0 break-words">
                     <p>{log.actor?.userName || "Unknown"}</p><p className="text-xs text-slate-500">{log.actor?.userEmail || "Email unavailable"}</p>
                     <p className="text-xs text-slate-500">{log.actor?.identitySource === "authenticated" ? "Authenticated account" : "Identity unverified"}</p>
                     {log.eventSource === "client-submitted" && <p className="text-xs text-slate-500">Client-submitted event</p>}
                   </div></div></td>
-                  <td className="p-3">{log.action}</td><td className="p-3">{log.status}</td><td className="p-3 font-mono text-xs">{log.ipAddress || "Unknown"}</td>
-                  <td className="p-3"><button type="button" onClick={() => setSelectedLog(log)} className="text-blue-700 underline">Details</button></td>
+                  <td className="block lg:table-cell px-4 lg:px-3 py-1 lg:py-3 align-top break-words"><span className="lg:hidden text-xs font-semibold text-slate-500">Action: </span>{log.action}</td>
+                  <td className="block lg:table-cell px-4 lg:px-3 py-1 lg:py-3 align-top break-words"><span className="lg:hidden text-xs font-semibold text-slate-500">Status: </span>{log.status}</td>
+                  <td className="block lg:table-cell px-4 lg:px-3 py-1 lg:py-3 align-top break-all"><span className="lg:hidden text-xs font-semibold text-slate-500">IP: </span><span className="font-mono text-xs">{log.ipAddress || "Unknown"}</span></td>
+                  <td className="block lg:table-cell px-4 lg:px-3 py-1 lg:py-3 align-top"><button type="button" onClick={() => setSelectedLog(log)} aria-label={`View details for ${log.actor?.userName || "unknown user"}`} title="View details" className="p-2 text-blue-700 hover:bg-blue-50 rounded-lg"><i aria-hidden="true" className="fa-solid fa-eye"></i></button></td>
                 </tr>)}
               </tbody>
             </table>

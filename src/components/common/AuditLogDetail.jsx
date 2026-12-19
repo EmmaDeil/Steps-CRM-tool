@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import AuditAvatar from "./AuditAvatar";
+import { apiService } from "../../services/api";
+import { reverseGeocode } from "../../utils/reverseGeocode";
 
 const fieldLabel = (key) => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^./, char => char.toUpperCase());
 
@@ -22,10 +24,33 @@ function AuditValue({ value, field }) {
 }
 
 function LocationDetails({ title, location }) {
+  const [address, setAddress] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const lookup = async () => {
+    setLoading(true);
+    setError("");
+    setAddress("");
+    try {
+      const settings = await apiService.get("/api/admin/system-settings");
+      setAddress(await reverseGeocode(settings.reverseGeocoderPath, location));
+    } catch (err) {
+      setError(err.name === "AbortError" ? "Location lookup timed out." : err.message || "Location lookup failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
   return (
     <div className="border border-gray-200 rounded-xl p-6 bg-gray-50">
       <h3 className="text-sm font-semibold text-gray-600 mb-3">{title} (self-reported)</h3>
-      {location.status === "available" ? <p className="text-sm text-gray-800">Latitude: {location.latitude} · Longitude: {location.longitude} · Accuracy: ±{location.accuracy} m</p> : <p className="text-sm text-gray-600">Location unavailable</p>}
+      {location.status === "available" ? <>
+        <p className="text-sm text-gray-800">Latitude: {location.latitude} · Longitude: {location.longitude} · Accuracy: ±{location.accuracy} m</p>
+        <button type="button" onClick={lookup} disabled={loading} className="mt-2 text-sm text-blue-700 underline disabled:opacity-50">{loading ? "Looking up address..." : "Look up address"}</button>
+        {address && <p className="text-sm text-gray-800 mt-2">Approximate address: {address}</p>}
+        {error && <p role="alert" className="text-sm text-red-700 mt-2">{error}</p>}
+        <p className="text-xs text-gray-500 mt-1">The address is an estimate based on self-reported device coordinates.</p>
+      </> : <p className="text-sm text-gray-600">Location unavailable</p>}
     </div>
   );
 }
@@ -368,8 +393,8 @@ const AuditLogDetail = ({ log, onClose }) => {
             </div>
           )}
 
-          {log.attendanceLocation && <LocationDetails title="Check-in location" location={log.attendanceLocation} />}
-          {log.loginLocation && <LocationDetails title="Sign-in location" location={log.loginLocation} />}
+          {log.attendanceLocation && <LocationDetails key={`${log._id}-attendance`} title="Check-in location" location={log.attendanceLocation} />}
+          {log.loginLocation && <LocationDetails key={`${log._id}-login`} title="Sign-in location" location={log.loginLocation} />}
 
           {/* Metadata Section */}
           {log.metadata && Object.keys(log.metadata).length > 0 && (

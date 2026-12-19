@@ -26,6 +26,7 @@ const systemSettingsSchema = new mongoose.Schema({
   slackEnabled: { type: Boolean, default: false },
   emailSmtp: { type: String, default: 'smtp.mailtrap.io' },
   attendanceApiKey: { type: String, default: '' },
+  reverseGeocoderPath: { type: String, default: '' },
   attendanceSchedule: {
     startTime: { type: String, default: '09:00' },
     timezone: { type: String, default: 'Africa/Lagos' },

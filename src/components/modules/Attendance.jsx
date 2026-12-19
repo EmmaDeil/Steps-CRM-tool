@@ -5,7 +5,7 @@ import ModuleLoader from "../common/ModuleLoader";
 import { apiService } from "../../services/api";
 import { useAuth } from "../../context/useAuth";
 import { isOnline, onRestored } from "../../services/connectivity";
-import { archiveQueueItem, flushQueue, readQueue } from "../../services/attendanceQueue";
+import { archiveQueueItem, readQueue } from "../../services/attendanceQueue";
 import { useConnectivity } from "../../hooks/useConnectivity";
 import { formatCheckedInDuration } from "../../utils/attendanceTime";
 import { getDeviceLocation } from "../../utils/deviceLocation";
@@ -44,8 +44,11 @@ const Attendance = () => {
   const [pending, setPending] = useState([]);
   const [legacyError, setLegacyError] = useState("");
   const loadVersion = useRef(0);
+  const activeLoads = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
+    if (background && activeLoads.current) return;
+    activeLoads.current++;
     const version = ++loadVersion.current;
     try {
       const result = await apiService.attendance.getAll();
@@ -56,27 +59,10 @@ const Attendance = () => {
     } catch (err) {
       if (version === loadVersion.current) setError(err.serverData?.message || (!err.response ? "Cannot reach the server. Check your connection and retry." : "Unable to load attendance."));
     } finally {
+      activeLoads.current--;
       if (version === loadVersion.current) setLoading(false);
     }
   }, []);
-
-  const sync = useCallback(async () => {
-    if (!userId) return;
-    try {
-      const queued = readQueue(userId);
-      setPending(queued);
-      if (!queued.length || !isOnline()) return;
-      const result = await flushQueue(userId, apiService.attendance);
-      setPending(result.remaining);
-      setLegacyError(result.rejected[0]?.message || (result.remaining.length ? "Sync is waiting for the server or your session." : ""));
-      if (result.synced) {
-        toast.success(`${result.synced} previous offline attendance action${result.synced > 1 ? "s" : ""} synced.`);
-        await load();
-      }
-    } catch (err) {
-      setLegacyError(`Cannot read or sync the saved offline actions: ${err.message}`);
-    }
-  }, [userId, load]);
 
   useEffect(() => {
     const versionRef = loadVersion;
@@ -86,25 +72,15 @@ const Attendance = () => {
     } catch (err) {
       setLegacyError(`Cannot read saved offline actions: ${err.message}`);
     }
-    const timer = window.setInterval(() => {
-      if (isOnline()) load();
-    }, 15000);
-    const stopListening = onRestored(load);
-    window.addEventListener("focus", load);
-    const onLegacySync = (event) => {
-      if (event.detail.userId !== userId) return;
-      const { result } = event.detail;
-      setPending(result.remaining);
-      setLegacyError(result.rejected[0]?.message || (result.remaining.length ? "Sync is waiting for the server or your session." : ""));
-      if (result.synced) load();
-    };
-    window.addEventListener("attendance:legacy-sync", onLegacySync);
+    const refresh = () => { if (isOnline()) load(true); };
+    const timer = window.setInterval(refresh, 15000);
+    const stopListening = onRestored(refresh);
+    window.addEventListener("focus", refresh);
     return () => {
       window.clearInterval(timer);
       versionRef.current++;
       stopListening();
-      window.removeEventListener("focus", load);
-      window.removeEventListener("attendance:legacy-sync", onLegacySync);
+      window.removeEventListener("focus", refresh);
     };
   }, [load, userId]);
 
@@ -139,14 +115,13 @@ const Attendance = () => {
     try {
       setPending(archiveQueueItem(userId, item.id));
       setLegacyError("");
-      await sync();
     } catch (err) {
       setLegacyError(`Cannot archive the offline action: ${err.message}`);
     }
   };
 
   if (loading) return <ModuleLoader moduleName="Attendance" />;
-  if (error) return <div className="p-4"><p role="alert">{error}</p><button onClick={load} className="text-blue-600">Retry</button></div>;
+  if (error) return <div className="p-4"><p role="alert">{error}</p><button onClick={() => load()} className="text-blue-600">Retry</button></div>;
 
   const open = Boolean(data.openRecord);
   const checkedInToday = data.records.some(record => record.date === data.date);
@@ -174,15 +149,14 @@ const Attendance = () => {
               <ul className="list-disc ml-5">
                 {pending.map(item => <li key={item.id}>{item.type === "checkin" ? "Check-in" : "Check-out"} at {new Date(item.clientTimestamp).toLocaleString()} <button type="button" onClick={() => markHandled(item)} className="underline">Mark handled</button></li>)}
               </ul>
-              <p>{legacyError || "A final sync will be attempted when connected."} Unaccepted actions remain on this device; use the correction form below if needed.</p>
-              <button type="button" onClick={sync} className="underline">Retry legacy sync</button>
+              <p>{legacyError || "Offline sync is no longer available."} Actions remain on this device; use the correction form below if needed.</p>
             </div>
           )}
           <button type="button" disabled={saving || connectivity !== "online" || !data.employee || (!open && (!data.employee.canCheckIn || checkedInToday))} onClick={() => submit(open)} className="mt-3 px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50">
             {saving ? "Saving..." : open ? "Check out" : !data.employee?.canCheckIn ? "Check-in unavailable" : checkedInToday ? "Already checked in today" : "Check in"}
           </button>
         </div>
-        <AttendanceRegularizations isAdmin={user?.role === "Admin"} onReviewed={load} />
+        <AttendanceRegularizations isAdmin={user?.role === "Admin"} onReviewed={() => load()} />
         <div className="bg-white rounded-lg shadow overflow-hidden">
           <div className="p-4">
             <h3 className="font-semibold text-lg">Your week</h3>

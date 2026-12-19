@@ -11,7 +11,6 @@ const AuditLog = require('../models/AuditLog');
 const Settings = require('../models/SystemSettings');
 const WorkRequest = require('../models/AttendanceWorkRequest');
 const auth = require('../middleware/auth');
-const { localTime } = require('../utils/attendance');
 
 test('self check-in records location, enforces an open shift and allows overnight checkout', async (t) => {
   const user = { _id: new mongoose.Types.ObjectId(), email: 'employee@example.test', fullName: 'Test Employee', role: 'user' };
@@ -37,8 +36,8 @@ test('self check-in records location, enforces an open shift and allows overnigh
     return query;
   });
   t.mock.method(Employee, 'updateOne', async () => ({ modifiedCount: 1 }));
-  const findSettings = t.mock.method(Settings, 'findOne', () => ({ lean: async () => null }));
-  const findWorkRequest = t.mock.method(WorkRequest, 'findOne', () => {
+  t.mock.method(Settings, 'findOne', () => ({ lean: async () => null }));
+  t.mock.method(WorkRequest, 'findOne', () => {
     const query = { session: () => query, lean: async () => null };
     return query;
   });
@@ -90,12 +89,10 @@ test('self check-in records location, enforces an open shift and allows overnigh
   assert.deepEqual(logs[0].attendanceLocation, { status: 'unavailable' });
   assert.equal(logs[0].metadata.employeeId, String(employee._id));
   assert.equal((await post('', {})).status, 409);
-  const hoursAgo = hours => new Date(Date.now() - hours * 3600000).toISOString();
-  assert.equal((await post('', { clientTimestamp: new Date(Date.now() + 3600000).toISOString() })).status, 400);
-  assert.equal((await post('', { clientTimestamp: hoursAgo(25) })).status, 400);
-  assert.equal((await post('', { clientTimestamp: 'not a date' })).status, 400);
+  assert.equal((await post('', { clientTimestamp: new Date().toISOString() })).status, 410);
+  assert.equal((await post('', { legacyUserId: String(user._id) })).status, 410);
   assert.equal((await post('', { clientRequestId: 'bad id!' })).status, 400);
-  assert.equal((await post('/checkout', { clientTimestamp: hoursAgo(2) })).status, 400);
+  assert.equal((await post('/checkout', { clientTimestamp: new Date().toISOString() })).status, 410);
   checkIn.date = '2020-01-01';
   assert.equal((await post('/checkout', { clientRequestId: 'checkout-123' })).status, 200);
   assert.equal(logs[1].action, 'Attendance Check-out');
@@ -103,19 +100,4 @@ test('self check-in records location, enforces an open shift and allows overnigh
   assert.equal(logs.length, 2);
   assert.equal((await post('/checkout', {})).status, 409);
 
-  const currentSchedule = { startTime: '00:00', timezone: 'Africa/Lagos', graceMinutes: 0, workdays: [0, 1, 2, 3, 4, 5, 6] };
-  const claimed = Array.from({ length: 23 }, (_, index) => new Date(Date.now() - (index + 1) * 3600000))
-    .find(time => {
-      const seconds = localTime(time, currentSchedule.timezone).seconds;
-      return seconds >= 6 * 3600 && seconds < 18 * 3600;
-    });
-  assert.ok(claimed);
-  findSettings.mock.mockImplementation(() => ({ lean: async () => ({ attendanceSchedule: currentSchedule }) }));
-  findWorkRequest.mock.mockImplementation(() => {
-    const query = { session: () => query, lean: async () => ({ type: 'half-day', status: 'approved', startTime: '23:00', timezone: currentSchedule.timezone, graceMinutes: 0 }) };
-    return query;
-  });
-  checkIn = null;
-  assert.equal((await post('', { clientTimestamp: claimed.toISOString() })).status, 201);
-  assert.equal(checkIn.status, 'present');
 });

@@ -69,7 +69,7 @@ const SecuritySettings = () => {
 
   // Bulk Actions
   const [selectedLogs, setSelectedLogs] = useState([]);
-  const [selectAll, setSelectAll] = useState(false);
+  const selectAll = activityLogs.length > 0 && activityLogs.every(log => selectedLogs.includes(log._id));
 
   // Notification Rules
   const [notificationRules, setNotificationRules] = useState([]);
@@ -442,10 +442,8 @@ const SecuritySettings = () => {
   const handleSelectAll = () => {
     if (selectAll) {
       setSelectedLogs([]);
-      setSelectAll(false);
     } else {
       setSelectedLogs(activityLogs.map((log) => log._id));
-      setSelectAll(true);
     }
   };
 
@@ -485,7 +483,6 @@ const SecuritySettings = () => {
       document.body.removeChild(a);
       toast.success(`Exported ${selectedLogs.length} logs`);
       setSelectedLogs([]);
-      setSelectAll(false);
     } catch (error) {
       console.error("Error exporting logs:", error);
       toast.error("Failed to export logs");
@@ -852,8 +849,8 @@ const SecuritySettings = () => {
 
         {/* System Activity Logs */}
         <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-          <div className="p-6 border-b border-gray-200">
-            <div className="flex items-center justify-between mb-4">
+          <div className="p-4 sm:p-6 border-b border-gray-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h2 className="text-xl font-bold text-[#111418]">
                   System Activity Logs
@@ -862,7 +859,7 @@ const SecuritySettings = () => {
                   View and export detailed records of all system events.
                 </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 {selectedLogs.length > 0 && (
                   <>
                     <span className="text-sm text-gray-600">
@@ -870,15 +867,16 @@ const SecuritySettings = () => {
                     </span>
                     <button
                       onClick={handleBulkExport}
+                      aria-label="Export selected logs"
+                      title="Export selected logs"
                       className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium flex items-center gap-2 transition-colors"
                     >
-                      <i className="fa-solid fa-download"></i>
-                      Export Selected
+                      <i aria-hidden="true" className="fa-solid fa-download"></i>
+                      <span className="hidden sm:inline">Export Selected</span>
                     </button>
                     <button
                       onClick={() => {
                         setSelectedLogs([]);
-                        setSelectAll(false);
                       }}
                       className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-medium transition-colors"
                     >
@@ -888,17 +886,21 @@ const SecuritySettings = () => {
                 )}
                 <button
                   onClick={() => setShowNotificationModal(true)}
+                  aria-label="Alert rules"
+                  title="Alert rules"
                   className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium flex items-center gap-2 transition-colors"
                 >
-                  <i className="fa-solid fa-bell"></i>
-                  Alert Rules
+                  <i aria-hidden="true" className="fa-solid fa-bell"></i>
+                  <span className="hidden sm:inline">Alert Rules</span>
                 </button>
                 <button
                   onClick={handleExportCSV}
+                  aria-label="Export all logs"
+                  title="Export all logs"
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium flex items-center gap-2 transition-colors"
                 >
-                  <i className="fa-solid fa-download"></i>
-                  Export All
+                  <i aria-hidden="true" className="fa-solid fa-download"></i>
+                  <span className="hidden sm:inline">Export All</span>
                 </button>
               </div>
             </div>
@@ -934,7 +936,7 @@ const SecuritySettings = () => {
                 </select>
               </div>
 
-              <div className="flex-1 relative">
+              <div className="flex-1 min-w-0 relative">
                 <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
                 <input
                   type="text"
@@ -1060,78 +1062,55 @@ const SecuritySettings = () => {
           </div>
 
           {/* Logs Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-50 border-b border-gray-200">
+          <div className="min-w-0">
+            <label className="flex lg:hidden items-center gap-2 px-4 py-3 bg-gray-50 text-sm text-gray-700">
+              <input type="checkbox" checked={selectAll} disabled={!activityLogs.length || logsLoading} onChange={handleSelectAll} className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500" />
+              Select all visible logs
+            </label>
+            <table className="block lg:table w-full lg:table-fixed">
+              <thead className="hidden lg:table-header-group bg-gray-50 border-b border-gray-200">
                 <tr>
-                  <th className="px-6 py-3 text-left">
+                  <th className="w-10 px-2 py-3 text-left">
                     <input
                       type="checkbox"
                       checked={selectAll}
                       onChange={handleSelectAll}
+                      disabled={!activityLogs.length || logsLoading}
+                      aria-label="Select all visible logs"
                       className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
                     />
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  <th className="px-2 py-3 text-left text-xs font-semibold text-gray-600 uppercase">
                     Timestamp
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  <th className="px-2 py-3 text-left text-xs font-semibold text-gray-600 uppercase">
                     Actor
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  <th className="px-2 py-3 text-left text-xs font-semibold text-gray-600 uppercase">
                     Action
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  <th className="px-2 py-3 text-left text-xs font-semibold text-gray-600 uppercase">
                     IP Address
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  <th className="px-2 py-3 text-left text-xs font-semibold text-gray-600 uppercase">
                     Description
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                  <th className="px-2 py-3 text-left text-xs font-semibold text-gray-600 uppercase">
                     Status
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Actions
+                  <th className="w-14 px-2 py-3 text-left text-xs font-semibold text-gray-600 uppercase">
+                    <span className="sr-only">Actions</span>
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
+              <tbody className="block lg:table-row-group divide-y divide-gray-200">
                 {logsLoading ? (
-                  // Loading skeleton
-                  [...Array(5)].map((_, idx) => (
-                    <tr key={idx} className="animate-pulse">
-                      <td className="px-6 py-4">
-                        <div className="w-4 h-4 bg-gray-200 rounded"></div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="h-4 bg-gray-200 rounded w-32"></div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <div className="w-8 h-8 bg-gray-200 rounded-full"></div>
-                          <div className="h-4 bg-gray-200 rounded w-24"></div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="h-4 bg-gray-200 rounded w-28"></div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="h-4 bg-gray-200 rounded w-24"></div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="h-4 bg-gray-200 rounded w-40"></div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="h-6 bg-gray-200 rounded-full w-20"></div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="h-8 bg-gray-200 rounded w-16"></div>
-                      </td>
-                    </tr>
-                  ))
+                  <tr className="block lg:table-row">
+                    <td colSpan="8" className="block lg:table-cell px-4 py-8 text-center text-sm text-gray-500" role="status">Loading activity logs...</td>
+                  </tr>
                 ) : activityLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan="8" className="px-6 py-12 text-center">
+                  <tr className="block lg:table-row">
+                    <td colSpan="8" className="block lg:table-cell px-4 py-12 text-center">
                       <div className="flex flex-col items-center gap-2">
                         <i className="fa-solid fa-inbox text-gray-300 text-4xl"></i>
                         <p className="text-gray-500 font-medium">
@@ -1145,31 +1124,34 @@ const SecuritySettings = () => {
                   </tr>
                 ) : (
                   activityLogs.map((log) => (
-                    <tr key={log._id} className="hover:bg-gray-50">
-                      <td className="px-6 py-4">
+                    <tr key={log._id} className="block lg:table-row py-3 lg:py-0 hover:bg-gray-50">
+                      <td className="block lg:table-cell px-4 lg:px-2 py-1 lg:py-4">
                         <input
                           type="checkbox"
                           checked={selectedLogs.includes(log._id)}
                           onChange={() => handleSelectLog(log._id)}
+                          aria-label={`Select log for ${log.actor?.userName || "unknown user"}`}
                           className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
                         />
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2 text-sm text-gray-900">
-                          <i className="fa-solid fa-clock text-gray-400"></i>
+                      <td className="block lg:table-cell px-4 lg:px-2 py-1 lg:py-4 align-top break-words">
+                        <span className="lg:hidden text-xs font-semibold text-gray-500">Timestamp: </span>
+                        <span className="text-sm text-gray-900">
                           {new Date(log.timestamp).toLocaleString()}
-                        </div>
+                        </span>
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="block lg:table-cell px-4 lg:px-2 py-1 lg:py-4 align-top break-words">
+                        <span className="lg:hidden text-xs font-semibold text-gray-500">Actor</span>
                         <div className="flex items-center gap-2">
                           <AuditAvatar log={log} className="w-8 h-8 text-xs" />
-                          <div><span className="text-sm text-gray-900">{log.actor?.userName || "Unknown"}</span>
+                          <div className="min-w-0 break-words"><span className="text-sm text-gray-900">{log.actor?.userName || "Unknown"}</span>
                             <p className="text-xs text-gray-500">{log.actor?.identitySource === "authenticated" ? "Authenticated account" : "Identity unverified"}</p>
                             {log.eventSource === "client-submitted" && <p className="text-xs text-gray-500">Client-submitted event</p>}
                           </div>
                         </div>
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="block lg:table-cell px-4 lg:px-2 py-1 lg:py-4 align-top break-words">
+                        <span className="lg:hidden text-xs font-semibold text-gray-500">Action: </span>
                         <span
                           className={`text-sm font-medium ${getActionColor(
                             log.actionColor,
@@ -1178,19 +1160,22 @@ const SecuritySettings = () => {
                           {log.action}
                         </span>
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="block lg:table-cell px-4 lg:px-2 py-1 lg:py-4 align-top break-all">
+                        <span className="lg:hidden text-xs font-semibold text-gray-500">IP address: </span>
                         <span className="text-sm text-gray-900 font-mono">
                           {log.ipAddress || "N/A"}
                         </span>
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="block lg:table-cell px-4 lg:px-2 py-1 lg:py-4 align-top break-words">
+                        <span className="lg:hidden text-xs font-semibold text-gray-500">Description: </span>
                         <span className="text-sm text-gray-600">
                           {log.description}
                         </span>
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="block lg:table-cell px-4 lg:px-2 py-1 lg:py-4 align-top break-words">
+                        <span className="lg:hidden text-xs font-semibold text-gray-500 mr-1">Status:</span>
                         <span
-                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${getStatusColor(
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(
                             log.status,
                           )}`}
                         >
@@ -1200,12 +1185,14 @@ const SecuritySettings = () => {
                           {log.status}
                         </span>
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="block lg:table-cell px-4 lg:px-2 py-1 lg:py-4 align-top">
                         <button
                           onClick={() => handleViewLogDetails(log)}
-                          className="px-3 py-1 text-blue-600 hover:bg-blue-50 rounded-lg text-sm font-medium transition-colors"
+                          aria-label={`View details for ${log.actor?.userName || "unknown user"}`}
+                          title="View details"
+                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg text-sm font-medium transition-colors"
                         >
-                          Details
+                          <i aria-hidden="true" className="fa-solid fa-eye"></i>
                         </button>
                       </td>
                     </tr>
@@ -1216,13 +1203,13 @@ const SecuritySettings = () => {
           </div>
 
           {/* Pagination */}
-          <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
+          <div className="px-4 sm:px-6 py-4 bg-gray-50 border-t border-gray-200 flex flex-wrap gap-3 items-center justify-between">
             <p className="text-sm text-gray-600">
               Showing {(pagination.page - 1) * pagination.limit + 1} to{" "}
               {Math.min(pagination.page * pagination.limit, pagination.total)}{" "}
               of {pagination.total} results
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => handlePageChange(pagination.page - 1)}
                 disabled={pagination.page === 1}
@@ -1236,7 +1223,7 @@ const SecuritySettings = () => {
                   <button
                     key={pageNum}
                     onClick={() => handlePageChange(pageNum)}
-                    className={`px-3 py-1 rounded text-sm font-medium ${
+                    className={`hidden sm:inline-block px-3 py-1 rounded text-sm font-medium ${
                       pagination.page === pageNum
                         ? "bg-blue-600 text-white"
                         : "border border-gray-300 hover:bg-gray-100"
@@ -1248,10 +1235,10 @@ const SecuritySettings = () => {
               })}
               {pagination.pages > 5 && (
                 <>
-                  <span className="px-2 text-gray-500">...</span>
+                  <span className="hidden sm:inline px-2 text-gray-500">...</span>
                   <button
                     onClick={() => handlePageChange(pagination.pages)}
-                    className="px-3 py-1 border border-gray-300 rounded hover:bg-gray-100 text-sm"
+                    className="hidden sm:inline-block px-3 py-1 border border-gray-300 rounded hover:bg-gray-100 text-sm"
                   >
                     {pagination.pages}
                   </button>

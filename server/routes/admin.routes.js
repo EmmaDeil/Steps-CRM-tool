@@ -291,6 +291,14 @@ router.patch('/system-settings', async (req, res) => {
             const error = validateSchedule(req.body.attendanceSchedule);
             if (error) return res.status(400).json({ message: error });
         }
+        if (Object.prototype.hasOwnProperty.call(req.body, 'reverseGeocoderPath')) {
+            const path = req.body.reverseGeocoderPath;
+            if (typeof path !== 'string' || (path !== '' &&
+                (!/^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+\/?$/.test(path) ||
+                 path.split('/').some(part => part === '.' || part === '..')))) {
+                return res.status(400).json({ message: 'Reverse-geocoder must be a same-origin path without query parameters.' });
+            }
+        }
         let settings = await SystemSettings.findOne();
         if (!settings) {
             settings = new SystemSettings(req.body);

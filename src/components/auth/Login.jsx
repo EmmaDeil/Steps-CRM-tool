@@ -206,7 +206,7 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
 
             <label className="flex items-start gap-2 text-xs text-slate-600">
               <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
-              Share approximate device location for the admin audit log (optional).
+              location sharing
             </label>
             <button
               type="submit"
@@ -293,7 +293,7 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
 
             <label className="flex items-start gap-2 text-xs text-slate-600">
               <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
-              Share approximate device location for the admin audit log (optional).
+              Location sharing
             </label>
             <button
               type="submit"
