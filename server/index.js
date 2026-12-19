@@ -551,6 +551,12 @@ async function start() {
       // Sanitize inputs
       const email = (req.body.email || '').toString().trim().toLowerCase();
       const password = (req.body.password || '').toString();
+      let loginLocation;
+      try {
+        loginLocation = validateLocation(req.body.location);
+      } catch {
+        return res.status(400).json({ success: false, error: 'Invalid location' });
+      }
 
       // Validate input
       if (!email || !password) {
