@@ -73,25 +73,15 @@ const Attendance = () => {
     } catch (err) {
       setLegacyError(`Cannot read saved offline actions: ${err.message}`);
     }
-    const timer = window.setInterval(() => {
-      if (isOnline()) load();
-    }, 15000);
-    const stopListening = onRestored(load);
-    window.addEventListener("focus", load);
-    const onLegacySync = (event) => {
-      if (event.detail.userId !== userId) return;
-      const { result } = event.detail;
-      setPending(result.remaining);
-      setLegacyError(result.rejected[0]?.message || (result.remaining.length ? "Sync is waiting for the server or your session." : ""));
-      if (result.synced) load();
-    };
-    window.addEventListener("attendance:legacy-sync", onLegacySync);
+    const refresh = () => { if (isOnline()) load(true); };
+    const timer = window.setInterval(refresh, 15000);
+    const stopListening = onRestored(refresh);
+    window.addEventListener("focus", refresh);
     return () => {
       window.clearInterval(timer);
       versionRef.current++;
       stopListening();
-      window.removeEventListener("focus", load);
-      window.removeEventListener("attendance:legacy-sync", onLegacySync);
+      window.removeEventListener("focus", refresh);
     };
   }, [load, userId]);
 
@@ -184,8 +174,7 @@ const Attendance = () => {
               <ul className="list-disc ml-5">
                 {pending.map(item => <li key={item.id}>{item.type === "checkin" ? "Check-in" : "Check-out"} at {new Date(item.clientTimestamp).toLocaleString()} <button type="button" onClick={() => markHandled(item)} className="underline">Mark handled</button></li>)}
               </ul>
-              <p>{legacyError || "A final sync will be attempted when connected."} Unaccepted actions remain on this device; use the correction form below if needed.</p>
-              <button type="button" onClick={sync} className="underline">Retry legacy sync</button>
+              <p>{legacyError || "Offline sync is no longer available."} Actions remain on this device; use the correction form below if needed.</p>
             </div>
           )}
           <button type="button" disabled={saving || connectivity !== "online" || !data.employee || (!open && (!data.employee.canCheckIn || checkedInToday))} onClick={() => submit(open)} className="mt-3 px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50">
