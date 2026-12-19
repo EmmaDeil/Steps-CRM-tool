@@ -36,7 +36,7 @@ const writeJobTitleAudit = (req, action, description, metadata = {}, session) =>
 
 router.get('/job-titles', async (req, res) => {
     try {
-        const jobTitles = await JobTitle.find().sort({ title: 1 }).lean();
+        const jobTitles = await JobTitle.find().populate('reportsTo', 'title').sort({ title: 1 }).lean();
         res.json({ jobTitles });
     } catch (error) {
         console.error('Error fetching admin job titles:', error);
@@ -44,14 +44,35 @@ router.get('/job-titles', async (req, res) => {
     }
 });
 
+const validateReportsTo = async (reportsTo, currentId = null) => {
+    if (!reportsTo) return null;
+    if (!mongoose.isValidObjectId(reportsTo)) throw Object.assign(new Error('Select a valid reporting title.'), { status: 400 });
+    if (currentId && String(reportsTo) === String(currentId)) throw Object.assign(new Error('A job title cannot report to itself.'), { status: 400 });
+    const parent = await JobTitle.findById(reportsTo).select('_id').lean();
+    if (!parent) throw Object.assign(new Error('The selected reporting title was not found.'), { status: 400 });
+
+    const visited = new Set([String(currentId)]);
+    let cursor = parent;
+    while (cursor) {
+        const cursorId = String(cursor._id);
+        if (visited.has(cursorId)) throw Object.assign(new Error('This reporting line would create a circular hierarchy.'), { status: 400 });
+        visited.add(cursorId);
+        const nextId = (await JobTitle.findById(cursor._id).select('reportsTo').lean())?.reportsTo;
+        cursor = nextId ? await JobTitle.findById(nextId).select('_id').lean() : null;
+    }
+    return parent._id;
+};
+
 router.post('/job-titles', async (req, res) => {
     try {
         const title = String(req.body?.title || '').trim();
         if (!title || title.length > 100) return res.status(400).json({ message: 'Enter a job title between 1 and 100 characters.' });
-        const jobTitle = await JobTitle.create({ title });
-        await writeJobTitleAudit(req, 'created', `Job title added: ${title}`, { jobTitleId: String(jobTitle._id), title });
+        const reportsTo = await validateReportsTo(req.body?.reportsTo);
+        const jobTitle = await JobTitle.create({ title, reportsTo });
+        await writeJobTitleAudit(req, 'created', `Job title added: ${title}`, { jobTitleId: String(jobTitle._id), title, reportsTo: reportsTo ? String(reportsTo) : null });
         res.status(201).json({ jobTitle });
     } catch (error) {
+        if (error.status) return res.status(error.status).json({ message: error.message });
         if (error.code === 11000) return res.status(409).json({ message: 'That job title already exists.' });
         console.error('Error creating job title:', error);
         res.status(500).json({ message: 'Failed to add job title.' });
@@ -65,27 +86,33 @@ router.put('/job-titles/:id', async (req, res) => {
         if (!title || title.length > 100) return res.status(400).json({ message: 'Enter a job title between 1 and 100 characters.' });
         const previous = await JobTitle.findById(req.params.id).lean();
         if (!previous) return res.status(404).json({ message: 'Job title not found.' });
-        if (previous.title === title) return res.json({ jobTitle: previous });
+        const reportsTo = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportsTo')
+            ? await validateReportsTo(req.body.reportsTo, req.params.id)
+            : previous.reportsTo || null;
+        const reportsToChanged = String(previous.reportsTo || '') !== String(reportsTo || '');
+        if (previous.title === title && !reportsToChanged) return res.json({ jobTitle: previous });
         const session = await mongoose.startSession();
         let jobTitle;
         let affectedEmployees = [];
         let affectedUsers = [];
         try {
             await session.withTransaction(async () => {
-                affectedEmployees = await Employee.find({ jobTitle: previous.title })
+                affectedEmployees = previous.title === title ? [] : await Employee.find({ jobTitle: previous.title })
                     .select('_id firstName lastName email userRef')
                     .session(session)
                     .lean();
-                affectedUsers = await User.find({ jobTitle: previous.title })
+                affectedUsers = previous.title === title ? [] : await User.find({ jobTitle: previous.title })
                     .select('_id employeeRef email firstName fullName')
                     .session(session)
                     .lean();
-                jobTitle = await JobTitle.findByIdAndUpdate(req.params.id, { $set: { title } }, { new: true, runValidators: true, session });
-                await Promise.all([
-                    Employee.updateMany({ jobTitle: previous.title }, { $set: { jobTitle: title } }, { session }),
-                    User.updateMany({ jobTitle: previous.title }, { $set: { jobTitle: title } }, { session }),
-                    JobRequisition.updateMany({ title: previous.title }, { $set: { title } }, { session }),
-                ]);
+                jobTitle = await JobTitle.findByIdAndUpdate(req.params.id, { $set: { title, reportsTo } }, { new: true, runValidators: true, session });
+                if (previous.title !== title) {
+                    await Promise.all([
+                        Employee.updateMany({ jobTitle: previous.title }, { $set: { jobTitle: title } }, { session }),
+                        User.updateMany({ jobTitle: previous.title }, { $set: { jobTitle: title } }, { session }),
+                        JobRequisition.updateMany({ title: previous.title }, { $set: { title } }, { session }),
+                    ]);
+                }
                 const employeeAuditEntries = affectedEmployees.map(employee => {
                     const employeeName = [employee.firstName, employee.lastName].filter(Boolean).join(' ') || employee.email;
                     return {
@@ -135,8 +162,10 @@ router.put('/job-titles/:id', async (req, res) => {
                 if (employeeAuditEntries.length || accountOnlyAuditEntries.length) {
                     await AuditLog.insertMany([...employeeAuditEntries, ...accountOnlyAuditEntries], { session });
                 }
-                await writeJobTitleAudit(req, 'updated', `Job title updated: ${previous.title} → ${title}`, {
+                await writeJobTitleAudit(req, 'updated', `Job title updated: ${previous.title}${previous.title !== title ? ` → ${title}` : ''}${reportsToChanged ? ' (reporting line changed)' : ''}`, {
                     jobTitleId: String(jobTitle._id), oldTitle: previous.title, title,
+                    oldReportsTo: previous.reportsTo ? String(previous.reportsTo) : null,
+                    reportsTo: reportsTo ? String(reportsTo) : null,
                 }, session);
             });
         } finally {
@@ -205,6 +234,7 @@ router.put('/job-titles/:id', async (req, res) => {
         }
         res.json({ jobTitle });
     } catch (error) {
+        if (error.status) return res.status(error.status).json({ message: error.message });
         if (error.code === 11000) return res.status(409).json({ message: 'That job title already exists.' });
         console.error('Error updating job title:', error);
         res.status(500).json({ message: 'Failed to update job title.' });
@@ -223,6 +253,9 @@ router.delete('/job-titles/:id', async (req, res) => {
         ]);
         if (employeeCount || userCount || requisitionCount) {
             return res.status(409).json({ message: 'This title is assigned to an employee or job posting. Update those records before deleting it.' });
+        }
+        if (await JobTitle.exists({ reportsTo: jobTitle._id })) {
+            return res.status(409).json({ message: 'Other job titles report to this title. Reassign them before deleting it.' });
         }
         await JobTitle.deleteOne({ _id: req.params.id });
         await writeJobTitleAudit(req, 'deleted', `Job title deleted: ${jobTitle.title}`, { jobTitleId: String(jobTitle._id), title: jobTitle.title });

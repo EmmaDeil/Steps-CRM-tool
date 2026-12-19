@@ -5,7 +5,7 @@ import ModuleLoader from "../common/ModuleLoader";
 import { apiService } from "../../services/api";
 import { useAuth } from "../../context/useAuth";
 import { isOnline, onRestored } from "../../services/connectivity";
-import { archiveQueueItem, flushQueue, readQueue } from "../../services/attendanceQueue";
+import { archiveQueueItem, readQueue } from "../../services/attendanceQueue";
 import { useConnectivity } from "../../hooks/useConnectivity";
 import { formatCheckedInDuration } from "../../utils/attendanceTime";
 import { getDeviceLocation } from "../../utils/deviceLocation";
@@ -61,24 +61,6 @@ const Attendance = () => {
     }
   }, []);
 
-  const sync = useCallback(async () => {
-    if (!userId) return;
-    try {
-      const queued = readQueue(userId);
-      setPending(queued);
-      if (!queued.length || !isOnline()) return;
-      const result = await flushQueue(userId, apiService.attendance);
-      setPending(result.remaining);
-      setLegacyError(result.rejected[0]?.message || (result.remaining.length ? "Sync is waiting for the server or your session." : ""));
-      if (result.synced) {
-        toast.success(`${result.synced} previous offline attendance action${result.synced > 1 ? "s" : ""} synced.`);
-        await load();
-      }
-    } catch (err) {
-      setLegacyError(`Cannot read or sync the saved offline actions: ${err.message}`);
-    }
-  }, [userId, load]);
-
   useEffect(() => {
     const versionRef = loadVersion;
     load();
@@ -92,31 +74,22 @@ const Attendance = () => {
     }, 15000);
     const stopListening = onRestored(load);
     window.addEventListener("focus", load);
-    const onLegacySync = (event) => {
-      if (event.detail.userId !== userId) return;
-      const { result } = event.detail;
-      setPending(result.remaining);
-      setLegacyError(result.rejected[0]?.message || (result.remaining.length ? "Sync is waiting for the server or your session." : ""));
-      if (result.synced) load();
-    };
-    window.addEventListener("attendance:legacy-sync", onLegacySync);
     return () => {
       window.clearInterval(timer);
       versionRef.current++;
       stopListening();
       window.removeEventListener("focus", load);
-      window.removeEventListener("attendance:legacy-sync", onLegacySync);
     };
   }, [load, userId]);
 
   const submit = async (checkout) => {
     setSaving(true);
     try {
-      const location = checkout ? undefined : await getDeviceLocation();
       if (!isOnline()) {
-        toast.error("Attendance requires a connection. Request a correction if you missed a check-in.");
+        toast.error("Attendance is online-only. Reconnect and try again, or request a correction if you missed a check-in.");
         return;
       }
+      const location = checkout ? undefined : await getDeviceLocation();
       if (checkout) {
         await apiService.attendance.checkOut();
       } else {
@@ -140,7 +113,6 @@ const Attendance = () => {
     try {
       setPending(archiveQueueItem(userId, item.id));
       setLegacyError("");
-      await sync();
     } catch (err) {
       setLegacyError(`Cannot archive the offline action: ${err.message}`);
     }
@@ -199,8 +171,7 @@ const Attendance = () => {
               <ul className="list-disc ml-5">
                 {pending.map(item => <li key={item.id}>{item.type === "checkin" ? "Check-in" : "Check-out"} at {new Date(item.clientTimestamp).toLocaleString()} <button type="button" onClick={() => markHandled(item)} className="underline">Mark handled</button></li>)}
               </ul>
-              <p>{legacyError || "A final sync will be attempted when connected."} Unaccepted actions remain on this device; use the correction form below if needed.</p>
-              <button type="button" onClick={sync} className="underline">Retry legacy sync</button>
+              <p>{legacyError || "Old offline actions are not submitted automatically. Request a correction below if an entry needs review."} Unaccepted actions remain on this device.</p>
             </div>
           )}
           <button type="button" disabled={saving || connectivity !== "online" || !data.employee || (!open && (!data.employee.canCheckIn || checkedInToday))} onClick={() => submit(open)} className="mt-3 px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50">

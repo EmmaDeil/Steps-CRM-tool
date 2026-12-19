@@ -1,8 +1,6 @@
 import { createContext, useState, useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
-import apiService, { apiService as moduleApi } from "../services/api";
-import { flushQueue, readQueue } from "../services/attendanceQueue";
-import { isOnline, onRestored } from "../services/connectivity";
+import apiService from "../services/api";
 import { toast } from "react-hot-toast";
 
 const AuthContext = createContext(null);
@@ -94,43 +92,6 @@ export const AuthProvider = ({ children }) => {
 
     return () => clearInterval(permissionsInterval);
   }, [isAuthenticated, refreshUser]);
-
-  useEffect(() => {
-    const userId = user?._id || user?.id;
-    if (!isAuthenticated || !userId) return;
-    let active = true;
-    let rejected = false;
-    const syncLegacy = async () => {
-      if (!active || rejected || !isOnline()) return;
-      try {
-        if (!readQueue(userId).length) return;
-        const result = await flushQueue(userId, moduleApi.attendance);
-        if (!active) return;
-        window.dispatchEvent(new CustomEvent("attendance:legacy-sync", { detail: { userId, result } }));
-        if (result.synced) toast.success(`${result.synced} previous offline attendance action(s) synced.`);
-        if (result.rejected.length) {
-          rejected = true;
-          toast.error(`An old attendance action could not sync: ${result.rejected[0].message} Open Attendance to request a correction.`, { duration: 8000, id: "attendance-legacy-rejected" });
-        }
-      } catch (error) {
-        if (active) {
-          rejected = true;
-          toast.error(`Cannot read saved attendance actions: ${error.message}`, { id: "attendance-legacy-error" });
-        }
-      }
-    };
-    syncLegacy();
-    const timer = window.setInterval(syncLegacy, 60000);
-    const stopListening = onRestored(() => {
-      rejected = false;
-      syncLegacy();
-    });
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-      stopListening();
-    };
-  }, [isAuthenticated, user?._id, user?.id]);
 
   const checkAuth = async () => {
     setLoading(true);

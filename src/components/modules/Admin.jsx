@@ -811,17 +811,22 @@ const Admin = () => {
     );
   }
 
-  if (activeView === "job-titles") {
+  if (activeView === "user-job-titles") {
     return (
       <div className="min-h-screen bg-gray-50 flex flex-col">
         <Breadcrumb
           items={[
             { label: "Home", href: "/home", icon: "fa-house" },
             { label: "Admin Controls", onClick: () => setSearchParams({ view: "dashboard" }), icon: "fa-user-shield" },
+            { label: "User Management", onClick: () => setSearchParams({ view: "users" }), icon: "fa-users" },
             { label: "Job Titles", icon: "fa-briefcase" },
           ]}
         />
-        <div className="w-full max-w-8xl mx-auto px-4 sm:px-6 lg:px-4 py-8 flex-1">
+        <div className="w-full max-w-none min-w-0 px-3 py-5 sm:px-5 lg:px-8 flex-1">
+          <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200">
+            <button type="button" onClick={() => setSearchParams({ view: "users" })} className="border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-600 hover:text-blue-700">Users &amp; access</button>
+            <button type="button" aria-current="page" className="border-b-2 border-blue-700 px-4 py-3 text-sm font-semibold text-blue-700">Job titles</button>
+          </div>
           <JobTitleManagement />
         </div>
         <Footer variant="admin" />
@@ -1094,7 +1099,11 @@ const Admin = () => {
             { label: "User Management", icon: "fa-users" },
           ]}
         />
-        <div className="w-full p-6">
+        <div className="w-full min-w-0 px-3 py-5 sm:px-5 lg:px-8">
+          <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200">
+            <button type="button" aria-current="page" className="border-b-2 border-blue-700 px-4 py-3 text-sm font-semibold text-blue-700">Users &amp; access</button>
+            <button type="button" onClick={() => setSearchParams({ view: "user-job-titles" })} className="border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-600 hover:text-blue-700">Job titles</button>
+          </div>
           {/* Header */}
           <div className="mb-6">
             <div className="flex items-center justify-between">
@@ -2192,13 +2201,6 @@ const Admin = () => {
           >
             <i className="fa-solid fa-warehouse"></i>
             Store Locations
-          </button>
-          <button
-            onClick={() => setSearchParams({ view: "job-titles" })}
-            className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-[#111418] rounded-lg font-medium flex items-center gap-2 transition-colors"
-          >
-            <i className="fa-solid fa-briefcase"></i>
-            Job Titles
           </button>
           <button
             disabled={backingUp}
