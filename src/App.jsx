@@ -1,8 +1,6 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./context/useAuth";
-import Login from "./components/auth/Login";
-import Signup from "./components/auth/Signup";
-import ForgotPassword from "./components/auth/ForgotPassword";
+import AuthPortal from "./components/auth/AuthPortal";
 import VerifyEmail from "./components/auth/VerifyEmail";
 import Home from "./home/Home";
 import Profile from "./components/Profile";
@@ -12,6 +10,7 @@ import NotFound from "./components/NotFound";
 import VisitorSignIn from "./components/VisitorSignIn";
 import { Toaster } from "react-hot-toast";
 import Navbar from "./components/Navbar";
+import ConnectivityBanner from "./components/ConnectivityBanner";
 
 // Defined outside App so React never sees a new component type on re-renders,
 // preventing unmount/remount of child routes when App re-renders.
@@ -29,10 +28,12 @@ function App() {
   return (
     <>
       <Toaster position="top-right" />
+      <ConnectivityBanner />
       <Routes>
-        <Route path="/" element={<Login />} />
-        <Route path="/signup" element={<Signup />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/" element={<AuthPortal />} />
+        <Route path="/login" element={<AuthPortal />} />
+        <Route path="/signup" element={<AuthPortal />} />
+        <Route path="/forgot-password" element={<AuthPortal />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/visitor/:token" element={<VisitorSignIn />} />
 

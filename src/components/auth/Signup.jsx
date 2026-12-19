@@ -1,9 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../context/useAuth";
 import toast from "react-hot-toast";
+import api from "../../services/api";
+import { onRestored } from "../../services/connectivity";
 
-const Signup = () => {
+const Signup = ({ onSwitchMode, isEmbedded = false }) => {
   const navigate = useNavigate();
   const { signup } = useAuth();
   const [formData, setFormData] = useState({
@@ -60,55 +62,45 @@ const Signup = () => {
     minLength: 8,
   });
 
-  useEffect(() => {
-    let mounted = true;
-    const fetchDepartments = async () => {
-      try {
-        setDepartmentsLoading(true);
-        // apiService returns response body thanks to interceptor
-        const res = await (
-          await import("../../services/api")
-        ).default.get("/api/departments");
-        if (mounted && res?.departments) setDepartments(res.departments);
-      } catch (err) {
-        console.error("Failed to fetch departments:", err);
-      } finally {
-        if (mounted) setDepartmentsLoading(false);
-      }
-    };
+  const [loadFailed, setLoadFailed] = useState(false);
 
-    const fetchJobTitles = async () => {
-      try {
-        setJobTitlesLoading(true);
-        const res = await (
-          await import("../../services/api")
-        ).default.get("/api/job-titles");
-        if (mounted && res?.jobTitles) setJobTitles(res.jobTitles);
-      } catch (err) {
-        console.error("Failed to fetch job titles:", err);
-      } finally {
-        if (mounted) setJobTitlesLoading(false);
-      }
-    };
-
-    const fetchPasswordPolicy = async () => {
-      try {
-        const res = await (
-          await import("../../services/api")
-        ).default.get("/api/auth/password-policy");
-        if (mounted && res) setPasswordPolicy(res);
-      } catch (err) {
-        console.error("Failed to fetch password policy:", err);
-      }
-    };
-
-    fetchDepartments();
-    fetchJobTitles();
-    fetchPasswordPolicy();
-    return () => {
-      mounted = false;
-    };
+  const loadFormData = useCallback(async () => {
+    setDepartmentsLoading(true);
+    setJobTitlesLoading(true);
+    const [departmentsResult, jobTitlesResult, policyResult] = await Promise.allSettled([
+      api.get("/api/departments"),
+      api.get("/api/job-titles"),
+      api.get("/api/auth/password-policy"),
+    ]);
+    if (departmentsResult.status === "fulfilled" && departmentsResult.value?.departments) {
+      setDepartments(departmentsResult.value.departments);
+    }
+    if (jobTitlesResult.status === "fulfilled" && jobTitlesResult.value?.jobTitles) {
+      setJobTitles(jobTitlesResult.value.jobTitles);
+    }
+    if (policyResult.status === "fulfilled" && policyResult.value) {
+      setPasswordPolicy(policyResult.value);
+    }
+    setLoadFailed(
+      [departmentsResult, jobTitlesResult, policyResult].some((result) => result.status === "rejected"),
+    );
+    setDepartmentsLoading(false);
+    setJobTitlesLoading(false);
   }, []);
+
+  useEffect(() => {
+    loadFormData();
+    return onRestored(loadFormData);
+  }, [loadFormData]);
+
+  const loadFailedNotice = loadFailed && (
+    <div role="alert" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+      Couldn't load departments, job titles or password rules from the server.{" "}
+      <button type="button" onClick={loadFormData} className="font-semibold underline">
+        Try again
+      </button>
+    </div>
+  );
 
   // Validate and return sanitized payload or null on failure. Sets inline errors on failure.
   const validateForm = () => {
@@ -221,8 +213,8 @@ const Signup = () => {
     try {
       const result = await signup(payload);
       if (result.success) {
-        toast.success("Account created successfully!");
-        navigate("/home");
+        toast.success(result.message || "Account created. Please wait for administrator activation.");
+        navigate("/");
       } else {
         toast.error(result.error || "Failed to create account");
       }
@@ -244,6 +236,184 @@ const Signup = () => {
     if (passwordStrength < 70) return "Medium";
     return "Strong";
   };
+
+  // If embedded inside AuthPortal
+  if (isEmbedded) {
+    return (
+      <div className="w-full">
+        <div className="mb-4 auth-fade-up">
+          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Create Account</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Join your organization's portal
+          </p>
+        </div>
+
+        {loadFailedNotice}
+        <form onSubmit={handleSubmit} className="space-y-3 auth-stagger">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">First Name</label>
+              <input
+                name="firstName"
+                type="text"
+                required
+                value={formData.firstName}
+                onChange={handleChange}
+                placeholder="John"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              />
+              {errors.firstName && <p className="text-[10px] text-red-500 mt-0.5">{errors.firstName}</p>}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Last Name</label>
+              <input
+                name="lastName"
+                type="text"
+                required
+                value={formData.lastName}
+                onChange={handleChange}
+                placeholder="Doe"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              />
+              {errors.lastName && <p className="text-[10px] text-red-500 mt-0.5">{errors.lastName}</p>}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 mb-1">Corporate Email</label>
+            <input
+              name="email"
+              type="email"
+              required
+              value={formData.email}
+              onChange={handleChange}
+              placeholder="john.doe@company.com"
+              className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+            />
+            {errors.email && <p className="text-[10px] text-red-500 mt-0.5">{errors.email}</p>}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Department</label>
+              <select
+                name="department"
+                required
+                value={formData.department}
+                onChange={handleChange}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              >
+                <option value="">Select Dept</option>
+                {departments.map((dept) => (
+                  <option key={dept._id || dept.code} value={dept.name}>
+                    {dept.name}
+                  </option>
+                ))}
+              </select>
+              {errors.department && <p className="text-[10px] text-red-500 mt-0.5">{errors.department}</p>}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Job Title</label>
+              <select
+                name="jobTitle"
+                required
+                value={formData.jobTitle}
+                onChange={handleChange}
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              >
+                <option value="">Select Title</option>
+                {jobTitles.map((title) => (
+                  <option key={title} value={title}>
+                    {title}
+                  </option>
+                ))}
+              </select>
+              {errors.jobTitle && <p className="text-[10px] text-red-500 mt-0.5">{errors.jobTitle}</p>}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Password</label>
+              <input
+                name="password"
+                type={showPassword ? "text" : "password"}
+                required
+                value={formData.password}
+                onChange={handleChange}
+                placeholder="••••••••"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              />
+              {errors.password && <p className="text-[10px] text-red-500 mt-0.5">{errors.password}</p>}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">Confirm Password</label>
+              <input
+                name="confirmPassword"
+                type={showConfirmPassword ? "text" : "password"}
+                required
+                value={formData.confirmPassword}
+                onChange={handleChange}
+                placeholder="••••••••"
+                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600"
+              />
+              {errors.confirmPassword && <p className="text-[10px] text-red-500 mt-0.5">{errors.confirmPassword}</p>}
+            </div>
+          </div>
+
+          {/* Strength Bar */}
+          {formData.password && (
+            <div className="space-y-1 pt-1">
+              <div className="flex justify-between text-[10px] text-slate-600">
+                <span>Strength</span>
+                <span className="font-semibold text-slate-800">{getPasswordStrengthText()}</span>
+              </div>
+              <div className="w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
+                <div className={`h-full transition-all duration-300 ${getPasswordStrengthColor()}`} style={{ width: `${passwordStrength}%` }}></div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 pt-1 text-[11px]">
+            <input
+              type="checkbox"
+              name="terms"
+              id="terms"
+              checked={formData.terms}
+              onChange={handleChange}
+              className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <label htmlFor="terms" className="text-slate-600">
+              I agree to the <span className="text-indigo-600 underline font-semibold">Terms</span> & <span className="text-indigo-600 underline font-semibold">Privacy Policy</span>
+            </label>
+          </div>
+          {errors.terms && <p className="text-[10px] text-red-500">{errors.terms}</p>}
+
+          <button
+            type="submit"
+            disabled={isLoading || !isFormComplete()}
+            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+          >
+            {isLoading ? "Creating Account..." : "Complete Registration"}
+          </button>
+
+          <div className="text-center pt-2 text-xs text-slate-500">
+            Already have an account?{" "}
+            <button
+              type="button"
+              onClick={() => onSwitchMode ? onSwitchMode('login') : navigate('/')}
+              className="text-indigo-600 hover:text-indigo-700 font-bold"
+            >
+              Sign In
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex overflow-hidden bg-white">
@@ -268,7 +438,7 @@ const Signup = () => {
                 <i className="fa-solid fa-building text-2xl text-white"></i>
               </div>
               <div>
-                <h2 className="text-2xl font-bold">Netlink</h2>
+                <h2 className="text-2xl font-bold">Ping</h2>
                 <p className="text-sm text-purple-200">
                   Enterprise Management System
                 </p>
@@ -333,7 +503,7 @@ const Signup = () => {
           {/* Footer */}
           <div className="text-sm text-purple-200">
             <p>
-              © {new Date().getFullYear()} Netlink App. All rights reserved.
+              © {new Date().getFullYear()} Ping. All rights reserved.
             </p>
             <p className="mt-2">Trusted by organizations worldwide</p>
           </div>
@@ -348,7 +518,7 @@ const Signup = () => {
             <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-900 to-purple-900 shadow-lg mb-4">
               <i className="fa-solid fa-building text-2xl text-white"></i>
             </div>
-            <h2 className="text-2xl font-bold text-gray-900">Netlink</h2>
+            <h2 className="text-2xl font-bold text-gray-900">Ping</h2>
           </div>
 
           {/* Form Header */}
@@ -357,12 +527,13 @@ const Signup = () => {
               Create your account
             </h1>
             <p className="text-gray-600">
-              Fill in your information to get started with Netlink
+              Fill in your information to get started with Ping
             </p>
           </div>
 
           {/* Signup Form */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
+            {loadFailedNotice}
             <form onSubmit={handleSubmit} className="space-y-5">
               {/* Name Fields */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -435,7 +606,7 @@ const Signup = () => {
                   htmlFor="email"
                   className="block text-sm font-medium text-gray-700 mb-2"
                 >
-                  Work Email <span className="text-red-500">*</span>
+                  Corporate Email <span className="text-red-500">*</span>
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
@@ -575,9 +746,8 @@ const Signup = () => {
                     className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-gray-400 hover:text-gray-600 transition-colors"
                   >
                     <i
-                      className={`fa-solid text-sm ${
-                        showPassword ? "fa-eye-slash" : "fa-eye"
-                      }`}
+                      className={`fa-solid text-sm ${showPassword ? "fa-eye-slash" : "fa-eye"
+                        }`}
                     ></i>
                   </button>
                 </div>
@@ -586,13 +756,12 @@ const Signup = () => {
                     <div className="flex items-center justify-between text-xs mb-1">
                       <span className="text-gray-600">Password strength</span>
                       <span
-                        className={`font-medium ${
-                          passwordStrength < 40
-                            ? "text-red-600"
-                            : passwordStrength < 70
-                              ? "text-yellow-600"
-                              : "text-green-600"
-                        }`}
+                        className={`font-medium ${passwordStrength < 40
+                          ? "text-red-600"
+                          : passwordStrength < 70
+                            ? "text-yellow-600"
+                            : "text-green-600"
+                          }`}
                       >
                         {getPasswordStrengthText()}
                       </span>
@@ -641,9 +810,8 @@ const Signup = () => {
                     className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-gray-400 hover:text-gray-600 transition-colors"
                   >
                     <i
-                      className={`fa-solid text-sm ${
-                        showConfirmPassword ? "fa-eye-slash" : "fa-eye"
-                      }`}
+                      className={`fa-solid text-sm ${showConfirmPassword ? "fa-eye-slash" : "fa-eye"
+                        }`}
                     ></i>
                   </button>
                 </div>

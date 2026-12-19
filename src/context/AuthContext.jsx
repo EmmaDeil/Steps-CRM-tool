@@ -1,6 +1,8 @@
 import { createContext, useState, useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
-import apiService from "../services/api";
+import apiService, { apiService as moduleApi } from "../services/api";
+import { flushQueue, readQueue } from "../services/attendanceQueue";
+import { isOnline, onRestored } from "../services/connectivity";
 import { toast } from "react-hot-toast";
 
 const AuthContext = createContext(null);
@@ -23,10 +25,9 @@ export const AuthProvider = ({ children }) => {
     }
   });
   const [loading, setLoading] = useState(true);
-  const [isAuthenticated, setIsAuthenticated] = useState(
-    !!localStorage.getItem("authToken"),
-  );
-  const [_sessionConfig, setSessionConfig] = useState(SESSION_CONFIG);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authUnavailable, setAuthUnavailable] = useState(false);
+  const [, setSessionConfig] = useState(SESSION_CONFIG);
   const lastActivityWriteRef = useRef(0);
 
   // Update last activity timestamp
@@ -64,6 +65,13 @@ export const AuthProvider = ({ children }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const response = await apiService.get("/api/auth/verify");
+    if (!response.success || !response.data?.user) throw new Error("Unable to refresh your account.");
+    setUser((previous) => ({ ...previous, ...response.data.user }));
+    return response.data.user;
+  }, []);
+
   // Re-fetch user permissions every 60 seconds so Admin-granted/revoked access
   // takes effect without requiring the user to re-login.
   useEffect(() => {
@@ -71,14 +79,7 @@ export const AuthProvider = ({ children }) => {
 
     const permissionsInterval = setInterval(async () => {
       try {
-        const response = await apiService.get("/api/auth/verify");
-        if (response.success && response.data?.user) {
-          // Only update the user object — don't touch token or other session state
-          setUser((prev) => ({
-            ...prev,
-            ...response.data.user,
-          }));
-        }
+        await refreshUser();
       } catch (error) {
         // If the server explicitly rejected the token (401) or deactivated the account (403), log out immediately
         if (error.response?.status === 401 || error.response?.status === 403) {
@@ -92,49 +93,82 @@ export const AuthProvider = ({ children }) => {
     }, 60000); // every 60 seconds
 
     return () => clearInterval(permissionsInterval);
-  }, [isAuthenticated]);
+  }, [isAuthenticated, refreshUser]);
+
+  useEffect(() => {
+    const userId = user?._id || user?.id;
+    if (!isAuthenticated || !userId) return;
+    let active = true;
+    let rejected = false;
+    const syncLegacy = async () => {
+      if (!active || rejected || !isOnline()) return;
+      try {
+        if (!readQueue(userId).length) return;
+        const result = await flushQueue(userId, moduleApi.attendance);
+        if (!active) return;
+        window.dispatchEvent(new CustomEvent("attendance:legacy-sync", { detail: { userId, result } }));
+        if (result.synced) toast.success(`${result.synced} previous offline attendance action(s) synced.`);
+        if (result.rejected.length) {
+          rejected = true;
+          toast.error(`An old attendance action could not sync: ${result.rejected[0].message} Open Attendance to request a correction.`, { duration: 8000, id: "attendance-legacy-rejected" });
+        }
+      } catch (error) {
+        if (active) {
+          rejected = true;
+          toast.error(`Cannot read saved attendance actions: ${error.message}`, { id: "attendance-legacy-error" });
+        }
+      }
+    };
+    syncLegacy();
+    const timer = window.setInterval(syncLegacy, 60000);
+    const stopListening = onRestored(() => {
+      rejected = false;
+      syncLegacy();
+    });
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      stopListening();
+    };
+  }, [isAuthenticated, user?._id, user?.id]);
 
   const checkAuth = async () => {
+    setLoading(true);
     try {
-      const token = localStorage.getItem("authToken");
-      if (token) {
-        // Get remember me preference
-        const rememberMe = localStorage.getItem("rememberMe") === "true";
-        const lastActivity = localStorage.getItem("lastActivity");
+      const rememberMe = localStorage.getItem("rememberMe") === "true";
+      const lastActivity = localStorage.getItem("lastActivity");
 
-        setSessionConfig({
-          rememberMe,
-          lastActivity: lastActivity ? parseInt(lastActivity) : null,
-        });
+      setSessionConfig({
+        rememberMe,
+        lastActivity: lastActivity ? parseInt(lastActivity) : null,
+      });
 
-        // Verify token with backend
-        const response = await apiService.get("/api/auth/verify");
-        if (response.success) {
-          setUser(response.data.user);
-          setIsAuthenticated(true);
-          updateActivity();
-        } else {
-          // Token invalid but don't auto-logout - let user manually logout or try to use the app
-          console.warn("Token verification failed:", response.error);
-          setUser(null);
-          setIsAuthenticated(false);
-          localStorage.removeItem("authToken");
-          localStorage.removeItem("authUser");
-        }
+      const response = await apiService.get("/api/auth/verify");
+      setAuthUnavailable(false);
+      if (response.success) {
+        setUser(response.data.user);
+        setIsAuthenticated(true);
+        updateActivity();
+      } else {
+        setUser(null);
+        setIsAuthenticated(false);
+        localStorage.removeItem("authUser");
       }
     } catch (error) {
       // Clear auth on explicit server rejection (401) or deactivated account (403)
       if (error.response?.status === 401 || error.response?.status === 403) {
-        console.error(
-          "Auth check failed - unauthorized or deactivated:",
-          error,
-        );
+        setAuthUnavailable(false);
+        if (error.response?.data?.error !== "No authentication token provided") {
+          console.error(
+            "Auth check failed - unauthorized or deactivated:",
+            error,
+          );
+        }
         setUser(null);
         setIsAuthenticated(false);
-        localStorage.removeItem("authToken");
         localStorage.removeItem("authUser");
       } else {
-        // Network error or other issue - keep user logged in
+        setAuthUnavailable(true);
         console.warn("Auth check failed (network issue):", error.message);
       }
     } finally {
@@ -142,11 +176,12 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const login = async (email, password, rememberMe = false) => {
+  const login = async (email, password, rememberMe = false, location) => {
     try {
       const response = await apiService.post("/api/auth/login", {
         email,
         password,
+        location,
       });
       if (response && response.success) {
         // Check if MFA verification is needed
@@ -160,7 +195,6 @@ export const AuthProvider = ({ children }) => {
 
         // Check if MFA setup is required by org policy
         if (response.mfaSetupRequired) {
-          localStorage.setItem("authToken", response.data.token);
           localStorage.setItem("authUser", JSON.stringify(response.data.user));
           localStorage.setItem("rememberMe", rememberMe.toString());
           setUser(response.data.user);
@@ -170,8 +204,6 @@ export const AuthProvider = ({ children }) => {
           return { success: true, mfaSetupRequired: true };
         }
 
-        // Normal login — store token
-        localStorage.setItem("authToken", response.data.token);
         localStorage.setItem("authUser", JSON.stringify(response.data.user));
         localStorage.setItem("rememberMe", rememberMe.toString());
 
@@ -180,7 +212,7 @@ export const AuthProvider = ({ children }) => {
         setSessionConfig((prev) => ({ ...prev, rememberMe }));
         updateActivity();
 
-        return { success: true };
+        return { success: true, mustChangePassword: response.mustChangePassword };
       }
       return { success: false, error: response?.error || "Login failed" };
     } catch (error) {
@@ -193,14 +225,14 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const verifyMfa = async (mfaPendingToken, code, rememberMe = false) => {
+  const verifyMfa = async (mfaPendingToken, code, rememberMe = false, location) => {
     try {
       const response = await apiService.post("/api/auth/mfa-verify", {
         mfaPendingToken,
         code,
+        location,
       });
       if (response && response.success) {
-        localStorage.setItem("authToken", response.data.token);
         localStorage.setItem("authUser", JSON.stringify(response.data.user));
         localStorage.setItem("rememberMe", rememberMe.toString());
         setUser(response.data.user);
@@ -232,11 +264,7 @@ export const AuthProvider = ({ children }) => {
       const response = await apiService.post("/api/auth/signup", userData);
       // response is now the response body (thanks to interceptor)
       if (response && response.success) {
-        localStorage.setItem("authToken", response.data.token);
-        localStorage.setItem("authUser", JSON.stringify(response.data.user));
-        setUser(response.data.user);
-        setIsAuthenticated(true);
-        return { success: true };
+        return { success: true, message: response.message };
       }
       return { success: false, error: response?.error || "Signup failed" };
     } catch (error) {
@@ -261,7 +289,6 @@ export const AuthProvider = ({ children }) => {
       // Still logout on frontend even if backend call fails
     } finally {
       // Clear all auth data
-      localStorage.removeItem("authToken");
       localStorage.removeItem("authUser");
       localStorage.removeItem("rememberMe");
       localStorage.removeItem("lastActivity");
@@ -313,6 +340,7 @@ export const AuthProvider = ({ children }) => {
     user,
     loading,
     isAuthenticated,
+    authUnavailable,
     login,
     verifyMfa,
     signup,
@@ -321,6 +349,7 @@ export const AuthProvider = ({ children }) => {
     resetPassword,
     updatePassword,
     checkAuth,
+    refreshUser,
     updateActivity,
   };
 

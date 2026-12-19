@@ -69,10 +69,32 @@ const maintenanceTicketSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
     },
+    // Free-text team name managed dynamically via the FM Controls roster
+    // (see MaintenanceControl.teams) rather than a fixed enum.
     assignedTeam: {
       type: String,
-      enum: ["HVAC Team", "Plumbing Team", "Electrical Team", "General Maintenance", "IT Support", "Security Team", "Unassigned"],
+      trim: true,
       default: "Unassigned",
+    },
+    relatedAsset: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Asset",
+    },
+    relatedPMSchedule: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PreventiveMaintenanceSchedule",
+    },
+    approvalStatus: {
+      type: String,
+      enum: ["Not Required", "Pending Approval", "Approved", "Rejected"],
+      default: "Not Required",
+    },
+    approvedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+    approvedAt: {
+      type: Date,
     },
     estimatedCost: {
       type: Number,
@@ -153,7 +175,7 @@ const maintenanceTicketSchema = new mongoose.Schema(
 );
 
 // Generate unique ticket number before saving
-maintenanceTicketSchema.pre("save", async function (next) {
+maintenanceTicketSchema.pre("save", async function () {
   if (this.isNew && !this.ticketNumber) {
     const date = new Date();
     const year = date.getFullYear();
@@ -168,11 +190,9 @@ maintenanceTicketSchema.pre("save", async function (next) {
     
     this.ticketNumber = `MT-${year}${month}-${String(count + 1).padStart(4, "0")}`;
   }
-  next();
 });
 
 // Add indexes for better query performance
-maintenanceTicketSchema.index({ ticketNumber: 1 });
 maintenanceTicketSchema.index({ status: 1 });
 maintenanceTicketSchema.index({ priority: 1 });
 maintenanceTicketSchema.index({ assignedTo: 1 });

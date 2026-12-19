@@ -41,7 +41,7 @@ async function sendApprovalEmail(requestData) {
   }
 
   const approvalLink = `${frontendUrl}/material-requests?action=approve&id=${requestData._id}`;
-  
+
   const lineItemsHTML = requestData.lineItems.map(item => `
     <tr>
       <td style="padding: 8px; border: 1px solid #ddd;">${item.itemName}</td>
@@ -105,7 +105,7 @@ async function sendApprovalEmail(requestData) {
       console.log('Approval Link:', approvalLink);
       return { success: true, message: 'Email logged (dev mode)' };
     }
-    
+
     await transporter.sendMail(mailOptions);
     return { success: true, message: 'Email sent successfully' };
   } catch (error) {
@@ -121,7 +121,7 @@ async function sendPOReviewEmail(poData) {
   }
 
   const reviewLink = `${frontendUrl}/purchase-orders?action=review&id=${poData._id}`;
-  
+
   const mailOptions = {
     from: emailUser,
     to: poData.requesterEmail,
@@ -159,11 +159,75 @@ async function sendPOReviewEmail(poData) {
       console.log('Review Link:', reviewLink);
       return { success: true, message: 'Email logged (dev mode)' };
     }
-    
+
     await transporter.sendMail(mailOptions);
     return { success: true, message: 'Email sent successfully' };
   } catch (error) {
     console.error('Error sending email:', error);
+    return { success: false, error: error.message };
+  }
+}
+
+// Send temporary password email
+async function sendTemporaryPasswordEmail(userData, tempPassword) {
+  if (!userData.email) {
+    throw new Error('Email is required to send temporary password email');
+  }
+
+  const loginLink = `${frontendUrl}/login`;
+
+  const mailOptions = {
+    from: emailUser,
+    to: userData.email,
+    subject: 'Your Temporary Password for Ping',
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+        <div style="background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%); padding: 32px 24px; text-align: center;">
+          <h2 style="color: white; margin: 0; font-size: 22px; font-weight: 700;">Temporary Password Dispatched</h2>
+        </div>
+        <div style="padding: 32px 24px;">
+          <p style="color: #374151; font-size: 16px;">Dear ${userData.fullName || userData.firstName || 'User'},</p>
+          <p style="color: #4b5563; line-height: 1.6;">
+            We received a request to reset your password. A temporary password has been generated for your account.
+          </p>
+          
+          <div style="background: #f8fafc; border: 2px dashed #3b82f6; border-radius: 12px; padding: 20px; text-align: center; margin: 24px 0;">
+            <p style="color: #64748b; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;">Your Temporary Password</p>
+            <span style="font-size: 28px; font-weight: 800; letter-spacing: 4px; color: #1e40af; font-family: 'Courier New', monospace;">${tempPassword}</span>
+          </div>
+
+          <p style="color: #ef4444; font-size: 14px; font-weight: 600;">
+            ⚠️ Note: Upon logging in with this temporary password, you will be required to change your password immediately.
+          </p>
+
+          <div style="text-align: center; margin: 30px 0;">
+            <a href="${loginLink}" style="background-color: #0d6efd; color: white; padding: 12px 30px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">
+              Log In Now
+            </a>
+          </div>
+
+          <p style="color: #6b7280; font-size: 13px;">
+            If you didn't request a password reset, please notify your system administrator immediately.
+          </p>
+        </div>
+        <div style="background-color: #f9fafb; border-top: 1px solid #e5e7eb; padding: 16px 24px; text-align: center;">
+          <p style="color: #9ca3af; font-size: 12px; margin: 0;">This is an automated email — do not reply.</p>
+        </div>
+      </div>
+    `,
+  };
+
+  try {
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('📧 Temporary password email would be sent to:', mailOptions.to);
+      console.log('Temporary Password:', tempPassword);
+      return { success: true, message: 'Email logged (dev mode)', tempPassword };
+    }
+
+    await transporter.sendMail(mailOptions);
+    return { success: true, message: 'Email sent successfully' };
+  } catch (error) {
+    console.error('Error sending temporary password email:', error);
     return { success: false, error: error.message };
   }
 }
@@ -175,7 +239,7 @@ async function sendPasswordResetEmail(userData, resetToken) {
   }
 
   const resetLink = `${frontendUrl}/reset-password?token=${resetToken}`;
-  
+
   const mailOptions = {
     from: emailUser,
     to: userData.email,
@@ -208,7 +272,7 @@ async function sendPasswordResetEmail(userData, resetToken) {
       console.log('Reset Link:', resetLink);
       return { success: true, message: 'Email logged (dev mode)', resetLink };
     }
-    
+
     await transporter.sendMail(mailOptions);
     return { success: true, message: 'Email sent successfully' };
   } catch (error) {
@@ -340,7 +404,7 @@ async function sendSecurityAlertEmail(recipientEmails, alertData) {
       console.log('Alert:', alertData.title, '- Severity:', alertData.severity);
       return { success: true, message: 'Email logged (dev mode)' };
     }
-    
+
     await transporter.sendMail(mailOptions);
     return { success: true, message: 'Security alert email sent successfully' };
   } catch (error) {
@@ -408,7 +472,7 @@ async function sendNotificationRuleEmail(rule, logData, recipientEmails) {
       console.log('Rule:', rule.name, '- Action:', logData.action);
       return { success: true, message: 'Email logged (dev mode)' };
     }
-    
+
     await transporter.sendMail(mailOptions);
     return { success: true, message: 'Notification email sent successfully' };
   } catch (error) {
@@ -424,12 +488,12 @@ async function sendSignatureRequestEmail(documentData, recipientEmail, recipient
   }
 
   const signLink = `${frontendUrl}/docsign/sign/${documentData._id}`;
-  
+
   // Fetch company branding if customBranding is enabled
   let companyName = '';
   let companyLogo = '';
   let primaryColor = '#137fec';
-  
+
   if (documentData.customBranding) {
     try {
       const SystemSettings = require('../models/SystemSettings');
@@ -443,7 +507,7 @@ async function sendSignatureRequestEmail(documentData, recipientEmail, recipient
       console.warn('Could not fetch system settings for branding:', error);
     }
   }
-  
+
   const mailOptions = {
     from: emailUser,
     to: recipientEmail,
@@ -509,7 +573,7 @@ async function sendSignatureRequestEmail(documentData, recipientEmail, recipient
       console.log('Document:', documentData.name);
       return { success: true, message: 'Email logged (dev mode)' };
     }
-    
+
     await transporter.sendMail(mailOptions);
     return { success: true, message: 'Signature request email sent successfully' };
   } catch (error) {
@@ -608,11 +672,11 @@ async function sendWelcomeVerificationEmail(email, name, verificationToken) {
   const mailOptions = {
     from: emailUser,
     to: email,
-    subject: 'Welcome to Steps CRM - Please Verify Your Email',
+    subject: 'Welcome to Ping - Please Verify Your Email',
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden;">
         <div style="background-color: #0d6efd; padding: 24px; text-align: center;">
-          <h2 style="color: white; margin: 0; font-size: 24px;">Welcome to Steps CRM! 🚀</h2>
+          <h2 style="color: white; margin: 0; font-size: 24px;">Welcome to Ping! 🚀</h2>
         </div>
         
         <div style="padding: 32px 24px;">
@@ -649,7 +713,7 @@ async function sendWelcomeVerificationEmail(email, name, verificationToken) {
       console.log('   Verification Link:', verifyLink);
       return { success: true, message: 'Verification email logged (dev mode)' };
     }
-    
+
     await transporter.sendMail(mailOptions);
     return { success: true, message: 'Verification email sent successfully' };
   } catch (error) {
@@ -658,15 +722,166 @@ async function sendWelcomeVerificationEmail(email, name, verificationToken) {
   }
 }
 
+// Notify the assigned reliever to review a leave request's coverage before approval
+async function sendLeaveRelieverEmail(data) {
+  if (!data.relieverEmail) {
+    throw new Error('relieverEmail is required to send reliever notification email');
+  }
+
+  const reviewDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+  // Decode base64 data-URL attachments into nodemailer's expected format
+  const attachmentsList = Array.isArray(data.attachments) ? data.attachments : [];
+  const mailAttachments = attachmentsList
+    .filter((a) => a && a.fileData && typeof a.fileData === 'string')
+    .map((a) => {
+      const match = a.fileData.match(/^data:(.*);base64,(.*)$/);
+      return {
+        filename: a.fileName || 'attachment',
+        content: match ? match[2] : a.fileData,
+        encoding: 'base64',
+      };
+    });
+
+  const mailOptions = {
+    from: emailUser,
+    to: data.relieverEmail,
+    subject: `Action Required: Cover for ${data.employeeName || 'a colleague'}'s Leave`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+        <div style="background: linear-gradient(135deg, #0d6efd 0%, #3b82f6 100%); padding: 28px 24px; text-align: center;">
+          <h2 style="color: white; margin: 0; font-size: 22px;">Leave Coverage Notice</h2>
+        </div>
+        <div style="padding: 28px 24px;">
+          <p style="color: #374151; font-size: 16px;">Hello ${data.relieverName || 'there'},</p>
+          <p style="color: #4b5563; line-height: 1.6;">
+            The above request is going on leave. Kindly look through the request before it is being approved.
+          </p>
+          <div style="background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px 20px; margin: 20px 0;">
+            <p style="margin: 4px 0; color: #374151;"><strong>Employee:</strong> ${data.employeeName || 'N/A'}</p>
+            <p style="margin: 4px 0; color: #374151;"><strong>Leave Type:</strong> ${data.leaveType || 'N/A'}</p>
+            <p style="margin: 4px 0; color: #374151;"><strong>From:</strong> ${data.fromDate || 'N/A'}</p>
+            <p style="margin: 4px 0; color: #374151;"><strong>To:</strong> ${data.toDate || 'N/A'}</p>
+            <p style="margin: 4px 0; color: #374151;"><strong>Days:</strong> ${data.days || 'N/A'}</p>
+            ${data.reason ? `<p style="margin: 4px 0; color: #374151;"><strong>Reason:</strong> ${data.reason}</p>` : ''}
+          </div>
+          <p style="color: #ef4444; font-size: 14px; font-weight: 600;">
+            ⏳ Please review this request within 1 day (by ${reviewDeadline}) before it proceeds for approval.
+          </p>
+          ${mailAttachments.length > 0 ? `<p style="color: #4b5563; font-size: 14px;">📎 ${mailAttachments.length} attachment(s) included for your review.</p>` : ''}
+        </div>
+        <div style="background-color: #f9fafb; border-top: 1px solid #e5e7eb; padding: 16px 24px; text-align: center;">
+          <p style="color: #9ca3af; font-size: 12px; margin: 0;">This is an automated email — do not reply.</p>
+        </div>
+      </div>
+    `,
+    ...(mailAttachments.length > 0 ? { attachments: mailAttachments } : {}),
+  };
+
+  try {
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('📧 Reliever notification email would be sent to:', mailOptions.to);
+      return { success: true, message: 'Email logged (dev mode)' };
+    }
+
+    await transporter.sendMail(mailOptions);
+    return { success: true, message: 'Email sent successfully' };
+  } catch (error) {
+    console.error('Error sending reliever notification email:', error);
+    return { success: false, error: error.message };
+  }
+}
+
+// Send payslip email after a payroll run is marked paid
+async function sendPayslipEmail(employeeDoc, run, empRow) {
+  const fmt = (n) => `₦${Number(n || 0).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`;
+  const periodLabel = `${run.period?.paymentSchedule || ''} ${run.period?.year}-${String((run.period?.month ?? 0) + 1).padStart(2, '0')}`;
+  const d = run.deductions || {};
+
+  const row = (label, value, bold = false) => `
+    <tr>
+      <td style="padding: 8px 12px; border-bottom: 1px solid #eee; ${bold ? 'font-weight: bold;' : ''}">${label}</td>
+      <td style="padding: 8px 12px; border-bottom: 1px solid #eee; text-align: right; ${bold ? 'font-weight: bold;' : ''}">${value}</td>
+    </tr>`;
+
+  const mailOptions = {
+    from: emailUser,
+    to: employeeDoc.email,
+    subject: `Payslip — ${periodLabel}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <h2 style="color: #0d6efd; margin-bottom: 4px;">Payslip</h2>
+        <p style="color: #666; margin-top: 0;">${periodLabel}</p>
+        <p>Dear ${employeeDoc.firstName || empRow.name},</p>
+        <p>Your salary for this period has been paid. Here is your breakdown:</p>
+
+        <table style="width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 14px;">
+          <tr style="background-color: #0d6efd; color: white;">
+            <th style="padding: 10px 12px; text-align: left;">Earnings</th>
+            <th style="padding: 10px 12px; text-align: right;">Amount</th>
+          </tr>
+          ${row('Base Salary', fmt(empRow.baseSalary))}
+          ${(empRow.bonus || 0) > 0 ? row('Bonus', fmt(empRow.bonus)) : ''}
+          ${(empRow.allowances || 0) > 0 ? row('Allowances', fmt(empRow.allowances)) : ''}
+          ${(empRow.overtime || 0) > 0 ? row(`Overtime (${empRow.overtime} hrs)`, fmt((empRow.overtime || 0) * (run.payRates?.overtimeRate || 0))) : ''}
+          ${(empRow.commission || 0) > 0 ? row('Commission', fmt(empRow.commission)) : ''}
+          ${row('Gross Pay', fmt(empRow.grossPay), true)}
+        </table>
+
+        <table style="width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 14px;">
+          <tr style="background-color: #dc3545; color: white;">
+            <th style="padding: 10px 12px; text-align: left;">Deductions</th>
+            <th style="padding: 10px 12px; text-align: right;">Amount</th>
+          </tr>
+          ${row(d.usePayeBrackets ? 'PAYE Tax (graduated)' : `Tax (${d.taxRate || 0}%)`, fmt(empRow.taxAmount))}
+          ${row(`Pension (${d.pensionRate || 0}%)`, fmt(empRow.pensionAmount))}
+          ${(d.healthInsurance || 0) > 0 ? row('Health Insurance', fmt(d.healthInsurance)) : ''}
+          ${(d.otherDeductions || 0) > 0 ? row('Other Deductions', fmt(d.otherDeductions)) : ''}
+          ${(empRow.advanceDeduction || 0) > 0 ? row('Salary Advance Repayment', fmt(empRow.advanceDeduction)) : ''}
+          ${(empRow.personalDeductions || 0) > 0 ? row('Personal Deductions', fmt(empRow.personalDeductions)) : ''}
+        </table>
+
+        <div style="background-color: #d4edda; border: 1px solid #28a745; border-radius: 8px; padding: 16px; text-align: center;">
+          <span style="font-size: 13px; color: #155724;">NET PAY</span><br/>
+          <span style="font-size: 28px; font-weight: bold; color: #155724;">${fmt(empRow.netPay)}</span>
+        </div>
+
+        <p style="color: #666; font-size: 12px; margin-top: 24px;">
+          This is an automated payslip from the payroll system. Please contact HR with any questions.
+        </p>
+      </div>
+    `,
+  };
+
+  try {
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('📧 Payslip email would be sent to:', mailOptions.to);
+      return { success: true, message: 'Email logged (dev mode)' };
+    }
+    await transporter.sendMail(mailOptions);
+    return { success: true, message: 'Payslip email sent' };
+  } catch (error) {
+    console.error('Error sending payslip email:', error);
+    return { success: false, error: error.message };
+  }
+}
+
 module.exports = {
   sendApprovalEmail,
   sendPOReviewEmail,
   sendPasswordResetEmail,
+  sendTemporaryPasswordEmail,
   sendEmailOTP,
   sendWelcomeVerificationEmail,
   sendSecurityAlertEmail,
   sendNotificationRuleEmail,
   sendSignatureRequestEmail,
   sendInventoryExpiryAlertEmail,
+  sendLeaveRelieverEmail,
+  sendPayslipEmail,
   transporter,
 };

@@ -9,6 +9,7 @@ import ApprovalSettings from "./ApprovalSettings";
 import SystemSettings from "./SystemSettings";
 import SkuItemManager from "./SkuItemManager";
 import StoreLocations from "./StoreLocations";
+import AuditAvatar from "../common/AuditAvatar";
 
 const DEFAULT_ROLE_PERMISSIONS = {
   userManagement: {
@@ -214,8 +215,8 @@ const Admin = () => {
       if (logFilterAction) params.append("action", logFilterAction);
       if (logFilterStatus) params.append("status", logFilterStatus);
       const res = await apiService.get(`/api/admin/logs?${params}`);
-      setLogs(res.data?.logs || []);
-      setLogPagination(res.data?.pagination || { total: 0, pages: 1 });
+      setLogs(res.logs || []);
+      setLogPagination(res.pagination || { total: 0, pages: 1 });
     } catch (err) {
       console.error("Error fetching logs:", err);
       toast.error("Failed to load audit logs");
@@ -275,7 +276,7 @@ const Admin = () => {
           apiService.get("/api/users"),
         ]);
 
-      const users = usersRes.data || [];
+      const users = Array.isArray(usersRes) ? usersRes : [];
       const activeUsersCount = users.filter(
         (u) => u.status === "Active",
       ).length;
@@ -932,24 +933,13 @@ const Admin = () => {
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 border-b border-gray-200">
                     <tr>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Timestamp
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Actor
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Action
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Description
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Status
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        IP
-                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Timestamp</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Actor</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Action</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Description</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Device location</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Status</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">IP</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
@@ -963,9 +953,7 @@ const Admin = () => {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
-                            <div className="w-7 h-7 rounded-full bg-blue-600 text-white text-xs flex items-center justify-center font-bold shrink-0">
-                              {log.actor?.initials || "?"}
-                            </div>
+                            <AuditAvatar log={log} className="w-7 h-7 text-xs" />
                             <div>
                               <p className="font-medium text-gray-800 text-xs">
                                 {log.actor?.userName || "System"}
@@ -973,6 +961,8 @@ const Admin = () => {
                               <p className="text-gray-400 text-[10px]">
                                 {log.actor?.userEmail}
                               </p>
+                              <p className="text-gray-500 text-[10px]">{log.actor?.identitySource === "authenticated" ? "Authenticated account" : "Identity unverified"}</p>
+                              {log.eventSource === "client-submitted" && <p className="text-gray-500 text-[10px]">Client-submitted event</p>}
                             </div>
                           </div>
                         </td>
@@ -983,8 +973,11 @@ const Admin = () => {
                             {log.action}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-gray-700 max-w-xs truncate">
-                          {log.description}
+                        <td className="px-4 py-3 text-gray-700 max-w-xs truncate">{log.description}</td>
+                        <td className="px-4 py-3 text-gray-700 text-xs">
+                          {(log.attendanceLocation || log.loginLocation)?.status === 'available'
+                            ? `${(log.attendanceLocation || log.loginLocation).latitude}, ${(log.attendanceLocation || log.loginLocation).longitude} (±${(log.attendanceLocation || log.loginLocation).accuracy} m; self-reported)`
+                            : (log.attendanceLocation || log.loginLocation)?.status === 'unavailable' ? 'Unavailable' : '—'}
                         </td>
                         <td className="px-4 py-3">
                           <span

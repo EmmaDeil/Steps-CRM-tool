@@ -5,6 +5,7 @@ const EmployeeSchema = new mongoose.Schema({
   lastName: { type: String, required: true },
   email: { type: String, required: true },
   phone: { type: String },
+  cug: { type: String, default: '' }, // Closed User Group number
   dateOfBirth: { type: Date },
   department: { type: String },
   jobTitle: { type: String },
@@ -12,6 +13,7 @@ const EmployeeSchema = new mongoose.Schema({
   status: { type: String, default: 'Active', enum: ['Active', 'On Leave', 'Inactive', 'Terminated'] },
   avatar: { type: String, default: '' }, // Stores base64 data URL (data:image/png;base64,...)
   employeeId: { type: String },
+  attendanceVersion: { type: Number, default: 0, select: false },
   salary: { type: Number, default: 0 },
   paySchedule: {
     type: String,
@@ -57,7 +59,7 @@ const EmployeeSchema = new mongoose.Schema({
 });
 
 // Virtual for full name since UI expects `e.name`
-EmployeeSchema.virtual('name').get(function() {
+EmployeeSchema.virtual('name').get(function () {
   return `${this.firstName} ${this.lastName}`;
 });
 

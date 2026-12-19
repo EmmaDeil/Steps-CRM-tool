@@ -25,6 +25,9 @@ const SystemSettings = () => {
     emailSmtp: "smtp.mailtrap.io",
     attendanceApiKey: "",
   });
+  const [attendanceSchedule, setAttendanceSchedule] = useState({
+    startTime: "09:00", timezone: "Africa/Lagos", graceMinutes: 20, workdays: [1, 2, 3, 4, 5],
+  });
 
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [userStandardSettings, setUserStandardSettings] = useState({
@@ -63,6 +66,7 @@ const SystemSettings = () => {
             emailSmtp: response.emailSmtp || "smtp.mailtrap.io",
             attendanceApiKey: response.attendanceApiKey || "",
           });
+          if (response.attendanceSchedule) setAttendanceSchedule(response.attendanceSchedule);
           setMaintenanceMode(Boolean(response.maintenanceMode));
         }
       } catch (error) {
@@ -127,6 +131,7 @@ const SystemSettings = () => {
         ...generalSettings,
         ...themeSettings,
         ...integrations,
+        attendanceSchedule,
         maintenanceMode,
       };
       await apiService.patch("/api/admin/system-settings", payload);
@@ -134,7 +139,7 @@ const SystemSettings = () => {
       toast.success("System settings updated successfully!");
     } catch (error) {
       console.error("Error saving system settings:", error);
-      toast.error("Failed to save settings");
+      toast.error(error.serverData?.message || "Failed to save settings");
     } finally {
       setIsSaving(false);
     }
@@ -434,6 +439,31 @@ const SystemSettings = () => {
                   </span>
                 </label>
               </div>
+            </div>
+          </section>
+
+          <section>
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">Attendance schedule</h3>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-50 p-6 rounded-xl border border-gray-100">
+              <label>Start time
+                <input type="time" value={attendanceSchedule.startTime} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, startTime: e.target.value })} className="block w-full rounded border-gray-300" />
+              </label>
+              <label>Timezone (IANA)
+                <input type="text" value={attendanceSchedule.timezone} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, timezone: e.target.value })} className="block w-full rounded border-gray-300" />
+              </label>
+              <label>Grace period (minutes)
+                <input type="number" min="0" max="1439" value={attendanceSchedule.graceMinutes} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, graceMinutes: Number(e.target.value) })} className="block w-full rounded border-gray-300" />
+              </label>
+              <fieldset className="md:col-span-3">
+                <legend>Working days</legend>
+                <div className="flex flex-wrap gap-3 mt-2">
+                  {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day, index) => (
+                    <label key={day} className="flex items-center gap-1">
+                      <input type="checkbox" checked={attendanceSchedule.workdays.includes(index)} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, workdays: e.target.checked ? [...attendanceSchedule.workdays, index] : attendanceSchedule.workdays.filter(value => value !== index) })} /> {day}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
             </div>
           </section>
 

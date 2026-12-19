@@ -16,14 +16,14 @@ const checkSecurityPermission = (requiredPermission) => {
     try {
       // Extract token from Authorization header
       const authHeader = req.headers.authorization;
-      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
+      const token = req.cookies?.authToken || bearerToken;
+      if (!token) {
         return res.status(401).json({ 
           success: false, 
           error: 'No authorization token provided' 
         });
       }
-
-      const token = authHeader.substring(7); // Remove 'Bearer ' prefix
       
       // Verify token
       const decoded = jwt.verify(token, JWT_SECRET);
@@ -106,14 +106,14 @@ const checkSecurityRole = (allowedRoles) => {
   return async (req, res, next) => {
     try {
       const authHeader = req.headers.authorization;
-      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
+      const token = req.cookies?.authToken || bearerToken;
+      if (!token) {
         return res.status(401).json({ 
           success: false, 
           error: 'No authorization token provided' 
         });
       }
-
-      const token = authHeader.substring(7);
       const decoded = jwt.verify(token, JWT_SECRET);
       const user = await UserModel.findById(decoded.userId);
       

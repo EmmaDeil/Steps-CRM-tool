@@ -122,13 +122,12 @@ const poReceiptSchema = new mongoose.Schema(
 );
 
 // Auto-generate Receipt Number
-poReceiptSchema.pre('validate', async function (next) {
+poReceiptSchema.pre('validate', async function () {
   if (!this.receiptNumber) {
     const randomSuffix = Math.floor(10000 + Math.random() * 90000);
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
     this.receiptNumber = `REC-${yearMonth}-${randomSuffix}`;
   }
-  next();
 });
 
 module.exports = mongoose.model('POReceipt', poReceiptSchema);

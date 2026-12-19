@@ -1,0 +1,68 @@
+✓ Connected to MongoDB
+Updated modules to match seed data
+📅 Auto-archive scheduled to run daily at 2:00 AM (next run: 12/19/2026, 2:00:00 AM)
+📅 Inventory expiry alerts scheduled daily at 8:00 AM (next run: 12/19/2026, 8:00:00 AM)
+📅 Preventive maintenance job scheduled daily at 7:00 AM (next run: 12/19/2026, 7:00:00 AM)
+Ping backend listening on http://localhost:4000
+WebSocket server ready for real-time updates
+[0mGET /api/health [32m200[0m 4.829 ms - 186[0m
+🛠️ Preventive maintenance job: no schedules due
+📦 Inventory expiry job: no expiring items found
+📦 Auto-archive: No logs to archive
+[0mPOST /api/auth/login [33m401[0m 484.530 ms - 53[0m
+[0mPOST /api/auth/login [31m500[0m 317.246 ms - 40[0m
+[0mPOST /api/auth/login [31m500[0m 296.836 ms - 40[0m
+[0mGET /api/auth/verify [33m401[0m 2.091 ms - 60[0m
+[0mGET /api/auth/verify [33m401[0m 0.413 ms - 60[0m
+[0mGET /api/job-titles [36m304[0m 122.635 ms - -[0m
+[0mGET /api/departments [36m304[0m 121.151 ms - -[0m
+[0mGET /api/auth/password-policy [36m304[0m 113.220 ms - -[0m
+[0mGET /api/job-titles [36m304[0m 109.146 ms - -[0m
+[0mGET /api/departments [36m304[0m 138.889 ms - -[0m
+[0mGET /api/auth/password-policy [36m304[0m 119.982 ms - -[0m
+[0mGET /api/auth/verify [33m401[0m 0.469 ms - 60[0m
+[0mGET /api/auth/verify [33m401[0m 0.318 ms - 60[0m
+[0mGET /api/departments [36m304[0m 110.495 ms - -[0m
+[0mGET /api/job-titles [36m304[0m 117.084 ms - -[0m
+[0mGET /api/auth/password-policy [36m304[0m 124.431 ms - -[0m
+[0mGET /api/departments [36m304[0m 112.789 ms - -[0m
+[0mGET /api/job-titles [36m304[0m 112.008 ms - -[0m
+[0mGET /api/auth/password-policy [36m304[0m 110.523 ms - -[0m
+✓ MongoDB reconnected
+✓ MongoDB reconnected
+[0mGET /api/health [31m503[0m 12.858 ms - 189[0m
+[0mGET /api/departments [0m-[0m - ms - -[0m
+[0mGET /api/auth/password-policy [0m-[0m - ms - -[0m
+[0mGET /api/job-titles [0m-[0m - ms - -[0m
+[0mGET /api/auth/verify [33m401[0m 0.930 ms - 60[0m
+[0mGET /api/auth/verify [33m401[0m 0.408 ms - 60[0m
+[0mGET /api/health [31m503[0m 1.187 ms - 189[0m
+[0mGET /api/departments [0m-[0m - ms - -[0m
+[0mGET /api/auth/password-policy [0m-[0m - ms - -[0m
+[0mGET /api/job-titles [0m-[0m - ms - -[0m
+[0mGET /api/health [31m503[0m 0.404 ms - 189[0m
+[0mGET /api/health [31m503[0m 0.306 ms - 189[0m
+[0mGET /api/departments [0m-[0m - ms - -[0m
+[0mGET /api/job-titles [0m-[0m - ms - -[0m
+[0mGET /api/auth/password-policy [0m-[0m - ms - -[0m
+[0mGET /api/health [31m503[0m 0.716 ms - 189[0m
+[0mGET /api/auth/password-policy [0m-[0m - ms - -[0m
+[0mGET /api/job-titles [0m-[0m - ms - -[0m
+[0mGET /api/departments [0m-[0m - ms - -[0m
+[0mGET /api/health [31m503[0m 0.526 ms - 189[0m
+[0mGET /api/health [31m503[0m 0.380 ms - 189[0m
+[0mGET /api/auth/password-policy [0m-[0m - ms - -[0m
+[0mGET /api/job-titles [0m-[0m - ms - -[0m
+[0mGET /api/departments [0m-[0m - ms - -[0m
+[0mGET /api/health [31m503[0m 0.960 ms - 189[0m
+[0mGET /api/departments [0m-[0m - ms - -[0m
+[0mGET /api/health [31m503[0m 0.617 ms - 189[0m
+[0mGET /api/job-titles [0m-[0m - ms - -[0m
+[0mGET /api/auth/password-policy [0m-[0m - ms - -[0m
+[0mGET /api/departments [0m-[0m - ms - -[0m
+[0mGET /api/job-titles [0m-[0m - ms - -[0m
+[0mGET /api/auth/password-policy [0m-[0m - ms - -[0m
+[0mGET /api/health [31m503[0m 0.535 ms - 189[0m
+[0mGET /api/departments [0m-[0m - ms - -[0m
+[0mGET /api/job-titles [0m-[0m - ms - -[0m
+[0mGET /api/auth/password-policy [0m-[0m - ms - -[0m

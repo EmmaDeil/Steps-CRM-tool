@@ -160,31 +160,38 @@ async function createLeaveRequest(data) {
 }
 
 async function updateLeaveRequestStatus(id, status, comments, approverType) {
-  const request = await LeaveRequest.findById(id);
-  if (!request) throw new Error('Leave request not found');
-  
-  request.status = status;
-  request.updatedAt = new Date();
-  
+  const updates = { status, updatedAt: new Date() };
   if (approverType === 'manager') {
-    request.managerComments = comments;
+    updates.managerComments = comments;
     if (status === 'approved_manager') {
-      request.managerApprovedAt = new Date();
-      request.status = 'pending_hr'; // Move to HR approval
+      updates.managerApprovedAt = new Date();
+      updates.status = 'pending_hr';
     } else if (status === 'rejected_manager') {
-      request.managerRejectedAt = new Date();
-      request.status = 'rejected';
+      updates.managerRejectedAt = new Date();
+      updates.status = 'rejected';
     }
   } else if (approverType === 'hr') {
-    request.hrComments = comments;
+    updates.hrComments = comments;
     if (status === 'approved') {
-      request.hrApprovedAt = new Date();
+      updates.hrApprovedAt = new Date();
+      updates.adminApproved = true;
     } else if (status === 'rejected') {
-      request.hrRejectedAt = new Date();
+      updates.hrRejectedAt = new Date();
+      updates.adminApproved = false;
     }
   }
-  
-  return request.save();
+  const pending = approverType === 'manager' ? ['pending_manager'] : ['pending_manager', 'pending_hr'];
+  const request = await LeaveRequest.findOneAndUpdate(
+    { _id: id, status: { $in: pending } },
+    { $set: updates },
+    { new: true, runValidators: true }
+  );
+  if (!request) {
+    const error = new Error('Leave request not found or already decided');
+    error.status = 409;
+    throw error;
+  }
+  return request;
 }
 
 // Travel Request functions

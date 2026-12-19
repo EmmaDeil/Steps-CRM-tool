@@ -5,8 +5,11 @@ const cors = require('cors');
 const morgan = require('morgan');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const cookieParser = require('cookie-parser');
 const mongoSanitize = require('express-mongo-sanitize');
 const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const path = require('path');
 const dotenv = require('dotenv');
 // Ensure .env is loaded even when the server is started from the repo root
@@ -38,7 +41,14 @@ const RoleModel = require('./models/Role');
 const BudgetCategoryModel = require('./models/BudgetCategory');
 const InventoryItemModel = require('./models/InventoryItem');
 const NotificationModel = require('./models/Notification');
-const { validatePassword, getPasswordPolicy } = require('./utils/passwordValidator');
+const PreventiveMaintenanceScheduleModel = require('./models/PreventiveMaintenanceSchedule');
+const { generateTicketForSchedule } = require('./routes/maintenancePreventive.routes');
+const { validatePassword } = require('./utils/passwordValidator');
+const { auditRequestContext, getClientIP } = require('./utils/auditContext');
+const { validateLocation } = require('./utils/attendance');
+const { removeUserAuditDetails, removeAttendanceLocation } = require('./utils/auditPrivacy');
+const auditProfilePicture = require('./utils/auditProfilePicture');
+const { updateEmployeeAndAccount, resolveEmployeeForUser, normalizeWorkArrangement } = require('./utils/employeeAccount');
 
 // Static lists used to seed the DB when empty
 const DEFAULT_ROLES = [
@@ -108,6 +118,7 @@ const DEFAULT_DEPARTMENTS = [
   { name: 'Legal', code: 'LEG', icon: 'fa-gavel', color: 'red' },
   { name: 'Marketing', code: 'MKT', icon: 'fa-bullhorn', color: 'orange' },
   { name: 'Operations', code: 'OPS', icon: 'fa-cogs', color: 'gray' },
+  
 ];
 
 const DEFAULT_JOB_TITLES = [
@@ -122,27 +133,35 @@ const DEFAULT_JOB_TITLES = [
 ];
 const VendorModel = require('./models/Vendor');
 const approvalRuleRoutes = require('./routes/approvalRule.routes');
-const { sendApprovalEmail, sendPOReviewEmail, sendPasswordResetEmail, sendSecurityAlertEmail, sendNotificationRuleEmail, sendEmailOTP, sendInventoryExpiryAlertEmail, sendWelcomeVerificationEmail } = require('./utils/emailService');
+const { sendApprovalEmail, sendPOReviewEmail, sendPasswordResetEmail, sendTemporaryPasswordEmail, sendSecurityAlertEmail, sendNotificationRuleEmail, sendEmailOTP, sendInventoryExpiryAlertEmail, sendWelcomeVerificationEmail, sendLeaveRelieverEmail } = require('./utils/emailService');
 const { sendSMSOTP } = require('./utils/smsService');
 const { buildApprovalChain } = require('./utils/approvalRuleHelper');
 const { Server } = require('socket.io');
 const http = require('http');
 
 const app = express();
+app.use(auditRequestContext);
 const httpServer = http.createServer(app);
 const isServerlessRuntime = process.env.VERCEL === '1' || process.env.VERCEL === 'true';
 let startupPromise = null;
+const authCookieOptions = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+  path: '/',
+};
 
 // Security Middleware
 app.use(helmet()); // Secure HTTP headers
 app.use(mongoSanitize()); // Sanitize MongoDB queries
+app.use(cookieParser());
 
 // CORS configuration (MUST BE BEFORE RATE LIMITER OR CORS WILL FAIL ON 429)
 const allowedOrigins = [
   process.env.FRONTEND_URL,
   process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
-  'http://localhost:5173',
-  'http://localhost:3000',
+  process.env.NODE_ENV !== 'production' ? 'http://localhost:5173' : null,
 ].filter(Boolean);
 
 if (allowedOrigins.length === 0 && !isServerlessRuntime) {
@@ -167,6 +186,7 @@ const limiter = rateLimit({
   message: 'Too many requests from this IP, please try again later.',
   standardHeaders: true, // Return rate limit info in `RateLimit-*` headers
   legacyHeaders: false, // Disable `X-RateLimit-*` headers
+  validate: { trustProxy: false, xForwardedForHeader: false },
 });
 
 // Apply rate limiter to all requests
@@ -175,48 +195,11 @@ app.use(limiter);
 // More strict rate limiter for auth endpoints
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 20, // increased for developement convenience
+  max: 30, // increased for development convenience
   skipSuccessfulRequests: true,
   message: 'Too many failed requests, please try again later.',
+  validate: { trustProxy: false, xForwardedForHeader: false },
 });
-
-// Trust proxy - enables correct client IP extraction when behind reverse proxy
-app.set('trust proxy', true);
-
-// Utility function to extract complete client IP address
-const getClientIP = (req) => {
-  // Check X-Forwarded-For header (set by proxies like Nginx, CloudFlare, load balancers)
-  if (req.headers['x-forwarded-for']) {
-    // x-forwarded-for can be a comma-separated list, take the first one (original client)
-    return req.headers['x-forwarded-for'].split(',')[0].trim();
-  }
-  
-  // Check CF-Connecting-IP (Cloudflare)
-  if (req.headers['cf-connecting-ip']) {
-    return req.headers['cf-connecting-ip'];
-  }
-  
-  // Check X-Real-IP (common proxy header)
-  if (req.headers['x-real-ip']) {
-    return req.headers['x-real-ip'];
-  }
-  
-  // Use Express req.ip (works with app.set('trust proxy', true))
-  if (req.ip) {
-    return req.ip;
-  }
-  
-  // Fallback to direct connection
-  if (req.socket?.remoteAddress) {
-    return req.socket.remoteAddress;
-  }
-  
-  if (req.connection?.remoteAddress) {
-    return req.connection.remoteAddress;
-  }
-  
-  return 'Unknown';
-};
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
@@ -244,7 +227,7 @@ const validateBase64File = (base64String, maxSizeMB, allowedTypes) => {
   if (!mimeMatch) {
     throw new Error('Invalid file format.');
   }
-  
+
   const mimeType = mimeMatch[1];
   if (allowedTypes && !allowedTypes.test(mimeType)) {
     throw new Error(`File type ${mimeType} not allowed.`);
@@ -256,7 +239,7 @@ const validateBase64File = (base64String, maxSizeMB, allowedTypes) => {
     const base64Data = sizeMatch[1];
     const sizeInBytes = (base64Data.length * 3) / 4;
     const sizeInMB = sizeInBytes / (1024 * 1024);
-    
+
     if (sizeInMB > maxSizeMB) {
       throw new Error(`File size exceeds ${maxSizeMB}MB limit.`);
     }
@@ -274,86 +257,122 @@ if (!MONGODB_URI) {
   }
 }
 
+const MONGODB_CONNECT_OPTIONS = {
+  serverSelectionTimeoutMS: 30000,
+  socketTimeoutMS: 45000,
+  family: 4,
+  maxPoolSize: 10,
+  minPoolSize: 2,
+  tls: true,
+  tlsAllowInvalidCertificates: false,
+  retryWrites: true,
+  w: 'majority',
+};
+const MONGODB_MAX_RETRY_DELAY_MS = 60000;
+let mongodbRetryDelayMs = 5000;
+let mongodbReconnectTimer = null;
+let mongodbEventsBound = false;
+
+function scheduleMongoReconnect() {
+  if (isServerlessRuntime || mongodbReconnectTimer || mongoose.connection.readyState === 1) {
+    return;
+  }
+
+  const delay = mongodbRetryDelayMs;
+  mongodbRetryDelayMs = Math.min(mongodbRetryDelayMs * 2, MONGODB_MAX_RETRY_DELAY_MS);
+  console.warn(`MongoDB unavailable. Retrying in ${Math.round(delay / 1000)} seconds...`);
+
+  mongodbReconnectTimer = setTimeout(async () => {
+    mongodbReconnectTimer = null;
+    await connectMongoDB();
+  }, delay);
+}
+
+function bindMongoConnectionEvents() {
+  if (mongodbEventsBound) return;
+  mongodbEventsBound = true;
+
+  mongoose.connection.on('error', (err) => {
+    console.error('MongoDB connection error:', err.message);
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    console.warn('MongoDB disconnected. Waiting to reconnect...');
+    scheduleMongoReconnect();
+  });
+
+  mongoose.connection.on('reconnected', () => {
+    mongodbRetryDelayMs = 5000;
+    console.log('✓ MongoDB reconnected');
+  });
+}
+
+async function connectMongoDB() {
+  if (!MONGODB_URI || mongoose.connection.readyState === 1 || mongoose.connection.readyState === 2) {
+    return mongoose.connection;
+  }
+
+  try {
+    await mongoose.connect(MONGODB_URI, MONGODB_CONNECT_OPTIONS);
+    mongodbRetryDelayMs = 5000;
+    console.log('✓ Connected to MongoDB');
+    return mongoose.connection;
+  } catch (err) {
+    console.error('✗ Failed to connect to MongoDB:', err.message);
+    scheduleMongoReconnect();
+    return null;
+  }
+}
+
 async function start() {
-  if (mongoose.connection.readyState !== 1) {
-    try {
-      await mongoose.connect(MONGODB_URI, {
-        serverSelectionTimeoutMS: 30000, // Increased to 30 seconds
-        socketTimeoutMS: 45000,
-        family: 4, // Use IPv4, skip trying IPv6
-        maxPoolSize: 10,
-        minPoolSize: 2,
-        tls: true, // Enable TLS/SSL
-        tlsAllowInvalidCertificates: false,
-        retryWrites: true,
-        w: 'majority',
-      });
-      console.log('✓ Connected to MongoDB');
+  bindMongoConnectionEvents();
+  const mongoConnection = await connectMongoDB();
 
-      // Handle MongoDB connection events
-      mongoose.connection.on('error', (err) => {
-        console.error('MongoDB connection error:', err);
-      });
+  if (mongoConnection) {
 
-      mongoose.connection.on('disconnected', () => {
-        console.warn('MongoDB disconnected. Attempting to reconnect...');
-      });
+    // Basic seed data for modules (minimal auto-seeding)
+    const seedModules = [
+      { id: 1, name: "Approval", componentName: "Approval" },
+      { id: 2, name: "Inventory", componentName: "Inventory" },
+      { id: 3, name: "HRM", componentName: "HRM" },
+      { id: 4, name: "FM", componentName: "FM" },
+      { id: 5, name: "Finance", componentName: "Finance" },
+      { id: 6, name: "Security", componentName: "Security" },
+      { id: 7, name: "Admin", componentName: "Admin" },
+      { id: 8, name: "Attendance", componentName: "Attendance" },
+      { id: 9, name: "DocSign", componentName: "DocSign" },
+      { id: 10, name: "Material Requests", componentName: "MaterialRequests" },
+      { id: 11, name: "Purchase Orders", componentName: "PurchaseOrders" },
+      { id: 12, name: "Analytics", componentName: "Analytics" },
+      { id: 13, name: "Policy", componentName: "Policy" },
+      { id: 14, name: "Incident Reporting", componentName: "IncidentReporting" },
+      { id: 15, name: "Sales", componentName: "Sales" },
+    ];
 
-      mongoose.connection.on('reconnected', () => {
-        console.log('✓ MongoDB reconnected');
-      });
-
-      // Basic seed data for modules (minimal auto-seeding)
-      const seedModules = [
-        { id: 1, name: "Approval", componentName: "Approval" },
-        { id: 2, name: "Inventory", componentName: "Inventory" },
-        { id: 3, name: "HRM", componentName: "HRM" },
-        { id: 4, name: "FM", componentName: "FM" },
-        { id: 5, name: "Finance", componentName: "Finance" },
-        { id: 6, name: "Security", componentName: "Security" },
-        { id: 7, name: "Admin", componentName: "Admin" },
-        { id: 8, name: "Attendance", componentName: "Attendance" },
-        { id: 9, name: "DocSign", componentName: "DocSign" },
-        { id: 10, name: "Material Requests", componentName: "MaterialRequests" },
-        { id: 11, name: "Purchase Orders", componentName: "PurchaseOrders" },
-        { id: 12, name: "Analytics", componentName: "Analytics" },
-        { id: 13, name: "Policy", componentName: "Policy" },
-        { id: 14, name: "Incident Reporting", componentName: "IncidentReporting" },
-      ];
-
-      // Seed modules if empty or update with new modules
-      const moduleCount = await ModuleModel.countDocuments();
-      if (moduleCount === 0) {
-        await ModuleModel.insertMany(seedModules);
-        console.log('Seeded modules');
-      } else {
-        // Upsert modules: update existing ones and add new ones
-        for (const module of seedModules) {
-          await ModuleModel.findOneAndUpdate(
-            { id: module.id },
-            module,
-            { upsert: true, new: true }
-          );
-        }
-        // Remove any stale modules not in the current seed list
-        const validIds = seedModules.map((m) => m.id);
-        await ModuleModel.deleteMany({ id: { $nin: validIds } });
-        console.log('Updated modules to match seed data');
+    // Seed modules if empty or update with new modules
+    const moduleCount = await ModuleModel.countDocuments();
+    if (moduleCount === 0) {
+      await ModuleModel.insertMany(seedModules);
+      console.log('Seeded modules');
+    } else {
+      // Upsert modules: update existing ones and add new ones
+      for (const module of seedModules) {
+        await ModuleModel.findOneAndUpdate(
+          { id: module.id },
+          module,
+          { upsert: true, returnDocument: 'after' }
+        );
       }
-    } catch (err) {
-      console.error('✗ Failed to connect to MongoDB');
-      console.error('  Error:', err.message);
-      console.error('  Please ensure MongoDB is running and MONGODB_URI is set correctly in .env');
-      if (!isServerlessRuntime) {
-        process.exit(1);
-      }
-      throw err;
+      // Remove any stale modules not in the current seed list
+      const validIds = seedModules.map((m) => m.id);
+      await ModuleModel.deleteMany({ id: { $nin: validIds } });
+      console.log('Updated modules to match seed data');
     }
   }
 
   // API endpoints using centralized server API helpers
   const api = require('./api');
-  const { authMiddleware, requireRole, generateToken, generateMfaPendingToken, verifyMfaPendingToken } = require('./middleware/auth');
+  const { authMiddleware, generateToken, requireRole, generateMfaPendingToken, verifyMfaPendingToken } = require('./middleware/auth');
   const crypto = require('crypto');
 
   const hasAdminPrivileges = (user) =>
@@ -373,7 +392,7 @@ async function start() {
       const dbStatus = mongoose.connection.readyState === 1;
       const uptime = process.uptime();
       const memoryUsage = process.memoryUsage();
-      
+
       const health = {
         status: dbStatus ? 'healthy' : 'unhealthy',
         timestamp: new Date().toISOString(),
@@ -399,35 +418,23 @@ async function start() {
 
   // ==================== AUTHENTICATION ROUTES ====================
 
-  // Public endpoint: password policy (for signup / reset password pages)
-  app.get('/api/auth/password-policy', async (req, res) => {
-    try {
-      const policy = await getPasswordPolicy();
-      res.json(policy);
-    } catch (err) {
-      console.error('Error fetching password policy:', err);
-      res.json({ enabled: false, minLength: 8 });
-    }
-  });
+  app.use('/api/auth', require('./routes/passwordPolicy.routes'));
 
   // Signup
-  app.post('/api/auth/signup', authLimiter, async (req, res) => {
+  app.post('/api/auth/signup', async (req, res) => {
     try {
       // Sanitize inputs
       const firstName = (req.body.firstName || '').toString().trim();
       const lastName = (req.body.lastName || '').toString().trim();
       const email = (req.body.email || '').toString().trim().toLowerCase();
       const password = (req.body.password || '').toString();
-      const rawRole = (req.body.role || 'user').toString().trim();
-      const roleMap = {
-        admin: 'Admin',
-        'security admin': 'Security Admin',
-        'security analyst': 'Security Analyst',
-        editor: 'Editor',
-        viewer: 'Viewer',
-        user: 'user',
-      };
-      const role = roleMap[rawRole.toLowerCase()] || 'user';
+      let loginLocation;
+      try {
+        loginLocation = validateLocation(req.body.location);
+      } catch {
+        return res.status(400).json({ success: false, error: 'Invalid location' });
+      }
+      const role = (req.body.role || 'user').toString().trim();
       const department = (req.body.department || '').toString().trim() || null;
       const jobTitle = (req.body.jobTitle || '').toString().trim() || null;
 
@@ -499,8 +506,8 @@ async function start() {
         lastName,
         email: email.toLowerCase(),
         password,
-        role: role || 'user',
-        status: 'Active',
+        role: 'user',
+        status: 'Pending',
         department: (typeof foundDept !== 'undefined' && foundDept) ? foundDept.name : (department || null),
         jobTitle: (typeof foundJT !== 'undefined' && foundJT) ? foundJT.title : (jobTitle || null),
         emailVerificationToken: verificationToken,
@@ -508,49 +515,6 @@ async function start() {
       });
 
       await user.save();
-
-      // Ensure signup creates/links an individual employee profile for this user.
-      try {
-        let employee = await EmployeeModel.findOne({ email: email.toLowerCase() });
-        if (employee) {
-          const employeeUpdates = {
-            userRef: user._id,
-            firstName,
-            lastName,
-            department: user.department || employee.department,
-            jobTitle: user.jobTitle || employee.jobTitle,
-            role: user.role,
-            status: user.status === 'Inactive' ? 'Terminated' : 'Active',
-            updatedAt: new Date(),
-          };
-          await EmployeeModel.findByIdAndUpdate(employee._id, employeeUpdates, { new: true });
-          user.employeeRef = employee._id;
-          await user.save();
-        } else {
-          const count = await EmployeeModel.countDocuments();
-          const employeeId = `EMP${String(count + 1).padStart(5, '0')}`;
-          employee = await EmployeeModel.create({
-            firstName,
-            lastName,
-            email: email.toLowerCase(),
-            employeeId,
-            department: user.department || null,
-            jobTitle: user.jobTitle || null,
-            role: user.role,
-            status: 'Active',
-            userRef: user._id,
-          });
-
-          user.employeeRef = employee._id;
-          await user.save();
-        }
-      } catch (employeeLinkError) {
-        console.error('Signup employee link error:', employeeLinkError);
-      }
-
-      // Send welcome verification email asynchronously (do not await so it doesn't block response)
-      sendWelcomeVerificationEmail(user.email, user.firstName || user.fullName, user.emailVerificationToken)
-        .catch(err => console.error('Failed to send welcome email:', err));
 
       // Generate token with role
       const token = generateToken(user._id, user.role);
@@ -566,16 +530,11 @@ async function start() {
         status: user.status,
         department: user.department || null,
         jobTitle: user.jobTitle || null,
-        isEmailVerified: user.isEmailVerified || false,
       };
 
       res.status(201).json({
         success: true,
-        message: 'Account created successfully',
-        data: {
-          user: userData,
-          token,
-        },
+        message: 'Account created. An administrator must verify and activate it before login.',
       });
     } catch (error) {
       console.error('Signup error:', error);
@@ -608,22 +567,86 @@ async function start() {
         return res.status(400).json({ success: false, error: 'Invalid email address' });
       }
 
-      // Find user with password field
-      const user = await UserModel.findOne({ email: email.toLowerCase() }).select('+password');
+      // Find user with password + lockout/temp-password state
+      const user = await UserModel.findOne({ email: email.toLowerCase() })
+        .select('+password +failedLoginAttempts +lockUntil +tempPasswordExpires');
       if (!user) {
+        // Run a dummy bcrypt compare so response time doesn't reveal whether the email exists
+        await bcrypt.compare(password, '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy');
+        await AuditLogModel.create({
+          actor: { userId: 'unknown', userName: 'Unknown', userEmail: email, initials: '??' },
+          action: 'Failed Login',
+          actionColor: 'red',
+          ipAddress: getClientIP(req),
+          userAgent: req.headers['user-agent'] || '',
+          description: `Failed login attempt for unregistered email: ${email}`,
+          status: 'Failed',
+          loginLocation,
+        });
         return res.status(401).json({
           success: false,
           error: 'Invalid email or password',
         });
       }
 
+      // Check account lockout
+      if (user.lockUntil && user.lockUntil > Date.now()) {
+        const minutesLeft = Math.ceil((user.lockUntil - Date.now()) / 60000);
+        await AuditLogModel.create({
+          actor: { userId: user._id.toString(), userName: user.fullName || email, userEmail: email, initials: (user.firstName?.[0] || '') + (user.lastName?.[0] || '') },
+          action: 'Failed Login',
+          actionColor: 'red',
+          ipAddress: getClientIP(req),
+          userAgent: req.headers['user-agent'] || '',
+          description: `Login attempt on locked account (${minutesLeft} min remaining)`,
+          status: 'Failed',
+          loginLocation,
+        });
+        return res.status(423).json({
+          success: false,
+          error: `Account temporarily locked due to repeated failed attempts. Try again in ${minutesLeft} minute(s).`,
+        });
+      }
+
       // Check password
       const isMatch = await user.comparePassword(password);
-      if (!isMatch) {
-        return res.status(401).json({
-          success: false,
-          error: 'Invalid email or password',
+
+      // If the credential in use is a temporary password, enforce its 1-hour expiry
+      const tempExpired = user.mustChangePassword && user.tempPasswordExpires && user.tempPasswordExpires < Date.now();
+
+      if (!isMatch || tempExpired) {
+        user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+        let lockMessage = null;
+        if (user.failedLoginAttempts >= 5) {
+          user.lockUntil = new Date(Date.now() + 15 * 60 * 1000); // lock 15 minutes
+          user.failedLoginAttempts = 0;
+          lockMessage = 'Account locked for 15 minutes after 5 failed attempts';
+        }
+        await user.save();
+        await AuditLogModel.create({
+          actor: { userId: user._id.toString(), userName: user.fullName || email, userEmail: email, initials: (user.firstName?.[0] || '') + (user.lastName?.[0] || '') },
+          action: 'Failed Login',
+          actionColor: 'red',
+          ipAddress: getClientIP(req),
+          userAgent: req.headers['user-agent'] || '',
+          description: tempExpired
+            ? 'Login rejected: temporary password expired'
+            : (lockMessage || `Failed login attempt ${user.failedLoginAttempts}/5 — invalid password`),
+          status: 'Failed',
+          loginLocation,
         });
+        return res.status(tempExpired ? 403 : 401).json({
+          success: false,
+          error: tempExpired
+            ? 'Your temporary password has expired. Please request a new one.'
+            : (lockMessage || 'Invalid email or password'),
+        });
+      }
+
+      // Successful credential check — reset lockout counters
+      if (user.failedLoginAttempts > 0 || user.lockUntil) {
+        user.failedLoginAttempts = 0;
+        user.lockUntil = null;
       }
 
       // Check if account is active
@@ -661,6 +684,12 @@ async function start() {
           user.lastLogin = new Date();
           user.lastLoginIP = getClientIP(req);
           await user.save();
+          req.auditAuthenticatedUser = user;
+          await AuditLogModel.create({
+            action: 'Login', actionColor: 'green', ipAddress: getClientIP(req),
+            description: 'Successful login; MFA enrollment required',
+            status: 'Success', loginLocation,
+          });
           const userData = {
             _id: user._id,
             firstName: user.firstName,
@@ -676,6 +705,7 @@ async function start() {
             permissions: user.permissions || {},
             isEmailVerified: user.isEmailVerified || false,
           };
+          res.cookie('authToken', token, authCookieOptions);
           return res.json({
             success: true,
             mfaSetupRequired: true,
@@ -689,6 +719,19 @@ async function start() {
       user.lastLogin = new Date();
       user.lastLoginIP = getClientIP(req);
       await user.save();
+
+      // Audit successful login
+      req.auditAuthenticatedUser = user;
+      await AuditLogModel.create({
+        actor: { userId: user._id.toString(), userName: user.fullName || user.email, userEmail: user.email, initials: (user.firstName?.[0] || '') + (user.lastName?.[0] || '') },
+        action: 'Login',
+        actionColor: 'green',
+        ipAddress: getClientIP(req),
+        userAgent: req.headers['user-agent'] || '',
+        description: `Successful login (${user.role})`,
+        status: 'Success',
+        loginLocation,
+      });
 
       // Generate token with role for enhanced security
       const token = generateToken(user._id, user.role);
@@ -706,16 +749,18 @@ async function start() {
         department: user.department,
         jobTitle: user.jobTitle,
         mfaEnabled: !!userWithMfa.mfaEnabled,
+        mustChangePassword: user.mustChangePassword || false,
         permissions: user.permissions || {},
         isEmailVerified: user.isEmailVerified || false,
       };
 
+      res.cookie('authToken', token, authCookieOptions);
       res.json({
         success: true,
         message: 'Login successful',
+        mustChangePassword: user.mustChangePassword || false,
         data: {
           user: userData,
-          token,
         },
       });
     } catch (error) {
@@ -800,7 +845,7 @@ async function start() {
   app.post('/api/auth/resend-verification', authMiddleware, async (req, res) => {
     try {
       const user = await UserModel.findById(req.user._id);
-      
+
       if (!user) {
         return res.status(404).json({ success: false, error: 'User not found' });
       }
@@ -831,7 +876,12 @@ async function start() {
   // Logout
   app.post('/api/auth/logout', authMiddleware, async (req, res) => {
     try {
-      // In a JWT-based system, logout is handled client-side by removing the token
+      res.clearCookie('authToken', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+        path: '/',
+      });
       res.json({
         success: true,
         message: 'Logged out successfully',
@@ -846,7 +896,7 @@ async function start() {
   });
 
   // Forgot password
-  app.post('/api/auth/forgot-password', authLimiter, async (req, res) => {
+  app.post('/api/auth/forgot-password', async (req, res) => {
     try {
       const { email } = req.body;
 
@@ -859,26 +909,45 @@ async function start() {
 
       const user = await UserModel.findOne({ email: email.toLowerCase() });
       if (!user) {
-        // Don't reveal that user doesn't exist
+        // Don't reveal user existence
         return res.json({
           success: true,
-          message: 'If an account exists with this email, a password reset link has been sent',
+          message: 'If an account exists with this email, a temporary password has been dispatched.',
         });
       }
 
-      // Generate reset token
-      const resetToken = user.generateResetToken();
+      // Generate cryptographically secure temporary password, e.g. "Tmp!kQ9zX4wB2e#7"
+      const randomPart = crypto.randomBytes(9).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10);
+      const tempPassword = `Tmp!${randomPart}#${crypto.randomInt(10, 99)}`;
+      user.password = tempPassword;
+      user.mustChangePassword = true;
+      user.tempPasswordExpires = new Date(Date.now() + 60 * 60 * 1000); // valid for 1 hour
+      user.failedLoginAttempts = 0; // clear any lockout so the legitimate user can get in
+      user.lockUntil = null;
+      user.resetPasswordToken = undefined;
+      user.resetPasswordExpires = undefined;
       await user.save();
 
-      // Send reset email
-      const emailResult = await sendPasswordResetEmail(user, resetToken);
+      // Audit the reset
+      await AuditLogModel.create({
+        actor: { userId: user._id.toString(), userName: user.fullName || user.email, userEmail: user.email, initials: (user.firstName?.[0] || '') + (user.lastName?.[0] || '') },
+        action: 'Password Reset',
+        actionColor: 'orange',
+        ipAddress: getClientIP(req),
+        userAgent: req.headers['user-agent'] || '',
+        description: 'Temporary password generated (expires in 1 hour)',
+        status: 'Success',
+      });
+
+      // Send temporary password email
+      const emailResult = await sendTemporaryPasswordEmail(user, tempPassword);
       if (!emailResult?.success) {
-        throw new Error(emailResult?.error || 'Failed to send password reset email');
+        console.warn('Temporary password email log:', emailResult?.message || emailResult?.error);
       }
 
       res.json({
         success: true,
-        message: 'Password reset email sent',
+        message: 'Temporary password emailed to user. Change password required upon login.',
       });
     } catch (error) {
       console.error('Forgot password error:', error);
@@ -886,6 +955,48 @@ async function start() {
         success: false,
         error: 'Failed to process request',
       });
+    }
+  });
+
+  // Change Password Endpoint (Mandatory after Temporary Password Login)
+  app.post('/api/auth/change-password', authMiddleware, async (req, res) => {
+    try {
+      const { currentPassword, newPassword } = req.body;
+
+      if (!newPassword) {
+        return res.status(400).json({ success: false, error: 'New password is required' });
+      }
+
+      const user = await UserModel.findById(req.user._id).select('+password');
+      if (!user) {
+        return res.status(404).json({ success: false, error: 'User not found' });
+      }
+
+      if (currentPassword) {
+        const isMatch = await user.comparePassword(currentPassword);
+        if (!isMatch) {
+          return res.status(400).json({ success: false, error: 'Current password is incorrect' });
+        }
+      }
+
+      // Validate new password against policy
+      const pwCheck = await validatePassword(newPassword);
+      if (!pwCheck.valid) {
+        return res.status(400).json({ success: false, error: pwCheck.error });
+      }
+
+      user.password = newPassword;
+      user.mustChangePassword = false;
+      user.tempPasswordExpires = null;
+      await user.save();
+
+      res.json({
+        success: true,
+        message: 'Password updated successfully',
+      });
+    } catch (error) {
+      console.error('Change password error:', error);
+      res.status(500).json({ success: false, error: 'Failed to change password' });
     }
   });
 
@@ -898,6 +1009,13 @@ async function start() {
         return res.status(400).json({
           success: false,
           error: 'Token and new password are required',
+        });
+      }
+
+      if (newPassword.toString().length < 8) {
+        return res.status(400).json({
+          success: false,
+          error: 'Password must be at least 8 characters',
         });
       }
 
@@ -1313,6 +1431,10 @@ async function start() {
   const inventoryRoutes = require('./routes/inventory.routes');
   app.use('/api/inventory', inventoryRoutes);
 
+  // ============ SALES ROUTES ============
+  const salesRoutes = require('./routes/sales.routes');
+  app.use('/api/sales', salesRoutes);
+
   // Models needed for Analytics aggregation
   const AttendanceModel = require('./models/Attendance');
   const LeaveRequestModel = require('./models/LeaveRequest');
@@ -1321,27 +1443,21 @@ async function start() {
 
   app.get('/api/analytics/reports', async (req, res) => {
     try {
-      // 1. Attendance Data Aggregation
-      let attendanceRecords = [];
-      try {
-        attendanceRecords = await AttendanceModel.find().lean();
-      } catch(e) {}
-
-      // Group attendance by week
-      const attendanceData = [];
-      if (attendanceRecords.length > 0) {
-        // Sort by date and group into weeks
-        const sorted = attendanceRecords.sort((a, b) => new Date(a.date || a.createdAt) - new Date(b.date || b.createdAt));
-        const weekSize = Math.ceil(sorted.length / 4) || 1;
-        for (let i = 0; i < 4; i++) {
-          const chunk = sorted.slice(i * weekSize, (i + 1) * weekSize);
-          if (chunk.length === 0) break;
-          const present = chunk.filter(a => (a.status || '').toLowerCase() === 'present').length;
-          const absent = chunk.filter(a => (a.status || '').toLowerCase() === 'absent').length;
-          const late = chunk.filter(a => (a.status || '').toLowerCase() === 'late').length;
-          attendanceData.push({ name: `Week ${i + 1}`, present, absent, late });
-        }
-      }
+      const { DEFAULT_SCHEDULE, localTime } = require('./utils/attendance');
+      const attendanceSettings = await require('./models/SystemSettings').findOne().lean();
+      const timezone = attendanceSettings?.attendanceSchedule?.timezone || DEFAULT_SCHEDULE.timezone;
+      const today = localTime(new Date(), timezone).date;
+      const firstDay = new Date(Date.parse(`${today}T00:00:00Z`) - 27 * 86400000).toISOString().slice(0, 10);
+      const attendanceRecords = await require('./models/AttendanceCheckIn').find({
+        date: { $gte: firstDay, $lte: today },
+      }).lean();
+      const attendanceData = Array.from({ length: 4 }, (_, index) => ({
+        name: `Week ${index + 1}`, present: 0, late: 0,
+      }));
+      attendanceRecords.forEach(record => {
+        const offset = Math.floor((Date.parse(`${record.date}T00:00:00Z`) - Date.parse(`${firstDay}T00:00:00Z`)) / 86400000);
+        if (offset >= 0 && offset < 28) attendanceData[Math.floor(offset / 7)][record.status]++;
+      });
 
       // 2. Approvals Aggregation (Leave, Travel, Purchase Orders)
       let leaves = [], travels = [], purchases = [];
@@ -1349,7 +1465,7 @@ async function start() {
         leaves = await LeaveRequestModel.find().lean();
         travels = await TravelRequestModel.find().lean();
         purchases = await PurchaseOrderModel.find().lean();
-      } catch(e) {}
+      } catch (e) { }
 
       const allRequests = [...leaves, ...travels, ...purchases];
       let approvedCount = 0;
@@ -1423,7 +1539,7 @@ async function start() {
             }
           });
         }
-      } catch(e) {}
+      } catch (e) { }
 
       // 5. Custom Report - Combined overview from all modules
       // Calculate attendance counts (needed by customData and stats)
@@ -1566,7 +1682,7 @@ async function start() {
             rateLabel: 'Fulfillment Rate'
           };
         }
-      } catch(e) {}
+      } catch (e) { }
 
       // Calculate Stats from real data
       const avgAttendance = totalAttendanceRecords > 0 ? ((presentCount / totalAttendanceRecords) * 100).toFixed(1) + '%' : '0%';
@@ -1576,7 +1692,7 @@ async function start() {
       try {
         const EmployeeModel = require('./models/Employee');
         totalEmployees = await EmployeeModel.countDocuments({ status: 'Active' });
-      } catch(e) {}
+      } catch (e) { }
 
       // Calculate financial metrics from real data
       let totalExpenses = 0;
@@ -1592,7 +1708,7 @@ async function start() {
       try {
         const ReportModel = require('./models/Report');
         reportCount = await ReportModel.countDocuments();
-      } catch(e) {}
+      } catch (e) { }
 
       // Calculate facility usage from material requests
       let facilityUsagePercent = "0%";
@@ -1605,7 +1721,7 @@ async function start() {
           facilityUsagePercent = ((approvedRequests / materialRequests.length) * 100).toFixed(0) + '%';
           facilityChange = `${materialRequests.length} total requests`;
         }
-      } catch(e) {}
+      } catch (e) { }
 
       const totalApprovals = allRequests.length;
       const rejectionRate = totalApprovals > 0 ? ((rejectedCount / totalApprovals) * 100).toFixed(1) + '%' : '0%';
@@ -1635,6 +1751,11 @@ async function start() {
         success: true,
         data: {
           attendanceData,
+          attendanceStats: {
+            checkIns: attendanceRecords.length,
+            late: attendanceRecords.filter(record => record.status === 'late').length,
+            onTime: attendanceRecords.filter(record => record.status === 'present').length,
+          },
           approvalData,
           financialData,
           facilityData,
@@ -1661,30 +1782,30 @@ async function start() {
   app.get('/api/reports', async (req, res) => {
     try {
       const { reportType, status, department, startDate, endDate, search, includeDrafts } = req.query;
-      
+
       let query = {};
-      
+
       if (status && status !== 'All') {
         query.status = status;
       } else if (!includeDrafts || includeDrafts === 'false') {
         // Exclude Processing (draft) reports unless checkbox is checked
         query.status = { $ne: 'Processing' };
       }
-      
+
       if (reportType && reportType !== 'All') {
         query.reportType = reportType;
       }
-      
+
       if (department && department !== 'All Departments') {
         query.department = department;
       }
-      
+
       if (startDate || endDate) {
         query.createdAt = {};
         if (startDate) query.createdAt.$gte = new Date(startDate);
         if (endDate) query.createdAt.$lte = new Date(endDate);
       }
-      
+
       if (search) {
         query.$or = [
           { name: { $regex: search, $options: 'i' } },
@@ -1692,11 +1813,11 @@ async function start() {
           { module: { $regex: search, $options: 'i' } }
         ];
       }
-      
+
       const reports = await ReportModel.find(query)
         .sort({ createdAt: -1 })
         .lean();
-      
+
       res.json({ success: true, reports });
     } catch (error) {
       console.error('Error fetching reports:', error);
@@ -1708,11 +1829,11 @@ async function start() {
   app.get('/api/reports/:id', async (req, res) => {
     try {
       const report = await ReportModel.findById(req.params.id).lean();
-      
+
       if (!report) {
         return res.status(404).json({ success: false, error: 'Report not found' });
       }
-      
+
       res.json({ success: true, report });
     } catch (error) {
       console.error('Error fetching report:', error);
@@ -1724,7 +1845,7 @@ async function start() {
   app.post('/api/reports', async (req, res) => {
     try {
       const { name, reportType, department, startDate, endDate, includeDrafts, generatedBy } = req.body;
-      
+
       // Report type metadata mapping
       const reportTypeMetadata = {
         'Facility Usage Report': {
@@ -1786,9 +1907,14 @@ async function start() {
           module: 'Physical Security',
           icon: 'fa-shield-halved',
           iconColor: 'bg-red-100 text-red-700'
+        },
+        'Sales Report': {
+          module: 'Sales',
+          icon: 'fa-handshake',
+          iconColor: 'bg-teal-100 text-teal-700'
         }
       };
-      
+
       // Get metadata for the report type or use defaults
       const metadata = reportTypeMetadata[reportType] || {
         module: 'General',
@@ -1878,13 +2004,35 @@ async function start() {
               ? `${materialRequests.length} material requests, ${approvedMR} approved.`
               : 'No facility usage records found for the selected period.'
           };
-        } catch(e) {
+        } catch (e) {
           reportData = { summary: 'No facility usage data available.' };
         }
+      } else if (reportType === 'Sales Report') {
+        const SalesOrderModel = require('./models/SalesOrder');
+        const query = hasDateFilter ? { createdAt: dateFilter } : {};
+        const orders = await SalesOrderModel.find(query).lean();
+        const fulfilled = orders.filter(o => o.status === 'fulfilled').length;
+        const cancelled = orders.filter(o => o.status === 'cancelled').length;
+        let totalRevenue = 0, totalPaid = 0;
+        orders.forEach(o => {
+          totalRevenue += Number(o.totalAmount || 0);
+          totalPaid += Number(o.paidAmount || 0);
+        });
+        reportData = {
+          totalOrders: orders.length,
+          fulfilledOrders: fulfilled,
+          cancelledOrders: cancelled,
+          totalRevenue,
+          totalPaid,
+          outstandingBalance: totalRevenue - totalPaid,
+          summary: orders.length > 0
+            ? `${orders.length} sales orders totaling $${totalRevenue.toLocaleString()}, ${fulfilled} fulfilled.`
+            : 'No sales records found for the selected period.'
+        };
       } else {
         reportData = { summary: 'Custom report generated. No specific data aggregation configured.' };
       }
-      
+
       const report = await ReportModel.create({
         name: name || `${reportType} - ${new Date().toLocaleDateString()}`,
         reportType,
@@ -1899,7 +2047,7 @@ async function start() {
         iconColor: metadata.iconColor,
         data: reportData
       });
-      
+
       // Mark as Ready after processing
       setTimeout(async () => {
         try {
@@ -1908,7 +2056,7 @@ async function start() {
           console.error('Error updating report status:', err);
         }
       }, 2000);
-      
+
       res.status(201).json({ success: true, report });
     } catch (error) {
       console.error('Error creating report:', error);
@@ -1920,11 +2068,11 @@ async function start() {
   app.delete('/api/reports/:id', async (req, res) => {
     try {
       const report = await ReportModel.findByIdAndDelete(req.params.id);
-      
+
       if (!report) {
         return res.status(404).json({ success: false, error: 'Report not found' });
       }
-      
+
       res.json({ success: true, message: 'Report deleted successfully' });
     } catch (error) {
       console.error('Error deleting report:', error);
@@ -1940,11 +2088,11 @@ async function start() {
         { status: 'Archived' },
         { new: true }
       );
-      
+
       if (!report) {
         return res.status(404).json({ success: false, error: 'Report not found' });
       }
-      
+
       res.json({ success: true, report });
     } catch (error) {
       console.error('Error archiving report:', error);
@@ -2051,9 +2199,17 @@ async function start() {
           icon: 'fa-shield-halved',
           iconColor: 'bg-red-100 text-red-700',
           description: 'Summarize incident logs, access anomalies, and response timelines for security teams.'
+        },
+        {
+          value: 'Sales Report',
+          label: 'Sales Report',
+          module: 'Sales',
+          icon: 'fa-handshake',
+          iconColor: 'bg-teal-100 text-teal-700',
+          description: 'Review sales order volume, revenue, fulfillment rates, and outstanding receivables.'
         }
       ];
-      
+
       res.json({ success: true, reportTypes });
     } catch (error) {
       console.error('Error fetching report types:', error);
@@ -2062,154 +2218,7 @@ async function start() {
   });
 
   const SystemSettingsModel = require('./models/SystemSettings');
-  const axios = require('axios');
-  
-  let localAttendanceRecords = [];
-
-  const normalizeAttendanceRecord = (record) => ({
-    _id: record._id,
-    id: record.id ?? record._id,
-    name: record.name || record.user || 'Demo User',
-    user: record.user || record.name || 'Demo User',
-    employeeId: record.employeeId || '',
-    status: record.status || 'present',
-    date: record.date || new Date(record.checkInTime || record.createdAt || Date.now()).toISOString(),
-    checkInTime: record.checkInTime || record.createdAt || new Date(),
-    source: record.source || 'database',
-    createdAt: record.createdAt,
-    updatedAt: record.updatedAt,
-  });
-
-  const computeAttendanceStats = (records = []) => ({
-    presentCount: records.filter((r) => ['present', 'on-time'].includes(String(r.status || '').toLowerCase())).length,
-    leaveCount: records.filter((r) => ['leave', 'on-leave'].includes(String(r.status || '').toLowerCase())).length,
-    absentCount: records.filter((r) => String(r.status || '').toLowerCase() === 'absent').length,
-    lateCount: records.filter((r) => String(r.status || '').toLowerCase() === 'late').length,
-  });
-
-  app.post('/api/attendance', async (req, res) => {
-    try {
-      const { name, employeeId, status } = req.body;
-      const cleanName = String(name || '').trim() || 'Demo User';
-      const cleanEmployeeId = String(employeeId || '').trim() || 'EMP-1337';
-      const cleanStatus = String(status || 'present').trim().toLowerCase() || 'present';
-      const checkInTime = new Date();
-      const attendanceDate = checkInTime.toISOString().slice(0, 10);
-
-      const nextIdCandidate = await AttendanceModel.countDocuments().catch(() => 0);
-      const persistedRecord = await AttendanceModel.findOneAndUpdate(
-        { employeeId: cleanEmployeeId, date: attendanceDate },
-        {
-          $set: {
-            name: cleanName,
-            user: cleanName,
-            employeeId: cleanEmployeeId,
-            status: cleanStatus,
-            date: attendanceDate,
-            checkInTime,
-            source: 'local-attendance-form',
-          },
-          $setOnInsert: {
-            id: nextIdCandidate + 1,
-          },
-        },
-        { new: true, upsert: true, runValidators: true },
-      );
-
-      const normalized = normalizeAttendanceRecord(persistedRecord);
-      const cacheKey = `${cleanEmployeeId}:${attendanceDate}`;
-      const existingCacheIndex = localAttendanceRecords.findIndex((record) => {
-        const recordDate = String(record.date || '').slice(0, 10);
-        return `${String(record.employeeId || '')}:${recordDate}` === cacheKey;
-      });
-      if (existingCacheIndex >= 0) {
-        localAttendanceRecords[existingCacheIndex] = normalized;
-      } else {
-        localAttendanceRecords.unshift(normalized);
-      }
-      if (localAttendanceRecords.length > 50) localAttendanceRecords.pop();
-
-      res.status(201).json({ message: 'Attendance marked', record: normalized });
-    } catch (e) {
-      console.error(e);
-
-      const fallbackRecord = {
-        name: String(req.body?.name || '').trim() || 'Demo User',
-        employeeId: String(req.body?.employeeId || '').trim() || 'EMP-1337',
-        status: String(req.body?.status || 'present').trim().toLowerCase() || 'present',
-        checkInTime: new Date(),
-        source: 'in-memory-fallback',
-      };
-
-      localAttendanceRecords.unshift(fallbackRecord);
-      if (localAttendanceRecords.length > 50) localAttendanceRecords.pop();
-
-      res.status(201).json({ message: 'Attendance marked using fallback storage', record: fallbackRecord });
-    }
-  });
-
-  app.get('/api/attendance', async (req, res) => {
-    try {
-      const settings = await SystemSettingsModel.findOne();
-      const apiKey = settings?.attendanceApiKey;
-
-      if (apiKey) {
-        const endpoints = [
-          'https://attendance-app-swart-iota.vercel.app/api/attendance',
-          'https://attendance-app-swart-iota.vercel.app/api/hr/employees',
-          'https://attendance-app-swart-iota.vercel.app/attendance',
-          'https://attendance-app-swart-iota.vercel.app/'
-        ];
-
-        for (const url of endpoints) {
-          try {
-            const response = await axios.get(url, {
-              headers: { 'x-api-key': apiKey },
-              timeout: 5000 // 5 seconds timeout
-            });
-            if (response.data) {
-              return res.json(response.data);
-            }
-          } catch (err) {
-            // Ignore errors for individual endpoints, move to next
-            console.log(`Endpoint ${url} failed: ${err.message}`);
-          }
-        }
-
-        console.error('All external attendance endpoints failed.');
-      }
-    } catch (error) {
-      console.error('Error in external attendance proxy:', error.message);
-    }
-
-    try {
-      const persistedRecords = await AttendanceModel.find()
-        .sort({ checkInTime: -1, createdAt: -1 })
-        .limit(500)
-        .lean();
-      const records = persistedRecords.length > 0
-        ? persistedRecords.map(normalizeAttendanceRecord)
-        : localAttendanceRecords;
-      const stats = computeAttendanceStats(records);
-
-      res.json({
-        records,
-        totalEmployees: records.length,
-        ...stats,
-      });
-    } catch (dbError) {
-      console.error('Error loading persisted attendance records:', dbError);
-
-      const records = localAttendanceRecords;
-      const stats = computeAttendanceStats(records);
-
-      res.json({
-        records,
-        totalEmployees: records.length,
-        ...stats,
-      });
-    }
-  });
+  app.use('/api/attendance', require('./routes/attendance.routes'));
 
   // Material Requests endpoints
   app.get('/api/material-requests', async (req, res) => {
@@ -2231,10 +2240,10 @@ async function start() {
       const month = String(today.getMonth() + 1).padStart(2, '0');
       const day = String(today.getDate()).padStart(2, '0');
       const requestId = `MR-${year}-${month}-${day}-${String(count + 1).padStart(3, '0')}`;
-      
+
       // Calculate total amount from line items for rule matching
       const totalAmount = req.body.lineItems?.reduce((sum, item) => sum + (item.amount || 0), 0) || 0;
-      
+
       // Prepare request data for approval rule matching
       const requestData = {
         ...req.body,
@@ -2242,10 +2251,10 @@ async function start() {
         amount: totalAmount,
         employeeId: req.body.requestedBy, // For manager lookup
       };
-      
+
       // Try to build approval chain from rules
       const approvalInfo = await buildApprovalChain('Material Requests', requestData);
-      
+
       // If rule-based approval is available, use it
       if (approvalInfo.usesRuleBasedApproval && approvalInfo.approvalChain.length > 0) {
         requestData.usesRuleBasedApproval = true;
@@ -2254,9 +2263,9 @@ async function start() {
         requestData.currentApprovalLevel = 1;
         requestData.status = 'pending';
       }
-      
+
       const newRequest = await MaterialRequestModel.create(requestData);
-      
+
       // Add initial activity for request creation
       const initialActivity = {
         type: 'created',
@@ -2265,7 +2274,7 @@ async function start() {
         timestamp: new Date(),
       };
       newRequest.activities.push(initialActivity);
-      
+
       // If there's a message/comment, add it as the first comment and activity
       if (req.body.message && req.body.message.trim()) {
         const mentions = (req.body.message.match(/@(\w+\s?\w*)/g) || []).map(m => m.substring(1).trim());
@@ -2283,9 +2292,9 @@ async function start() {
           timestamp: new Date(),
         });
       }
-      
+
       await newRequest.save();
-      
+
       // Send approval email to current approver
       if (newRequest.usesRuleBasedApproval && newRequest.approvalChain.length > 0) {
         const currentApprover = newRequest.approvalChain.find(a => a.status === 'pending');
@@ -2299,7 +2308,7 @@ async function start() {
       } else if (newRequest.approver) {
         await sendApprovalEmail(newRequest);
       }
-      
+
       res.status(201).json({ message: 'Request created and email sent', data: newRequest });
     } catch (err) {
       console.error('Error creating material request:', err);
@@ -2487,10 +2496,10 @@ async function start() {
 
       // PO created for procurement team review (no email sent)
 
-      res.json({ 
+      res.json({
         message: 'Request approved and PO created',
         materialRequest,
-        purchaseOrder 
+        purchaseOrder
       });
     } catch (err) {
       console.error('Error approving material request:', err);
@@ -2656,7 +2665,7 @@ async function start() {
       if (transporter) {
         await transporter.sendMail(mailOptions);
       }
-      
+
       res.json({ success: true, message: 'Approval email sent successfully' });
     } catch (err) {
       console.error('Error sending approval email:', err);
@@ -2680,10 +2689,10 @@ async function start() {
   app.post('/api/advance-requests', async (req, res) => {
     try {
       const requestData = { ...req.body };
-      
+
       // Try to build approval chain from rules
       const approvalInfo = await buildApprovalChain('Advance Requests', requestData);
-      
+
       // If rule-based approval is available, use it
       if (approvalInfo.usesRuleBasedApproval && approvalInfo.approvalChain.length > 0) {
         requestData.usesRuleBasedApproval = true;
@@ -2691,13 +2700,13 @@ async function start() {
         requestData.approvalChain = approvalInfo.approvalChain;
         requestData.currentApprovalLevel = 1;
         requestData.status = 'pending';
-        
+
         // Get first approver from chain
         const firstApprover = approvalInfo.approvalChain[0];
         requestData.approver = firstApprover.approverName;
         requestData.approverEmail = firstApprover.approverEmail;
       }
-      
+
       const newRequest = await AdvanceRequestModel.create(requestData);
       res.status(201).json({ message: 'Request created successfully', data: newRequest });
     } catch (err) {
@@ -2737,10 +2746,10 @@ async function start() {
   app.post('/api/refund-requests', async (req, res) => {
     try {
       const requestData = { ...req.body };
-      
+
       // Try to build approval chain from rules
       const approvalInfo = await buildApprovalChain('Refund Requests', requestData);
-      
+
       // If rule-based approval is available, use it
       if (approvalInfo.usesRuleBasedApproval && approvalInfo.approvalChain.length > 0) {
         requestData.usesRuleBasedApproval = true;
@@ -2748,13 +2757,13 @@ async function start() {
         requestData.approvalChain = approvalInfo.approvalChain;
         requestData.currentApprovalLevel = 1;
         requestData.status = 'pending';
-        
+
         // Get first approver from chain
         const firstApprover = approvalInfo.approvalChain[0];
         requestData.approver = firstApprover.approverName;
         requestData.approverEmail = firstApprover.approverEmail;
       }
-      
+
       const newRequest = await RefundRequestModel.create(requestData);
       res.status(201).json({ message: 'Request created successfully', data: newRequest });
     } catch (err) {
@@ -2851,14 +2860,14 @@ async function start() {
     const uploader = String(document?.uploadedBy || '').trim().toLowerCase();
     const isRecipient = Array.isArray(document?.recipients)
       ? document.recipients.some((rec) =>
-          [String(rec?.email || '').trim().toLowerCase(), String(rec?.id || '').trim()].includes(actorEmail) ||
-          [String(rec?.email || '').trim().toLowerCase(), String(rec?.id || '').trim()].includes(actorId),
-        )
+        [String(rec?.email || '').trim().toLowerCase(), String(rec?.id || '').trim()].includes(actorEmail) ||
+        [String(rec?.email || '').trim().toLowerCase(), String(rec?.id || '').trim()].includes(actorId),
+      )
       : false;
 
     return hasAdminPrivileges(user) || uploader === actorId.toLowerCase() || uploader === actorEmail || isRecipient;
   };
-  
+
   // Get all documents for a user
   app.get('/api/documents', authMiddleware, async (req, res) => {
     try {
@@ -2869,7 +2878,7 @@ async function start() {
       const target = hasAdminPrivileges(req.user) && userId
         ? String(userId).trim().toLowerCase()
         : actorId.toLowerCase();
-      
+
       const documents = await DocumentModel.find({
         $or: [
           { uploadedBy: target },
@@ -2878,7 +2887,7 @@ async function start() {
           { 'recipients.email': actorEmail },
         ],
       }).sort({ createdAt: -1 });
-      
+
       res.json(documents);
     } catch (err) {
       console.error('Error fetching documents:', err);
@@ -2916,11 +2925,11 @@ async function start() {
 
       const document = new DocumentModel(payload);
       const saved = await document.save();
-      
+
       // Send email to all recipients
       if (saved.recipients && saved.recipients.length > 0) {
         const { sendSignatureRequestEmail } = require('./utils/emailService');
-        
+
         for (const recipient of saved.recipients) {
           if (recipient.email) {
             try {
@@ -2945,7 +2954,7 @@ async function start() {
           }
         }
       }
-      
+
       res.status(201).json(saved);
     } catch (err) {
       console.error('Error creating document:', err);
@@ -2984,7 +2993,7 @@ async function start() {
   app.post('/api/documents/:id/sign', authMiddleware, async (req, res) => {
     try {
       const { signatures } = req.body;
-      
+
       const document = await DocumentModel.findById(req.params.id);
       if (!document) {
         return res.status(404).json({ message: 'Document not found' });
@@ -3080,7 +3089,7 @@ async function start() {
   app.get('/api/users', authMiddleware, async (req, res) => {
     try {
       const { role, status, search } = req.query;
-      
+
       let userQuery = {};
       if (role) userQuery.role = role;
       if (status) userQuery.status = status;
@@ -3187,7 +3196,7 @@ async function start() {
   });
 
   // Create new user
-  app.post('/api/users', authMiddleware, requireRole('Admin', 'Security Admin'), async (req, res) => {
+  app.post('/api/users', async (req, res) => {
     try {
       const { fullName, email, role, permissions, invitedBy } = req.body;
 
@@ -3262,10 +3271,10 @@ async function start() {
   });
 
   // Update user
-  app.patch('/api/users/:id', authMiddleware, requireRole('Admin', 'Security Admin'), async (req, res) => {
+  app.patch('/api/users/:id', async (req, res) => {
     try {
       const { fullName, email, role, status, permissions } = req.body;
-      
+
       const updateData = {};
       if (fullName !== undefined) {
         updateData.fullName = fullName;
@@ -3316,32 +3325,33 @@ async function start() {
   });
 
   // Delete user
-  app.delete('/api/users/:id', authMiddleware, requireRole('Admin', 'Security Admin'), async (req, res) => {
+  app.delete('/api/users/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
+    let session;
     try {
-      const user = await UserModel.findByIdAndDelete(req.params.id);
-
-      if (!user) {
-        return res.status(404).json({ message: 'User not found' });
-      }
-
-      // Also delete linked Employee record
-      try {
+      session = await mongoose.startSession();
+      let user;
+      await session.withTransaction(async () => {
+        user = await UserModel.findByIdAndDelete(req.params.id, { session });
+        if (!user) return;
+        await removeUserAuditDetails(user._id, session);
         if (user.employeeRef) {
-          await EmployeeModel.findByIdAndDelete(user.employeeRef);
+          await EmployeeModel.findByIdAndDelete(user.employeeRef, { session });
+          await removeAttendanceLocation(user.employeeRef, session);
         }
-      } catch (linkErr) {
-        console.error('Error deleting linked employee:', linkErr);
-      }
+      });
+      if (!user) return res.status(404).json({ message: 'User not found' });
 
       res.json({ message: 'User deleted successfully' });
     } catch (err) {
       console.error('Error deleting user:', err);
       res.status(500).json({ message: 'Failed to delete user' });
+    } finally {
+      if (session) await session.endSession();
     }
   });
 
   // Request password reset
-  app.post('/api/users/:id/reset-password', authMiddleware, requireRole('Admin', 'Security Admin'), async (req, res) => {
+  app.post('/api/users/:id/reset-password', async (req, res) => {
     try {
       const user = await UserModel.findById(req.params.id);
 
@@ -3355,9 +3365,9 @@ async function start() {
 
       // Send email
       const emailResult = await sendPasswordResetEmail(user, resetToken);
-      
+
       if (emailResult.success) {
-        res.json({ 
+        res.json({
           message: 'Password reset email sent successfully',
           ...(process.env.NODE_ENV !== 'production' && { resetLink: emailResult.resetLink })
         });
@@ -3371,7 +3381,7 @@ async function start() {
   });
 
   // Update user status (activate/deactivate)
-  app.patch('/api/users/:id/status', authMiddleware, requireRole('Admin', 'Security Admin'), async (req, res) => {
+  app.patch('/api/users/:id/status', async (req, res) => {
     try {
       const { status } = req.body;
 
@@ -3402,7 +3412,7 @@ async function start() {
   app.get('/api/security/settings', checkSecurityPermission('viewLogs'), async (req, res) => {
     try {
       let settings = await SecuritySettingsModel.findOne({ singleton: true });
-      
+
       // Create default settings if none exist
       if (!settings) {
         settings = new SecuritySettingsModel({
@@ -3444,7 +3454,7 @@ async function start() {
       const { passwordPolicy, mfaSettings, sessionControl } = req.body;
 
       let settings = await SecuritySettingsModel.findOne({ singleton: true });
-      
+
       if (!settings) {
         settings = new SecuritySettingsModel({ singleton: true });
       }
@@ -3650,7 +3660,7 @@ async function start() {
   app.delete('/api/security/sessions/:sessionId', checkSecurityPermission('manageSessions'), async (req, res) => {
     try {
       const { sessionId } = req.params;
-      
+
       // Log the session termination
       await AuditLogModel.create({
         action: 'Session Terminated',
@@ -3684,7 +3694,7 @@ async function start() {
 
       // Total logs count
       const totalLogs = await AuditLogModel.countDocuments();
-      
+
       // Logs in last 30 days
       const recentLogs = await AuditLogModel.countDocuments({
         timestamp: { $gte: last30Days }
@@ -3765,14 +3775,14 @@ async function start() {
   // Get audit logs with filtering and pagination
   app.get('/api/audit-logs', checkSecurityPermission('viewLogs'), async (req, res) => {
     try {
-      const { 
-        page = 1, 
-        limit = 10, 
-        action, 
-        status, 
+      const {
+        page = 1,
+        limit = 10,
+        action,
+        status,
         search,
         startDate,
-        endDate 
+        endDate
       } = req.query;
 
       const query = {};
@@ -3800,9 +3810,10 @@ async function start() {
       }
 
       const skip = (parseInt(page) - 1) * parseInt(limit);
-      
+
       const [logs, total] = await Promise.all([
         AuditLogModel.find(query)
+          .select(req.user.role === 'Admin' ? '+attendanceLocation +loginLocation' : '')
           .sort({ timestamp: -1 })
           .skip(skip)
           .limit(parseInt(limit)),
@@ -3824,9 +3835,15 @@ async function start() {
     }
   });
 
+  app.get('/api/audit-logs/:id/profile-picture', checkSecurityPermission('viewLogs'), auditProfilePicture(AuditLogModel));
+  app.get('/api/security/archived-logs/:id/profile-picture', checkSecurityPermission('viewLogs'), auditProfilePicture(ArchivedLogModel));
+
   // Create audit log entry
   app.post('/api/audit-logs', authMiddleware, async (req, res) => {
     try {
+      if (req.body.attendanceLocation || req.body.loginLocation || ['Attendance Check-in', 'Attendance Check-out'].includes(req.body.action)) {
+        return res.status(403).json({ message: 'Attendance audit entries are created by the server.' });
+      }
       const log = new AuditLogModel({
         ...req.body,
         actor: {
@@ -3838,7 +3855,8 @@ async function start() {
             .toUpperCase(),
         },
         ipAddress: getClientIP(req),
-        userAgent: req.body.userAgent || req.get('user-agent'),
+        userAgent: req.get('user-agent'),
+        eventSource: 'client-submitted',
       });
 
       await log.save();
@@ -3899,7 +3917,7 @@ async function start() {
   app.get('/api/audit-logs/export', checkSecurityPermission('exportLogs'), async (req, res) => {
     try {
       const { action, status, startDate, endDate } = req.query;
-      
+
       const query = {};
       if (action && action !== 'All Actions') query.action = action;
       if (status && status !== 'All Statuses') query.status = status;
@@ -3942,7 +3960,7 @@ async function start() {
   app.post('/api/audit-logs/export', checkSecurityPermission('exportLogs'), async (req, res) => {
     try {
       const { logIds } = req.body;
-      
+
       if (!logIds || !Array.isArray(logIds) || logIds.length === 0) {
         return res.status(400).json({ message: 'No logs selected for export' });
       }
@@ -3987,7 +4005,7 @@ async function start() {
       if (dateRange && dateRange !== 'all') {
         const now = new Date();
         let startDate;
-        
+
         switch (dateRange) {
           case 'today':
             startDate = new Date(now.setHours(0, 0, 0, 0));
@@ -4005,7 +4023,7 @@ async function start() {
             startDate = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
             break;
         }
-        
+
         if (startDate) {
           query.timestamp = { $gte: startDate };
         }
@@ -4016,16 +4034,16 @@ async function start() {
       if (format === 'json') {
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Content-Disposition', 'attachment; filename=audit-logs.json');
-        
-        const data = noMetadata === 'true' 
+
+        const data = noMetadata === 'true'
           ? logs.map(l => ({ timestamp: l.timestamp, actor: l.actor.userName, action: l.action, status: l.status }))
           : logs;
-        
+
         res.json(data);
       } else if (format === 'xml') {
         res.setHeader('Content-Type', 'application/xml');
         res.setHeader('Content-Disposition', 'attachment; filename=audit-logs.xml');
-        
+
         let xml = '<?xml version="1.0" encoding="UTF-8"?>\\n<auditLogs>\\n';
         logs.forEach(log => {
           xml += '  <log>\\n';
@@ -4040,18 +4058,18 @@ async function start() {
           xml += '  </log>\\n';
         });
         xml += '</auditLogs>';
-        
+
         res.send(xml);
       } else if (format === 'pdf') {
         // Simple PDF generation - in production, use a library like pdfkit
         res.setHeader('Content-Type', 'text/plain');
         res.setHeader('Content-Disposition', 'attachment; filename=audit-logs.txt');
-        
+
         let content = 'AUDIT LOGS REPORT\\n';
         content += '='.repeat(80) + '\\n\\n';
         content += `Generated: ${new Date().toISOString()}\\n`;
         content += `Total Records: ${logs.length}\\n\\n`;
-        
+
         logs.forEach((log, idx) => {
           content += `----- Log ${idx + 1} -----\\n`;
           content += `Timestamp: ${log.timestamp}\\n`;
@@ -4064,34 +4082,34 @@ async function start() {
           }
           content += '\\n';
         });
-        
+
         res.send(content);
       } else {
         // Default to CSV
-        const headers = noMetadata === 'true' 
+        const headers = noMetadata === 'true'
           ? ['Timestamp', 'Actor', 'Action', 'Status']
           : ['Timestamp', 'Actor', 'Action', 'IP Address', 'Description', 'Status'];
-        
+
         const csvRows = [headers.join(',')];
         logs.forEach(log => {
           const row = noMetadata === 'true'
             ? [
-                new Date(log.timestamp).toISOString(),
-                `"${log.actor.userName || 'Unknown'}"`,
-                log.action,
-                log.status
-              ]
+              new Date(log.timestamp).toISOString(),
+              `"${log.actor.userName || 'Unknown'}"`,
+              log.action,
+              log.status
+            ]
             : [
-                new Date(log.timestamp).toISOString(),
-                `"${log.actor.userName || 'Unknown'}"`,
-                log.action,
-                log.ipAddress,
-                `"${log.description}"`,
-                log.status
-              ];
+              new Date(log.timestamp).toISOString(),
+              `"${log.actor.userName || 'Unknown'}"`,
+              log.action,
+              log.ipAddress,
+              `"${log.description}"`,
+              log.status
+            ];
           csvRows.push(row.join(','));
         });
-        
+
         const csv = csvRows.join('\\n');
         res.setHeader('Content-Type', 'text/csv');
         res.setHeader('Content-Disposition', 'attachment; filename=audit-logs.csv');
@@ -4107,7 +4125,7 @@ async function start() {
   app.post('/api/security/compliance-report', checkSecurityPermission('generateReports'), async (req, res) => {
     try {
       const { type } = req.body;
-      
+
       const now = new Date();
       const last90Days = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
 
@@ -4180,7 +4198,7 @@ async function start() {
             severity: failedLogins > 100 ? 'HIGH' : failedLogins > 50 ? 'MEDIUM' : 'LOW',
             title: 'Failed Login Attempts',
             description: `${failedLogins} failed login attempts detected in the last 90 days`,
-            recommendation: failedLogins > 50 
+            recommendation: failedLogins > 50
               ? 'Implement account lockout policy and review failed login patterns'
               : 'Continue monitoring login attempts'
           },
@@ -4188,7 +4206,7 @@ async function start() {
             id: 2,
             severity: !settings?.mfaSettings?.enabled ? 'HIGH' : 'LOW',
             title: 'Multi-Factor Authentication',
-            description: settings?.mfaSettings?.enabled 
+            description: settings?.mfaSettings?.enabled
               ? 'MFA is enabled and properly configured'
               : 'MFA is not enabled',
             recommendation: !settings?.mfaSettings?.enabled
@@ -4213,7 +4231,7 @@ async function start() {
           'Perform periodic security assessments'
         ],
         complianceStatus: {
-          overall: settings?.passwordPolicy?.enabled && settings?.mfaSettings?.enabled 
+          overall: settings?.passwordPolicy?.enabled && settings?.mfaSettings?.enabled
             ? 'COMPLIANT' : 'PARTIAL',
           score: 85,
           lastAssessment: new Date().toISOString()
@@ -4234,6 +4252,12 @@ async function start() {
     try {
       const { authenticator } = require('otplib');
       const { mfaPendingToken, code } = req.body;
+      let loginLocation;
+      try {
+        loginLocation = validateLocation(req.body.location);
+      } catch {
+        return res.status(400).json({ success: false, error: 'Invalid location' });
+      }
 
       if (!mfaPendingToken || !code) {
         return res.status(400).json({ success: false, error: 'Token and code are required' });
@@ -4248,6 +4272,9 @@ async function start() {
       const user = await UserModel.findById(tokenResult.userId).select('+mfaSecret +mfaBackupCodes');
       if (!user) {
         return res.status(401).json({ success: false, error: 'User not found' });
+      }
+      if (user.status !== 'Active' || !user.mfaEnabled || !user.mfaSecret) {
+        return res.status(403).json({ success: false, error: 'Account or MFA is no longer active' });
       }
 
       // Check TOTP code
@@ -4266,13 +4293,25 @@ async function start() {
       }
 
       if (!isValid && !usedBackupCode) {
+        await AuditLogModel.create({
+          actor: { userId: String(user._id), userName: user.fullName || user.email, userEmail: user.email },
+          action: 'Failed Login', actionColor: 'red', ipAddress: getClientIP(req),
+          description: 'MFA verification failed', status: 'Failed', loginLocation,
+        });
         return res.status(401).json({ success: false, error: 'Invalid verification code' });
       }
 
       // MFA passed — issue full access token
       user.lastLogin = new Date();
+      user.lastLoginIP = getClientIP(req);
       user.mfaVerifiedAt = new Date();
       await user.save();
+      req.auditAuthenticatedUser = user;
+      await AuditLogModel.create({
+        action: 'Login', actionColor: 'green', ipAddress: getClientIP(req),
+        description: usedBackupCode ? 'Successful login with MFA backup code' : 'Successful login with MFA',
+        status: 'Success', loginLocation,
+      });
 
       const token = generateToken(user._id, user.role);
       const userData = {
@@ -4290,6 +4329,7 @@ async function start() {
         permissions: user.permissions || {},
       };
 
+      res.cookie('authToken', token, authCookieOptions);
       res.json({
         success: true,
         message: usedBackupCode ? 'Verified with backup code' : 'MFA verified',
@@ -4315,7 +4355,7 @@ async function start() {
       const secret = authenticator.generateSecret();
 
       // Create otpauth URI for authenticator apps
-      const appName = 'Netlink EMS';
+      const appName = 'Ping';
       const otpauthUrl = authenticator.keyuri(user.email, appName, secret);
 
       // Generate QR code as data URL
@@ -4492,7 +4532,7 @@ async function start() {
   app.post('/api/security/notification-rules', checkSecurityPermission('manageNotifications'), async (req, res) => {
     try {
       const { name, event, condition, recipient, enabled } = req.body;
-      
+
       if (!name || !event || !condition || !recipient) {
         return res.status(400).json({ message: 'Missing required fields' });
       }
@@ -4526,7 +4566,7 @@ async function start() {
   app.delete('/api/security/notification-rules/:ruleId', checkSecurityPermission('manageNotifications'), async (req, res) => {
     try {
       const { ruleId } = req.params;
-      
+
       const settings = await SecuritySettingsModel.findOne();
       if (!settings) {
         return res.status(404).json({ message: 'Settings not found' });
@@ -4570,7 +4610,7 @@ async function start() {
       // 2. Force logout all users
       // 3. Notify administrators
       // For now, we'll just log the action
-      
+
       // Create audit log
       await AuditLogModel.create({
         action: 'Panic Logout',
@@ -4595,7 +4635,7 @@ async function start() {
   });
 
   // ============ LOG RETENTION POLICY ENDPOINTS (Phase 2 Enhancement) ============
-  
+
   // Get log retention policy settings
   app.get('/api/security/retention-policy', checkSecurityPermission('viewLogs'), async (req, res) => {
     try {
@@ -4671,12 +4711,13 @@ async function start() {
     try {
       const settings = await SecuritySettingsModel.findOne();
       const retentionPeriod = settings?.logRetentionPolicy?.retentionPeriod || 90;
-      
+
       const cutoffDate = new Date();
       cutoffDate.setDate(cutoffDate.getDate() - retentionPeriod);
 
       // Find old logs to archive
-      const logsToArchive = await AuditLogModel.find({ timestamp: { $lt: cutoffDate } });
+      const archiveFilter = { timestamp: { $lt: cutoffDate }, action: { $ne: 'Attendance Check-in' } };
+      const logsToArchive = await AuditLogModel.find(archiveFilter).select('+attendanceLocation +loginLocation +actor.profilePicture');
 
       if (logsToArchive.length === 0) {
         return res.json({ message: 'No logs to archive', count: 0 });
@@ -4691,10 +4732,14 @@ async function start() {
         action: log.action,
         actionColor: log.actionColor,
         ipAddress: log.ipAddress,
+        ipSource: log.ipSource,
         userAgent: log.userAgent,
         description: log.description,
         status: log.status,
         metadata: log.metadata,
+        attendanceLocation: log.attendanceLocation,
+        loginLocation: log.loginLocation,
+        eventSource: log.eventSource,
         timestamp: log.timestamp,
         originalId: log._id,
         archiveBatch: batchId,
@@ -4705,7 +4750,7 @@ async function start() {
       await ArchivedLogModel.insertMany(archivedLogs);
 
       // Delete original logs
-      await AuditLogModel.deleteMany({ timestamp: { $lt: cutoffDate } });
+      await AuditLogModel.deleteMany(archiveFilter);
 
       // Update settings
       if (settings) {
@@ -4731,8 +4776,8 @@ async function start() {
         metadata: { count: logsToArchive.length, batchId, cutoffDate },
       });
 
-      res.json({ 
-        message: 'Logs archived successfully', 
+      res.json({
+        message: 'Logs archived successfully',
         count: logsToArchive.length,
         batchId,
         cutoffDate
@@ -4746,11 +4791,11 @@ async function start() {
   // Get archived logs with pagination
   app.get('/api/security/archived-logs', checkSecurityPermission('viewLogs'), async (req, res) => {
     try {
-      const { 
-        page = 1, 
-        limit = 10, 
-        action, 
-        startDate, 
+      const {
+        page = 1,
+        limit = 10,
+        action,
+        startDate,
         endDate,
         archiveBatch
       } = req.query;
@@ -4772,9 +4817,10 @@ async function start() {
       }
 
       const skip = (parseInt(page) - 1) * parseInt(limit);
-      
+
       const [logs, total] = await Promise.all([
         ArchivedLogModel.find(query)
+          .select(req.user.role === 'Admin' ? '+attendanceLocation +loginLocation' : '')
           .sort({ timestamp: -1 })
           .skip(skip)
           .limit(parseInt(limit)),
@@ -5063,7 +5109,7 @@ async function start() {
       });
 
       await newPolicy.save();
-      
+
       res.status(201).json(newPolicy);
     } catch (err) {
       console.error('Error creating policy:', err);
@@ -5094,7 +5140,7 @@ async function start() {
       if (title) policy.title = title;
       if (description) policy.description = description;
       if (status) policy.status = status;
-      
+
       // If new document is uploaded, increment version
       if (documentData && documentName) {
         // Archive current version
@@ -5105,12 +5151,12 @@ async function start() {
         // Increment version
         const currentVersionNum = parseFloat(policy.version.replace('v', ''));
         const newVersion = `v${(currentVersionNum + 0.1).toFixed(1)}`;
-        
+
         policy.version = newVersion;
         policy.documentUrl = documentData;
         policy.documentName = documentName;
         policy.documentType = documentType;
-        
+
         // Add to version history
         policy.versionHistory.push({
           version: newVersion,
@@ -5151,7 +5197,7 @@ async function start() {
   app.patch('/api/policies/:id/approve', async (req, res) => {
     try {
       const { approvedBy } = req.body;
-      
+
       const policy = await PolicyModel.findById(req.params.id);
       if (!policy) {
         return res.status(404).json({ message: 'Policy not found' });
@@ -5164,7 +5210,7 @@ async function start() {
         approvedDate: new Date()
       };
       policy.lastUpdated = new Date();
-      
+
       await policy.save();
       res.json(policy);
     } catch (err) {
@@ -5183,7 +5229,7 @@ async function start() {
 
       policy.status = 'Draft';
       policy.lastUpdated = new Date();
-      
+
       await policy.save();
       res.json(policy);
     } catch (err) {
@@ -5202,7 +5248,7 @@ async function start() {
 
       policy.status = 'Pending Approval';
       policy.lastUpdated = new Date();
-      
+
       await policy.save();
       res.json(policy);
     } catch (err) {
@@ -5215,7 +5261,7 @@ async function start() {
   app.patch('/api/policies/:id/restore-version', async (req, res) => {
     try {
       const { versionToRestore, author } = req.body;
-      
+
       const policy = await PolicyModel.findById(req.params.id);
       if (!policy) {
         return res.status(404).json({ message: 'Policy not found' });
@@ -5234,11 +5280,11 @@ async function start() {
       // Increment version
       const currentVersionNum = parseFloat(policy.version.replace('v', ''));
       const newVersion = `v${(currentVersionNum + 0.1).toFixed(1)}`;
-      
+
       policy.version = newVersion;
       policy.documentUrl = historyVersion.documentUrl;
       policy.documentName = historyVersion.documentName;
-      
+
       // Add restored version to history
       policy.versionHistory.push({
         version: newVersion,
@@ -5354,7 +5400,7 @@ async function start() {
       if (!search && page === 1) {
         syncUsersIntoEmployees();
       }
-      
+
       if (search) {
         const searchRegex = new RegExp(search, 'i');
         query = {
@@ -5372,7 +5418,7 @@ async function start() {
       const total = search
         ? await EmployeeModel.countDocuments(query)
         : await EmployeeModel.estimatedDocumentCount();
-      
+
       const employees = await EmployeeModel.find(query)
         .select('name firstName lastName email phone dateOfBirth department role jobTitle startDate status avatar employeeId managerId managerName')
         .sort({ _id: -1 })
@@ -5419,7 +5465,7 @@ async function start() {
   app.post('/api/hr/employees', async (req, res) => {
     try {
       const { name, email, phone, dateOfBirth, department, jobTitle, startDate } = req.body;
-      
+
       if (!name || !email) {
         return res.status(400).json({ message: 'Name and email are required' });
       }
@@ -5510,7 +5556,7 @@ async function start() {
     try {
       const { id } = req.params;
       const ObjectId = require('mongoose').Types.ObjectId;
-      
+
       // Check if ID is valid MongoDB ObjectId
       if (!ObjectId.isValid(id)) {
         return res.status(400).json({ success: false, message: 'Invalid employee ID' });
@@ -5519,21 +5565,18 @@ async function start() {
       let employee = await EmployeeModel.findById(id).select('-__v').lean();
       let fallbackUser = null;
 
-      // Fallback chain: caller may have passed a User _id instead of an Employee _id
-      // (e.g. when viewing own profile from the avatar menu).
       if (!employee) {
-        // 1. Employee.userRef → User._id
-        employee = await EmployeeModel.findOne({ userRef: id }).select('-__v').lean();
-      }
-      if (!employee) {
-        // 2. User.employeeRef → Employee._id (most reliable when Employee lacks userRef)
         fallbackUser = await UserModel.findById(id).select('employeeRef email firstName lastName fullName role department jobTitle status profilePicture phoneNumber').lean();
-        if (fallbackUser?.employeeRef) {
-          employee = await EmployeeModel.findById(fallbackUser.employeeRef).select('-__v').lean();
+        if (fallbackUser) {
+          employee = await resolveEmployeeForUser(fallbackUser);
         }
-        // 3. Email match as last resort
-        if (!employee && fallbackUser?.email) {
-          employee = await EmployeeModel.findOne({ email: fallbackUser.email }).select('-__v').lean();
+        if (!employee && fallbackUser?.email && !fallbackUser.employeeRef) {
+          const escaped = fallbackUser.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const matches = await EmployeeModel.find({ email: { $regex: `^${escaped}$`, $options: 'i' } }).limit(2).lean();
+          if (matches.length > 1 || (matches[0]?.userRef && String(matches[0].userRef) !== String(fallbackUser._id))) {
+            return res.status(409).json({ success: false, message: 'Employee profile links conflict. Contact an administrator.' });
+          }
+          employee = matches[0] || null;
         }
       }
 
@@ -5575,11 +5618,12 @@ async function start() {
       const response = {
         id: employee._id.toString(),
         _id: employee._id,
-        name: employee.name,
+        name: [employee.firstName, employee.lastName].filter(Boolean).join(' ') || employee.email,
         firstName: employee.firstName || '',
         lastName: employee.lastName || '',
         email: employee.email,
         phone: employee.phone || '',
+        cug: employee.cug || '',
         dateOfBirth: employee.dateOfBirth,
         department: employee.department,
         role: employee.role,
@@ -5605,16 +5649,17 @@ async function start() {
       res.json({ success: true, data: response });
     } catch (err) {
       console.error('Error fetching employee:', err);
-      res.status(500).json({ success: false, message: 'Failed to fetch employee', error: err.message });
+      res.status(err.status || 500).json({ success: false, message: err.status ? err.message : 'Failed to fetch employee' });
     }
   });
 
   // Bulk update employees (HR only)
-  app.put('/api/hr/employees/bulk-update', async (req, res) => {
+  app.put('/api/hr/employees/bulk-update', authMiddleware, requireRole('Admin', 'HR'), async (req, res) => {
+    let session;
     try {
-      const { employeeIds, updates, updatedBy } = req.body;
+      const { employeeIds, updates } = req.body;
       const ObjectId = require('mongoose').Types.ObjectId;
-      
+
       if (!employeeIds || !Array.isArray(employeeIds) || employeeIds.length === 0) {
         return res.status(400).json({ success: false, message: 'Employee IDs array is required' });
       }
@@ -5637,47 +5682,42 @@ async function start() {
 
       // Update multiple employees
       const objectIds = validIds.filter(id => ObjectId.isValid(id));
-      const result = await EmployeeModel.updateMany(
-        { 
-          $or: [
-            { _id: { $in: objectIds } },
-            { employeeId: { $in: validIds } }
-          ]
-        },
-        { $set: updateData }
-      );
-
-      // Create audit log for bulk update
-      const logAction = updates.status === 'Terminated' || updates.status === 'Inactive' ? 'User Deleted' : 'User Updated';
-      await AuditLogModel.create({
-        actor: {
-          userId: updatedBy || 'system',
-          userName: 'System',
-        },
-        action: logAction,
-        description: `Bulk updated ${validIds.length} employees`,
-        metadata: {
-          employeeCount: validIds.length,
-          employeeIds: validIds,
-          updates: updateData,
-        },
-        ipAddress: req.ip || '127.0.0.1',
-        userAgent: req.get('user-agent') || 'system',
+      if (!Object.keys(updateData).length) return res.status(400).json({ success: false, message: 'No supported fields to update' });
+      session = await mongoose.startSession();
+      let modifiedCount = 0;
+      await session.withTransaction(async () => {
+        modifiedCount = 0;
+        const employees = await EmployeeModel.find({
+          $or: [{ _id: { $in: objectIds } }, { employeeId: { $in: validIds } }]
+        }).session(session).lean();
+        for (const employee of employees) {
+          if (Object.entries(updateData).some(([field, value]) => employee[field] !== value)) modifiedCount++;
+          await updateEmployeeAndAccount(employee, updateData, session);
+        }
+        await AuditLogModel.create([{
+          actor: { userId: String(req.user._id), userName: req.user.fullName || req.user.email, userEmail: req.user.email },
+          action: 'User Updated',
+          description: `Bulk updated ${employees.length} employees`,
+          metadata: { employeeCount: employees.length, employeeIds: validIds, employeeObjectIds: employees.map(employee => String(employee._id)), updates: updateData },
+          ipAddress: getClientIP(req), userAgent: req.get('user-agent') || '',
+        }], { session });
       });
 
-      res.json({ 
-        success: true, 
-        message: `${result.modifiedCount} employees updated successfully`,
-        modifiedCount: result.modifiedCount 
+      res.json({
+        success: true,
+        message: `${modifiedCount} employees updated successfully`,
+        modifiedCount
       });
     } catch (err) {
       console.error('Error bulk updating employees:', err);
-      res.status(500).json({ success: false, message: 'Failed to bulk update employees', error: err.message });
+      res.status(err.status || (err.code === 11000 ? 409 : 500)).json({ success: false, message: err.status ? err.message : 'Failed to bulk update employees' });
+    } finally {
+      if (session) await session.endSession();
     }
   });
 
   // Update employee by ID with avatar upload
-  app.put('/api/hr/employees/:id', async (req, res) => {
+  app.put('/api/hr/employees/:id', authMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
       const {
@@ -5686,6 +5726,7 @@ async function start() {
         role,
         email,
         phone,
+        cug,
         dateOfBirth,
         department,
         jobTitle,
@@ -5707,7 +5748,7 @@ async function start() {
         workArrangement,
       } = req.body;
       const ObjectId = require('mongoose').Types.ObjectId;
-      
+
       // Check if ID is valid MongoDB ObjectId
       if (!ObjectId.isValid(id)) {
         return res.status(400).json({ success: false, message: 'Invalid employee ID' });
@@ -5723,28 +5764,70 @@ async function start() {
           .select('employeeRef email firstName lastName fullName status role department jobTitle phoneNumber profilePicture')
           .lean();
 
-        if (linkedUser?.employeeRef) {
-          oldEmployee = await EmployeeModel.findById(linkedUser.employeeRef).lean();
+        if (linkedUser) {
+          oldEmployee = await resolveEmployeeForUser(linkedUser);
           if (oldEmployee) {
-            targetEmployeeId = linkedUser.employeeRef.toString();
+            targetEmployeeId = oldEmployee._id.toString();
           }
         }
 
         if (!oldEmployee && linkedUser?.email) {
-          oldEmployee = await EmployeeModel.findOne({ email: linkedUser.email }).lean();
+          const escaped = linkedUser.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const matches = await EmployeeModel.find({ email: { $regex: `^${escaped}$`, $options: 'i' } }).limit(2).lean();
+          if (matches.length > 1 || (matches[0]?.userRef && String(matches[0].userRef) !== String(linkedUser._id))) {
+            return res.status(409).json({ success: false, message: 'Employee profile links conflict. Contact an administrator.' });
+          }
+          oldEmployee = matches[0] || null;
           if (oldEmployee) {
             targetEmployeeId = oldEmployee._id.toString();
           }
         }
       }
 
+      const isHR = ['Admin', 'HR'].includes(req.user.role);
+      if (!isHR) {
+        const allowed = new Set(['email', 'phone', 'dateOfBirth', 'address', 'emergencyContact', 'avatar', 'department', 'documents', 'updatedBy']);
+        if (Object.keys(req.body).some(field => !allowed.has(field))) {
+          return res.status(403).json({ success: false, message: 'Only HR can change employment details.' });
+        }
+        if (oldEmployee) {
+          const userId = String(req.user._id);
+          const employeeId = String(oldEmployee._id);
+          const referencesAgree = (!oldEmployee.userRef || String(oldEmployee.userRef) === userId) &&
+            (!req.user.employeeRef || String(req.user.employeeRef) === employeeId);
+          let ownsRecord = referencesAgree && (String(oldEmployee.userRef || '') === userId || String(req.user.employeeRef || '') === employeeId);
+          if (referencesAgree && !oldEmployee.userRef && !req.user.employeeRef &&
+              oldEmployee.email?.toLowerCase() === req.user.email?.toLowerCase()) {
+            const escaped = oldEmployee.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            ownsRecord = await EmployeeModel.countDocuments({ email: { $regex: `^${escaped}$`, $options: 'i' } }) === 1;
+          }
+          if (!ownsRecord) return res.status(403).json({ success: false, message: 'You can only update your own profile.' });
+        } else if (String(req.user._id) !== id) {
+          return res.status(403).json({ success: false, message: 'You can only update your own profile.' });
+        }
+      }
+
       if (!oldEmployee && linkedUser) {
+        const requiresEmployee = ['cug', 'dateOfBirth', 'address', 'emergencyContact', 'documents', 'startDate', 'employmentType', 'managerId', 'managerName', 'location', 'workArrangement', 'salary', 'paySchedule', 'bonus', 'allowances', 'role', 'status'];
+        const hasValue = value => Array.isArray(value) ? value.length > 0 : value && typeof value === 'object' ? Object.values(value).some(Boolean) : Boolean(value);
+        if (requiresEmployee.some(field => hasValue(req.body[field]))) {
+          return res.status(409).json({ success: false, message: 'An employee record is required to save these details. Contact HR.' });
+        }
         const userUpdateData = {};
         if (email !== undefined) userUpdateData.email = email.toLowerCase();
         if (phone !== undefined) userUpdateData.phoneNumber = phone || null;
         if (department !== undefined) userUpdateData.department = department || null;
         if (jobTitle !== undefined) userUpdateData.jobTitle = jobTitle || null;
-        if (role !== undefined) userUpdateData.role = role || null;
+        if (isHR && firstName !== undefined) userUpdateData.firstName = firstName;
+        if (isHR && lastName !== undefined) userUpdateData.lastName = lastName;
+        if (isHR && (firstName !== undefined || lastName !== undefined)) {
+          userUpdateData.fullName = [firstName ?? linkedUser.firstName, lastName ?? linkedUser.lastName].filter(Boolean).join(' ');
+        }
+        if (email !== undefined && email.toLowerCase() !== linkedUser.email?.toLowerCase()) {
+          userUpdateData.isEmailVerified = false;
+          userUpdateData.emailVerificationToken = null;
+          userUpdateData.emailVerificationExpires = null;
+        }
         if (avatar !== undefined && avatar) {
           try {
             const allowedTypes = /^image\/(jpeg|jpg|png|gif|webp)$/;
@@ -5774,6 +5857,8 @@ async function start() {
             id: updatedUser._id.toString(),
             _id: updatedUser._id,
             name: updatedUser.fullName || [updatedUser.firstName, updatedUser.lastName].filter(Boolean).join(' ') || updatedUser.email,
+            firstName: updatedUser.firstName || '',
+            lastName: updatedUser.lastName || '',
             email: updatedUser.email,
             phone: updatedUser.phoneNumber || '',
             dateOfBirth: '',
@@ -5804,33 +5889,12 @@ async function start() {
         return res.status(404).json({ success: false, message: 'Employee not found' });
       }
 
-      // Names are sourced from signup user identity when linked.
-      // This prevents employees from manually changing first/last name in profile edits.
-      let authoritativeNameSource = null;
-      if (oldEmployee.userRef) {
-        authoritativeNameSource = await UserModel.findById(oldEmployee.userRef)
-          .select('firstName lastName')
-          .lean();
-      }
-
       // Find and update employee
       const updateData = {};
       const changes = [];
-      
-      // Always allow these fields to be updated
-      if (authoritativeNameSource?.firstName || authoritativeNameSource?.lastName) {
-        const authoritativeFirstName = authoritativeNameSource.firstName || oldEmployee.firstName || '';
-        const authoritativeLastName = authoritativeNameSource.lastName || oldEmployee.lastName || '';
 
-        if (authoritativeFirstName !== oldEmployee.firstName) {
-          updateData.firstName = authoritativeFirstName;
-          changes.push({ field: 'firstName', oldValue: oldEmployee.firstName, newValue: authoritativeFirstName });
-        }
-        if (authoritativeLastName !== oldEmployee.lastName) {
-          updateData.lastName = authoritativeLastName;
-          changes.push({ field: 'lastName', oldValue: oldEmployee.lastName, newValue: authoritativeLastName });
-        }
-      } else {
+      // Always allow these fields to be updated
+      if (isHR) {
         if (firstName !== undefined && firstName !== oldEmployee.firstName) {
           updateData.firstName = firstName;
           changes.push({ field: 'firstName', oldValue: oldEmployee.firstName, newValue: firstName });
@@ -5847,6 +5911,10 @@ async function start() {
       if (phone !== undefined && phone !== oldEmployee.phone) {
         updateData.phone = phone;
         changes.push({ field: 'phone', oldValue: oldEmployee.phone, newValue: phone });
+      }
+      if (cug !== undefined && cug !== oldEmployee.cug) {
+        updateData.cug = cug;
+        changes.push({ field: 'cug', oldValue: oldEmployee.cug, newValue: cug });
       }
       if (dateOfBirth !== undefined && dateOfBirth !== oldEmployee.dateOfBirth) {
         updateData.dateOfBirth = dateOfBirth;
@@ -5868,19 +5936,17 @@ async function start() {
           // Validate base64 avatar (2MB limit, image types only)
           const allowedTypes = /^image\/(jpeg|jpg|png|gif|webp)$/;
           validateBase64File(avatar, 2, allowedTypes);
-          
+
           updateData.avatar = avatar; // Store base64 data URL directly
           changes.push({ field: 'avatar', oldValue: 'hidden', newValue: 'updated' });
         } catch (validationError) {
-          return res.status(400).json({ 
-            success: false, 
-            message: `Avatar validation failed: ${validationError.message}` 
+          return res.status(400).json({
+            success: false,
+            message: `Avatar validation failed: ${validationError.message}`
           });
         }
       }
 
-      // Check if current user is HR to allow these updates
-      // (In a real app, you'd verify the current user's role from the JWT token)
       if (department !== undefined && department !== oldEmployee.department) {
         updateData.department = department;
         changes.push({ field: 'department', oldValue: oldEmployee.department, newValue: department });
@@ -5938,44 +6004,44 @@ async function start() {
         updateData.location = location || '';
         changes.push({ field: 'location', oldValue: oldEmployee.location, newValue: location || '' });
       }
-      if (workArrangement !== undefined && workArrangement !== oldEmployee.workArrangement) {
-        updateData.workArrangement = workArrangement || undefined;
-        changes.push({ field: 'workArrangement', oldValue: oldEmployee.workArrangement, newValue: workArrangement || undefined });
+      const normalizedArrangement = normalizeWorkArrangement(workArrangement);
+      if (normalizedArrangement !== undefined && normalizedArrangement !== oldEmployee.workArrangement) {
+        updateData.workArrangement = normalizedArrangement || undefined;
+        changes.push({ field: 'workArrangement', oldValue: oldEmployee.workArrangement, newValue: normalizedArrangement || undefined });
       }
       if (documents !== undefined) {
         const normalizedDocuments = Array.isArray(documents)
           ? documents
-              .filter((doc) => doc && (doc.name || doc.title))
-              .map((doc) => ({
-                name: String(doc.name || doc.title || '').trim(),
-                type: String(doc.type || doc.category || 'File').trim(),
-                fileData: doc.fileData || doc.url || '',
-                url: doc.url || doc.fileData || '',
-                fileSize: Number(doc.fileSize || 0),
-                uploadedAt: doc.uploadedAt ? new Date(doc.uploadedAt) : new Date(),
-                uploadedBy: String(doc.uploadedBy || updatedBy || 'system'),
-              }))
+            .filter((doc) => doc && (doc.name || doc.title))
+            .map((doc) => ({
+              name: String(doc.name || doc.title || '').trim(),
+              type: String(doc.type || doc.category || 'File').trim(),
+              fileData: doc.fileData || doc.url || '',
+              url: doc.url || doc.fileData || '',
+              fileSize: Number(doc.fileSize || 0),
+              uploadedAt: doc.uploadedAt ? new Date(doc.uploadedAt) : new Date(),
+              uploadedBy: String(doc.uploadedBy || updatedBy || 'system'),
+            }))
           : [];
 
         updateData.documents = normalizedDocuments;
         changes.push({ field: 'documents', oldValue: `count:${(oldEmployee.documents || []).length}`, newValue: `count:${normalizedDocuments.length}` });
       }
 
-      const employee = await EmployeeModel.findByIdAndUpdate(
-        targetEmployeeId,
-        updateData,
-        { new: true }
-      ).select('-__v').lean();
-
-      if (!employee) {
-        return res.status(404).json({ success: false, message: 'Employee not found' });
-      }
-
-      // Create audit log entry
-      if (changes.length > 0) {
-        await AuditLogModel.create({
+      const session = await mongoose.startSession();
+      let employee;
+      try {
+        await session.withTransaction(async () => {
+          const currentEmployee = await EmployeeModel.findById(targetEmployeeId).session(session).lean();
+          if (!currentEmployee) {
+            const error = new Error('Employee not found');
+            error.status = 404;
+            throw error;
+          }
+          employee = await updateEmployeeAndAccount(currentEmployee, updateData, session);
+          if (changes.length > 0) await AuditLogModel.create([{
           actor: {
-            userId: String(updatedBy || 'system'),
+            userId: String(req.user._id),
             userName: req.user?.fullName || req.user?.email || 'System',
             userEmail: req.user?.email || '',
             initials: String(req.user?.fullName || req.user?.email || 'SY')
@@ -5986,42 +6052,29 @@ async function start() {
           actionColor: 'blue',
           ipAddress: req.ip,
           userAgent: req.get('user-agent'),
-          description: `Employee ${employee.name || employee.email} updated (${changes.length} change(s))`,
+          description: `Employee ${[employee.firstName, employee.lastName].filter(Boolean).join(' ') || employee.email} updated (${changes.length} change(s))`,
           status: 'Success',
           metadata: {
             employeeId: targetEmployeeId,
-            employeeName: employee.name,
+            employeeName: [employee.firstName, employee.lastName].filter(Boolean).join(' '),
             changes,
           },
+          }], { session });
         });
-      }
-
-      // Sync shared fields to linked User account
-      try {
-        if (employee.userRef) {
-          const syncData = {};
-          if (role !== undefined) syncData.role = role;
-          if (email !== undefined) syncData.email = email.toLowerCase();
-          if (department !== undefined) syncData.department = department;
-          if (jobTitle !== undefined) syncData.jobTitle = jobTitle;
-          if (phone !== undefined) syncData.phoneNumber = phone;
-          if (Object.keys(syncData).length > 0) {
-            await UserModel.findByIdAndUpdate(employee.userRef, syncData);
-          }
-        }
-      } catch (syncErr) {
-        console.error('Error syncing employee update to user:', syncErr);
+      } finally {
+        await session.endSession();
       }
 
       // Format response
       const response = {
         id: employee._id.toString(),
         _id: employee._id,
-        name: employee.name,
+        name: [employee.firstName, employee.lastName].filter(Boolean).join(' ') || employee.email,
         firstName: employee.firstName,
         lastName: employee.lastName,
         email: employee.email,
         phone: employee.phone || '',
+        cug: employee.cug || '',
         dateOfBirth: employee.dateOfBirth,
         department: employee.department,
         role: employee.role,
@@ -6047,14 +6100,19 @@ async function start() {
       res.json({ success: true, data: response, message: 'Employee updated successfully' });
     } catch (err) {
       console.error('Error updating employee:', err);
-      res.status(500).json({ success: false, message: 'Failed to update employee', error: err.message });
+      if (err.name === 'ValidationError') {
+        const fields = Object.keys(err.errors || {});
+        return res.status(400).json({ success: false, message: `Invalid employee details${fields.length ? `: ${fields.join(', ')}` : ''}.` });
+      }
+      res.status(err.status || (err.code === 11000 ? 409 : 500)).json({ success: false, message: err.status ? err.message : err.code === 11000 ? 'That account email is already in use.' : 'Failed to update employee' });
     }
   });
 
 
 
   // Delete employee by ID
-  app.delete('/api/hr/employees/:id', async (req, res) => {
+  app.delete('/api/hr/employees/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
+    let session;
     try {
       const { id } = req.params;
       const ObjectId = require('mongoose').Types.ObjectId;
@@ -6063,69 +6121,35 @@ async function start() {
         return res.status(400).json({ success: false, message: 'Invalid employee ID' });
       }
 
-      const deleted = await EmployeeModel.findByIdAndDelete(id);
-      if (!deleted) {
-        return res.status(404).json({ success: false, message: 'Employee not found' });
-      }
-
-      // Also remove linked User account
-      try {
+      session = await mongoose.startSession();
+      let deleted;
+      await session.withTransaction(async () => {
+        deleted = await EmployeeModel.findByIdAndDelete(id, { session });
+        if (!deleted) return;
+        await removeAttendanceLocation(deleted._id, session);
         if (deleted.userRef) {
-          await UserModel.findByIdAndDelete(deleted.userRef);
+          await UserModel.findByIdAndDelete(deleted.userRef, { session });
+          await removeUserAuditDetails(deleted.userRef, session);
+          if (String(req.user._id) === String(deleted.userRef)) req.auditOmitPhoto = true;
         }
-      } catch (linkErr) {
-        console.error('Error deleting linked user:', linkErr);
-      }
-
-      // Create audit log
-      await AuditLogModel.create({
-        userId: req.body.deletedBy || 'system',
-        action: 'DELETE_EMPLOYEE',
-        resource: 'Employee',
-        resourceId: id,
-        details: { employeeName: deleted.name, email: deleted.email },
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
+        await AuditLogModel.create([{
+          action: 'Other', actionColor: 'red', ipAddress: getClientIP(req),
+          description: 'Employee deleted',
+          metadata: { employeeId: String(deleted._id) },
+        }], { session });
       });
+      if (!deleted) return res.status(404).json({ success: false, message: 'Employee not found' });
 
       res.json({ success: true, message: 'Employee deleted successfully' });
     } catch (err) {
       console.error('Error deleting employee:', err);
       res.status(500).json({ success: false, message: 'Failed to delete employee', error: err.message });
+    } finally {
+      if (session) await session.endSession();
     }
   });
 
-  // Get activity log for an employee
-  app.get('/api/hr/employees/:id/activity', async (req, res) => {
-    try {
-      const { id } = req.params;
-      const { limit = 50 } = req.query;
-
-      const activities = await AuditLogModel.find({
-        $or: [
-          { resourceId: id },
-          { 'details.employeeId': id }
-        ]
-      })
-        .sort({ timestamp: -1 })
-        .limit(parseInt(limit))
-        .lean();
-
-      const formattedActivities = activities.map(activity => ({
-        id: activity._id.toString(),
-        action: activity.action,
-        userId: activity.userId,
-        timestamp: activity.timestamp,
-        details: activity.details,
-        ipAddress: activity.ipAddress,
-      }));
-
-      res.json({ success: true, data: formattedActivities });
-    } catch (err) {
-      console.error('Error fetching activity log:', err);
-      res.status(500).json({ success: false, message: 'Failed to fetch activity log', error: err.message });
-    }
-  });
+  app.use('/api/hr/employees', require('./routes/employeeActivity.routes'));
 
   // Requisitions - Get all job requisitions
   app.get('/api/hr/requisitions', async (req, res) => {
@@ -6160,7 +6184,7 @@ async function start() {
   app.post('/api/hr/requisitions', async (req, res) => {
     try {
       const { title, department, status, experienceLevel, description } = req.body;
-      
+
       if (!title || !department) {
         return res.status(400).json({ message: 'Title and department are required' });
       }
@@ -6357,7 +6381,7 @@ async function start() {
 
         return false;
       };
-      
+
       const formatted = requests.slice(0, 10).map(req => ({
         id: req._id.toString(),
         name: req.employeeName,
@@ -6492,12 +6516,12 @@ async function start() {
     try {
       // TODO: Implement actual performance tracking
       // For now, return default structure
-      res.json({ 
-        q3CompletedPct: 85, 
-        pending: { 
-          selfReviews: 12, 
-          managerReviews: 4 
-        } 
+      res.json({
+        q3CompletedPct: 85,
+        pending: {
+          selfReviews: 12,
+          managerReviews: 4
+        }
       });
     } catch (err) {
       console.error('Error fetching performance:', err);
@@ -6523,7 +6547,7 @@ async function start() {
           const diffTime = due - now;
           dueInDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         }
-        
+
         return {
           id: t._id.toString(),
           _id: t._id,
@@ -6552,10 +6576,10 @@ async function start() {
       // For now, return default structure
       const nextPayrollDate = new Date();
       nextPayrollDate.setDate(nextPayrollDate.getDate() + (31 - nextPayrollDate.getDate()));
-      
-      res.json({ 
-        date: nextPayrollDate.toISOString().split('T')[0], 
-        runApproved: true 
+
+      res.json({
+        date: nextPayrollDate.toISOString().split('T')[0],
+        runApproved: true
       });
     } catch (err) {
       console.error('Error fetching payroll info:', err);
@@ -6566,14 +6590,14 @@ async function start() {
   // ===========================
   // Leave Allocation Routes
   // ===========================
-  
+
   // Get leave allocations (with optional filters)
   app.get('/api/hr/leave-allocations', async (req, res) => {
     try {
       const query = {};
       if (req.query.employeeId) query.employeeId = req.query.employeeId;
       if (req.query.year) query.year = parseInt(req.query.year);
-      
+
       const allocations = await api.getLeaveAllocations(query);
       res.json({ success: true, data: allocations });
     } catch (error) {
@@ -6597,7 +6621,7 @@ async function start() {
   // ===========================
   // Leave Request Routes
   // ===========================
-  
+
   // Get leave requests (with optional filters)
   app.get('/api/approval/leave-requests', async (req, res) => {
     try {
@@ -6605,7 +6629,7 @@ async function start() {
       if (req.query.employeeId) query.employeeId = req.query.employeeId;
       if (req.query.managerId) query.managerId = req.query.managerId;
       if (req.query.status) query.status = req.query.status;
-      
+
       const requests = await api.getLeaveRequests(query);
       res.json({ success: true, data: requests });
     } catch (error) {
@@ -6615,9 +6639,31 @@ async function start() {
   });
 
   // Create leave request
-  app.post('/api/approval/leave-requests', async (req, res) => {
+  app.post('/api/approval/leave-requests', authMiddleware, async (req, res) => {
     try {
-      const request = await api.createLeaveRequest(req.body);
+      const email = req.user.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const employees = await EmployeeModel.find({ email: { $regex: `^${email}$`, $options: 'i' } }).limit(2);
+      if (employees.length !== 1 || employees[0].status !== 'Active') {
+        return res.status(409).json({ error: 'Your account must match exactly one active employee.' });
+      }
+      const { leaveType, fromDate, toDate, reason, managerId, managerName, managerEmail } = req.body;
+      const { workingDaysBetween } = require('./utils/attendance');
+      const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+      if (!validDate(fromDate) || !validDate(toDate) || fromDate > toDate || Date.parse(toDate) - Date.parse(fromDate) > 366 * 86400000 || !['annual', 'sick', 'personal', 'unpaid'].includes(leaveType) || !managerId || !managerName) {
+        return res.status(400).json({ error: 'Invalid leave request dates, type, or manager.' });
+      }
+      const employee = employees[0];
+      const request = await api.createLeaveRequest({
+        employeeId: employee.employeeId || String(employee._id),
+        employeeName: `${employee.firstName} ${employee.lastName}`,
+        userId: String(req.user._id),
+        attendanceEmployee: employee._id,
+        authenticatedSubmission: true,
+        department: employee.department,
+        leaveType, fromDate, toDate, reason, managerId, managerName, managerEmail,
+        days: workingDaysBetween(fromDate, toDate),
+        status: 'pending_manager',
+      });
       res.status(201).json({ success: true, data: request });
     } catch (error) {
       console.error('Error creating leave request:', error);
@@ -6626,7 +6672,7 @@ async function start() {
   });
 
   // Manager approves leave request
-  app.post('/api/approval/leave-requests/:id/manager-approve', async (req, res) => {
+  app.post('/api/approval/leave-requests/:id/manager-approve', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { comments } = req.body;
       const request = await api.updateLeaveRequestStatus(
@@ -6635,10 +6681,10 @@ async function start() {
         comments,
         'manager'
       );
-      
+
       // Send email to HR for final approval
       // You can add email logic here
-      
+
       res.json({ success: true, data: request });
     } catch (error) {
       console.error('Error approving leave request:', error);
@@ -6647,7 +6693,7 @@ async function start() {
   });
 
   // Manager rejects leave request
-  app.post('/api/approval/leave-requests/:id/manager-reject', async (req, res) => {
+  app.post('/api/approval/leave-requests/:id/manager-reject', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { comments } = req.body;
       const request = await api.updateLeaveRequestStatus(
@@ -6656,7 +6702,7 @@ async function start() {
         comments,
         'manager'
       );
-      
+
       res.json({ success: true, data: request });
     } catch (error) {
       console.error('Error rejecting leave request:', error);
@@ -6665,7 +6711,7 @@ async function start() {
   });
 
   // HR approves leave request (final approval)
-  app.post('/api/approval/leave-requests/:id/hr-approve', async (req, res) => {
+  app.post('/api/approval/leave-requests/:id/hr-approve', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { comments } = req.body;
       const request = await api.updateLeaveRequestStatus(
@@ -6674,13 +6720,13 @@ async function start() {
         comments,
         'hr'
       );
-      
+
       // Update leave allocation usage
       const allocation = await api.getLeaveAllocations({
         employeeId: request.employeeId,
         year: new Date(request.fromDate).getFullYear()
       });
-      
+
       if (allocation && allocation.length > 0 && request.leaveType !== 'unpaid') {
         await api.updateLeaveUsage(
           request.employeeId,
@@ -6689,7 +6735,7 @@ async function start() {
           request.days
         );
       }
-      
+
       res.json({ success: true, data: request });
     } catch (error) {
       console.error('Error approving leave request:', error);
@@ -6698,7 +6744,7 @@ async function start() {
   });
 
   // HR rejects leave request
-  app.post('/api/approval/leave-requests/:id/hr-reject', async (req, res) => {
+  app.post('/api/approval/leave-requests/:id/hr-reject', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { comments } = req.body;
       const request = await api.updateLeaveRequestStatus(
@@ -6707,7 +6753,7 @@ async function start() {
         comments,
         'hr'
       );
-      
+
       res.json({ success: true, data: request });
     } catch (error) {
       console.error('Error rejecting leave request:', error);
@@ -6749,10 +6795,44 @@ async function start() {
     }
   });
 
+  // Send leave coverage notification to the selected reliever
+  app.post('/api/send-leave-reliever-email', async (req, res) => {
+    try {
+      const {
+        relieverEmail,
+        relieverName,
+        employeeName,
+        leaveType,
+        fromDate,
+        toDate,
+        days,
+        reason,
+        attachments,
+      } = req.body;
+
+      await sendLeaveRelieverEmail({
+        relieverEmail,
+        relieverName,
+        employeeName,
+        leaveType,
+        fromDate,
+        toDate,
+        days,
+        reason,
+        attachments,
+      });
+
+      res.json({ success: true, message: 'Reliever notification email sent successfully' });
+    } catch (error) {
+      console.error('Error sending reliever notification email:', error);
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
   // ===========================
   // Travel Request Routes
   // ===========================
-  
+
   // Get travel requests (with optional filters)
   app.get('/api/approval/travel-requests', async (req, res) => {
     try {
@@ -6760,7 +6840,7 @@ async function start() {
       if (req.query.employeeId) query.employeeId = req.query.employeeId;
       if (req.query.managerId) query.managerId = req.query.managerId;
       if (req.query.status) query.status = req.query.status;
-      
+
       const requests = await api.getTravelRequests(query);
       res.json({ success: true, data: requests });
     } catch (error) {
@@ -6790,7 +6870,7 @@ async function start() {
         comments,
         'manager'
       );
-      
+
       res.json({ success: true, data: request });
     } catch (error) {
       console.error('Error approving travel request:', error);
@@ -6808,7 +6888,7 @@ async function start() {
         comments,
         'manager'
       );
-      
+
       res.json({ success: true, data: request });
     } catch (error) {
       console.error('Error rejecting travel request:', error);
@@ -6826,7 +6906,7 @@ async function start() {
         hotelBooked: req.body.hotelBooked || false,
         hotelDetails: req.body.hotelDetails,
       };
-      
+
       const request = await api.updateTravelBooking(req.params.id, bookingData);
       res.json({ success: true, data: request });
     } catch (error) {
@@ -6876,17 +6956,17 @@ async function start() {
   // =====================================================
   // USER PROFILE ENDPOINTS
   // =====================================================
-  
+
   // Get user profile by clerk ID
   app.get('/api/user/profile/:id', async (req, res) => {
     try {
       const { id } = req.params;
       const user = await api.getUserById(id);
-      
+
       if (!user) {
         return res.status(404).json({ success: false, error: 'User not found' });
       }
-      
+
       res.json({ success: true, data: user });
     } catch (error) {
       console.error('Error fetching user profile:', error);
@@ -6898,14 +6978,14 @@ async function start() {
   app.post('/api/user/profile', async (req, res) => {
     try {
       const { id, email, fullName, phoneNumber, department, jobTitle, bio } = req.body;
-      
+
       if (!id || !email || !fullName) {
-        return res.status(400).json({ 
-          success: false, 
-          error: 'Missing required fields: id, email, fullName' 
+        return res.status(400).json({
+          success: false,
+          error: 'Missing required fields: id, email, fullName'
         });
       }
-      
+
       const user = await api.createOrUpdateUserProfile({
         id,
         email,
@@ -6915,7 +6995,7 @@ async function start() {
         jobTitle,
         bio,
       });
-      
+
       res.json({ success: true, data: user });
     } catch (error) {
       console.error('Error creating/updating user profile:', error);
@@ -6928,7 +7008,7 @@ async function start() {
     try {
       const { id } = req.params;
       const { phoneNumber, department, jobTitle, bio, fullName, email } = req.body;
-      
+
       const user = await api.updateUserProfile(id, {
         phoneNumber,
         department,
@@ -6937,7 +7017,7 @@ async function start() {
         fullName,
         email,
       });
-      
+
       res.json({ success: true, data: user });
     } catch (error) {
       console.error('Error updating user profile:', error);
@@ -6953,16 +7033,16 @@ async function start() {
     try {
       const { id } = req.params;
       const { pictureUrl } = req.body;
-      
+
       if (!pictureUrl) {
-        return res.status(400).json({ 
-          success: false, 
-          error: 'Missing pictureUrl' 
+        return res.status(400).json({
+          success: false,
+          error: 'Missing pictureUrl'
         });
       }
-      
+
       const user = await api.updateUserProfilePicture(id, pictureUrl);
-      
+
       res.json({ success: true, data: user });
     } catch (error) {
       console.error('Error uploading profile picture:', error);
@@ -7072,10 +7152,10 @@ async function start() {
   app.post('/api/finance/reconciliation/match', async (req, res) => {
     try {
       const { bankTransactions, ledgerTransactions } = req.body;
-      
+
       // TODO: Implement actual matching logic with database
       // For now, just return success
-      
+
       res.json({
         success: true,
         message: `Matched ${bankTransactions.length} bank transaction(s) with ${ledgerTransactions.length} ledger transaction(s)`,
@@ -7090,9 +7170,9 @@ async function start() {
   app.post('/api/finance/reconciliation/complete', async (req, res) => {
     try {
       const { account, period, statementEnd, clearedBalance } = req.body;
-      
+
       // TODO: Save reconciliation record to database
-      
+
       res.json({
         success: true,
         message: 'Reconciliation completed successfully',
@@ -7114,9 +7194,9 @@ async function start() {
   app.post('/api/finance/reconciliation/draft', async (req, res) => {
     try {
       const { account, period, bankTransactions, ledgerTransactions } = req.body;
-      
+
       // TODO: Save draft to database
-      
+
       res.json({
         success: true,
         message: 'Draft saved successfully',
@@ -7136,10 +7216,10 @@ async function start() {
   app.post('/api/finance/reconciliation/import', async (req, res) => {
     try {
       const { mapping, ignoreFirstRow } = req.body;
-      
+
       // TODO: Process uploaded CSV file and parse transactions
       // For now, return success with sample data
-      
+
       res.json({
         success: true,
         message: 'Bank statement imported successfully',
@@ -7301,50 +7381,50 @@ async function start() {
 
       const invoices = rows
         .map((po) => {
-        const baseAmount = Number(po.totalAmount || 0);
-        const taxRate = Number(po.apTaxRate ?? 0);
-        const taxAmount = Number(po.apTaxAmount ?? ((baseAmount * taxRate) / 100)) || 0;
-        const totalAmount = Number((baseAmount + taxAmount).toFixed(2));
-        const rawPaidAmount = Number(po.paidAmount || 0);
-        const paidAmount =
-          po.status === 'paid' && rawPaidAmount <= 0
-            ? totalAmount
-            : Math.min(rawPaidAmount, totalAmount);
-        const balanceDue = Math.max(0, totalAmount - paidAmount);
-        const paidPercentage = totalAmount > 0 ? Number(((paidAmount / totalAmount) * 100).toFixed(2)) : 0;
+          const baseAmount = Number(po.totalAmount || 0);
+          const taxRate = Number(po.apTaxRate ?? 0);
+          const taxAmount = Number(po.apTaxAmount ?? ((baseAmount * taxRate) / 100)) || 0;
+          const totalAmount = Number((baseAmount + taxAmount).toFixed(2));
+          const rawPaidAmount = Number(po.paidAmount || 0);
+          const paidAmount =
+            po.status === 'paid' && rawPaidAmount <= 0
+              ? totalAmount
+              : Math.min(rawPaidAmount, totalAmount);
+          const balanceDue = Math.max(0, totalAmount - paidAmount);
+          const paidPercentage = totalAmount > 0 ? Number(((paidAmount / totalAmount) * 100).toFixed(2)) : 0;
 
-        let uiStatus = 'Pending';
-        if (balanceDue <= 0 || po.status === 'paid') uiStatus = 'Paid';
-        else if (po.status === 'partly_paid' || paidAmount > 0) uiStatus = 'Partly Paid';
+          let uiStatus = 'Pending';
+          if (balanceDue <= 0 || po.status === 'paid') uiStatus = 'Paid';
+          else if (po.status === 'partly_paid' || paidAmount > 0) uiStatus = 'Partly Paid';
 
-        return {
-        _id: po._id,
-        vendor: po.vendor,
-        billTo: po.billTo || '',
-        requestTitle:
-          po?.linkedMaterialRequestId?.requestTitle ||
-          po?.linkedMaterialRequestId?.requestId ||
-          '',
-        invoiceNumber: po.apInvoiceNumber || po.poNumber,
-        poNumber: po.poNumber,
-        issueDate: po.orderDate || po.createdAt,
-        dueDate: po.expectedDelivery || po.orderDate || po.createdAt,
-        preTaxAmount: baseAmount,
-        taxRate,
-        taxAmount,
-        amount: totalAmount,
-        paidAmount,
-        balanceDue,
-        paidPercentage,
-        paidDate: po.paidDate || null,
-        firstPartiallyPaidAt: po.firstPartiallyPaidAt || null,
-        fullyPaidAt: po.fullyPaidAt || null,
-        paymentHistory: Array.isArray(po.paymentHistory) ? po.paymentHistory : [],
-        status: uiStatus,
-        department: po?.linkedMaterialRequestId?.department || 'General',
-      };
+          return {
+            _id: po._id,
+            vendor: po.vendor,
+            billTo: po.billTo || '',
+            requestTitle:
+              po?.linkedMaterialRequestId?.requestTitle ||
+              po?.linkedMaterialRequestId?.requestId ||
+              '',
+            invoiceNumber: po.apInvoiceNumber || po.poNumber,
+            poNumber: po.poNumber,
+            issueDate: po.orderDate || po.createdAt,
+            dueDate: po.expectedDelivery || po.orderDate || po.createdAt,
+            preTaxAmount: baseAmount,
+            taxRate,
+            taxAmount,
+            amount: totalAmount,
+            paidAmount,
+            balanceDue,
+            paidPercentage,
+            paidDate: po.paidDate || null,
+            firstPartiallyPaidAt: po.firstPartiallyPaidAt || null,
+            fullyPaidAt: po.fullyPaidAt || null,
+            paymentHistory: Array.isArray(po.paymentHistory) ? po.paymentHistory : [],
+            status: uiStatus,
+            department: po?.linkedMaterialRequestId?.department || 'General',
+          };
 
-      })
+        })
         .filter((invoice) => {
           const min = Number(minAmount);
           const max = Number(maxAmount);
@@ -7381,11 +7461,11 @@ async function start() {
   app.post('/api/finance/accounts-payable/pay', async (req, res) => {
     try {
       const { invoiceIds } = req.body;
-      
+
       if (!invoiceIds || invoiceIds.length === 0) {
         return res.status(400).json({ success: false, error: 'No invoices selected' });
       }
-      
+
       const pendingPurchaseOrders = await PurchaseOrderModel.find({
         _id: { $in: invoiceIds },
         status: { $in: ['payment_pending', 'partly_paid'] },
@@ -7519,7 +7599,7 @@ async function start() {
           updated: Boolean(updatedBudget),
         });
       }
-      
+
       res.json({
         success: true,
         message: `Successfully processed payment for ${payableIds.length} invoice(s)`,
@@ -7721,10 +7801,10 @@ async function start() {
   app.get('/api/finance/journal-entries', async (req, res) => {
     try {
       const { status, journalType, page = 1 } = req.query;
-      
+
       // TODO: Fetch actual data from database
       const entries = [];
-      
+
       res.json({
         success: true,
         data: {
@@ -7743,25 +7823,25 @@ async function start() {
   app.post('/api/finance/journal-entries', async (req, res) => {
     try {
       const { date, referenceNumber, currency, memo, lineItems, totalDebit, totalCredit } = req.body;
-      
+
       if (!referenceNumber || !lineItems || lineItems.length < 2) {
-        return res.status(400).json({ 
-          success: false, 
-          error: 'Invalid journal entry data. At least two line items are required.' 
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid journal entry data. At least two line items are required.'
         });
       }
-      
+
       const difference = Math.abs(totalDebit - totalCredit);
       if (difference > 0.01) {
-        return res.status(400).json({ 
-          success: false, 
-          error: 'Journal entry is not balanced. Total debits must equal total credits.' 
+        return res.status(400).json({
+          success: false,
+          error: 'Journal entry is not balanced. Total debits must equal total credits.'
         });
       }
-      
+
       // TODO: Save journal entry to database
       // For now, return success
-      
+
       res.json({
         success: true,
         message: 'Journal entry saved successfully',
@@ -7790,7 +7870,7 @@ async function start() {
   app.get('/api/vendors', authMiddleware, async (req, res) => {
     try {
       const { status, serviceType, search, page = 1, limit = 12 } = req.query;
-      
+
       // Build query
       const query = {};
       if (status) query.status = status;
@@ -7802,16 +7882,16 @@ async function start() {
           { vendorId: { $regex: search, $options: 'i' } },
         ];
       }
-      
+
       const skip = (page - 1) * limit;
       const vendors = await VendorModel.find(query)
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit));
-      
+
       const total = await VendorModel.countDocuments(query);
       const totalPages = Math.ceil(total / limit);
-      
+
       res.json({
         success: true,
         data: {
@@ -7836,17 +7916,17 @@ async function start() {
 
       const vendorData = req.body;
       const { documents: base64Documents } = req.body;
-      
+
       // Process base64 documents if provided
       const documents = [];
       if (base64Documents && Array.isArray(base64Documents)) {
         const allowedTypes = /^(application\/(pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document)|image\/(jpeg|jpg|png))$/;
-        
+
         for (const doc of base64Documents) {
           try {
             // Validate base64 document (5MB limit)
             const validation = validateBase64File(doc.data, 5, allowedTypes);
-            
+
             documents.push({
               name: doc.name || 'document',
               data: doc.data, // Store full base64 data URL
@@ -7855,17 +7935,17 @@ async function start() {
               uploadedAt: new Date(),
             });
           } catch (validationError) {
-            return res.status(400).json({ 
-              success: false, 
-              error: `Document validation failed: ${validationError.message}` 
+            return res.status(400).json({
+              success: false,
+              error: `Document validation failed: ${validationError.message}`
             });
           }
         }
       }
-      
+
       // Remove base64Documents from vendorData as we've processed it
       delete vendorData.documents;
-      
+
       // Create new vendor
       const vendor = new VendorModel({
         ...vendorData,
@@ -7873,9 +7953,9 @@ async function start() {
         status: 'Active',
         createdAt: new Date(),
       });
-      
+
       await vendor.save();
-      
+
       res.json({
         success: true,
         message: 'Vendor created successfully',
@@ -7916,22 +7996,22 @@ async function start() {
       const { id } = req.params;
       const updates = req.body;
       const { documents: base64Documents } = req.body;
-      
+
       const vendor = await VendorModel.findById(id);
       if (!vendor) {
         return res.status(404).json({ success: false, error: 'Vendor not found' });
       }
-      
+
       // Process new base64 documents if provided
       if (base64Documents && Array.isArray(base64Documents)) {
         const allowedTypes = /^(application\/(pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document)|image\/(jpeg|jpg|png))$/;
         const newDocuments = [];
-        
+
         for (const doc of base64Documents) {
           try {
             // Validate base64 document (5MB limit)
             const validation = validateBase64File(doc.data, 5, allowedTypes);
-            
+
             newDocuments.push({
               name: doc.name || 'document',
               data: doc.data,
@@ -7940,21 +8020,21 @@ async function start() {
               uploadedAt: new Date(),
             });
           } catch (validationError) {
-            return res.status(400).json({ 
-              success: false, 
-              error: `Document validation failed: ${validationError.message}` 
+            return res.status(400).json({
+              success: false,
+              error: `Document validation failed: ${validationError.message}`
             });
           }
         }
-        
+
         // Append new documents to existing ones
         updates.documents = [...(vendor.documents || []), ...newDocuments];
       }
-      
+
       Object.assign(vendor, updates);
       vendor.updatedAt = new Date();
       await vendor.save();
-      
+
       res.json({
         success: true,
         message: 'Vendor updated successfully',
@@ -7974,15 +8054,15 @@ async function start() {
       }
 
       const { id } = req.params;
-      
+
       const vendor = await VendorModel.findById(id);
       if (!vendor) {
         return res.status(404).json({ success: false, error: 'Vendor not found' });
       }
-      
+
       // No need to delete files from filesystem anymore - documents stored in MongoDB
       await VendorModel.findByIdAndDelete(id);
-      
+
       res.json({
         success: true,
         message: 'Vendor deleted successfully',
@@ -7997,19 +8077,19 @@ async function start() {
   app.get('/api/vendors/:id/documents/:docIndex', authMiddleware, async (req, res) => {
     try {
       const { id, docIndex } = req.params;
-      
+
       const vendor = await VendorModel.findById(id);
       if (!vendor) {
         return res.status(404).json({ success: false, error: 'Vendor not found' });
       }
-      
+
       const index = parseInt(docIndex);
       if (isNaN(index) || index < 0 || index >= vendor.documents.length) {
         return res.status(404).json({ success: false, error: 'Document not found' });
       }
-      
+
       const document = vendor.documents[index];
-      
+
       // Return the base64 data URL directly - client can use it in download or display
       res.json({
         success: true,
@@ -8035,22 +8115,22 @@ async function start() {
       }
 
       const { id, docIndex } = req.params;
-      
+
       const vendor = await VendorModel.findById(id);
       if (!vendor) {
         return res.status(404).json({ success: false, error: 'Vendor not found' });
       }
-      
+
       const index = parseInt(docIndex);
       if (isNaN(index) || index < 0 || index >= vendor.documents.length) {
         return res.status(404).json({ success: false, error: 'Document not found' });
       }
-      
+
       // Remove document from array
       vendor.documents.splice(index, 1);
       vendor.updatedAt = new Date();
       await vendor.save();
-      
+
       res.json({
         success: true,
         message: 'Document deleted successfully',
@@ -8078,10 +8158,10 @@ async function start() {
       const recentActivity = await AuditLogModel.countDocuments({
         timestamp: { $gte: new Date(Date.now() - 60 * 60 * 1000) } // Last hour
       });
-      
+
       // System load as percentage (scale based on activity)
       const systemLoad = Math.min(Math.round((recentActivity / 100) * 100), 100);
-      
+
       // Calculate uptime (mock for now - would need actual server start time)
       const uptime = 99.9;
 
@@ -8206,22 +8286,23 @@ async function start() {
   };
 
   await initializeSystemData();
+  await require('./models/AttendanceCheckIn').createIndexes();
 
   let server = null;
   if (!isServerlessRuntime) {
     server = httpServer.listen(port, () => {
-      console.log(`Netlink backend listening on http://localhost:${port}`);
+      console.log(`Ping backend listening on http://localhost:${port}`);
       console.log('WebSocket server ready for real-time updates');
     });
   }
 
   // ============ AUTOMATED LOG ARCHIVAL SCHEDULER ============
-  
+
   // Function to archive old logs automatically
   const autoArchiveLogs = async () => {
     try {
       const settings = await SecuritySettingsModel.findOne();
-      
+
       // Check if auto-archive is enabled
       if (!settings || !settings.logRetentionPolicy || !settings.logRetentionPolicy.autoArchive) {
         return;
@@ -8232,7 +8313,8 @@ async function start() {
       cutoffDate.setDate(cutoffDate.getDate() - retentionPeriod);
 
       // Find old logs to archive
-      const logsToArchive = await AuditLogModel.find({ timestamp: { $lt: cutoffDate } });
+      const archiveFilter = { timestamp: { $lt: cutoffDate }, action: { $ne: 'Attendance Check-in' } };
+      const logsToArchive = await AuditLogModel.find(archiveFilter).select('+attendanceLocation +loginLocation +actor.profilePicture');
 
       if (logsToArchive.length === 0) {
         console.log('📦 Auto-archive: No logs to archive');
@@ -8248,10 +8330,14 @@ async function start() {
         action: log.action,
         actionColor: log.actionColor,
         ipAddress: log.ipAddress,
+        ipSource: log.ipSource,
         userAgent: log.userAgent,
         description: log.description,
         status: log.status,
         metadata: log.metadata,
+        attendanceLocation: log.attendanceLocation,
+        loginLocation: log.loginLocation,
+        eventSource: log.eventSource,
         timestamp: log.timestamp,
         originalId: log._id,
         archiveBatch: batchId,
@@ -8262,7 +8348,7 @@ async function start() {
       await ArchivedLogModel.insertMany(archivedLogs);
 
       // Delete original logs
-      await AuditLogModel.deleteMany({ timestamp: { $lt: cutoffDate } });
+      await AuditLogModel.deleteMany(archiveFilter);
 
       // Update settings
       settings.logRetentionPolicy.lastArchiveDate = new Date();
@@ -8297,20 +8383,20 @@ async function start() {
     const now = new Date();
     const nextRun = new Date();
     nextRun.setHours(2, 0, 0, 0);
-    
+
     // If it's past 2 AM today, schedule for tomorrow
     if (now > nextRun) {
       nextRun.setDate(nextRun.getDate() + 1);
     }
-    
+
     const timeUntilNextRun = nextRun - now;
-    
+
     setTimeout(() => {
       autoArchiveLogs();
       // After first run, repeat every 24 hours
       setInterval(autoArchiveLogs, 24 * 60 * 60 * 1000);
     }, timeUntilNextRun);
-    
+
     console.log(`📅 Auto-archive scheduled to run daily at 2:00 AM (next run: ${nextRun.toLocaleString()})`);
   };
 
@@ -8431,9 +8517,60 @@ async function start() {
     console.log(`📅 Inventory expiry alerts scheduled daily at 8:00 AM (next run: ${nextRun.toLocaleString()})`);
   };
 
+  // Daily job: generate maintenance tickets for preventive maintenance
+  // schedules that are due (or within their lead time window).
+  const runPreventiveMaintenanceJob = async () => {
+    try {
+      const now = new Date();
+      const dueSchedules = await PreventiveMaintenanceScheduleModel.find({
+        isActive: true,
+        autoGenerateTicket: true,
+      });
+
+      let generatedCount = 0;
+      for (const schedule of dueSchedules) {
+        const leadTimeMs = (schedule.leadTimeDays || 0) * 24 * 60 * 60 * 1000;
+        const triggerAt = new Date(schedule.nextDueDate.getTime() - leadTimeMs);
+        if (triggerAt > now) continue;
+
+        try {
+          await generateTicketForSchedule(schedule, schedule.createdBy);
+          generatedCount += 1;
+        } catch (err) {
+          console.error(`Error generating ticket for PM schedule ${schedule.scheduleNumber}:`, err);
+        }
+      }
+
+      if (generatedCount > 0) {
+        console.log(`🛠️ Preventive maintenance job: generated ${generatedCount} ticket(s)`);
+      } else {
+        console.log('🛠️ Preventive maintenance job: no schedules due');
+      }
+    } catch (error) {
+      console.error('❌ Error running preventive maintenance job:', error);
+    }
+  };
+
+  const schedulePreventiveMaintenanceJob = () => {
+    const now = new Date();
+    const nextRun = new Date();
+    nextRun.setHours(7, 0, 0, 0); // 7:00 AM daily server time
+    if (now > nextRun) nextRun.setDate(nextRun.getDate() + 1);
+
+    const delay = nextRun.getTime() - now.getTime();
+    setTimeout(() => {
+      runPreventiveMaintenanceJob();
+      setInterval(runPreventiveMaintenanceJob, 24 * 60 * 60 * 1000);
+    }, delay);
+
+    console.log(`📅 Preventive maintenance job scheduled daily at 7:00 AM (next run: ${nextRun.toLocaleString()})`);
+  };
+
   if (!isServerlessRuntime) {
     scheduleInventoryExpiryAlertJob();
     runInventoryExpiryAlertJob().catch((err) => console.error('Error running initial inventory expiry alert job:', err));
+    schedulePreventiveMaintenanceJob();
+    runPreventiveMaintenanceJob().catch((err) => console.error('Error running initial preventive maintenance job:', err));
   }
 
   // Graceful shutdown

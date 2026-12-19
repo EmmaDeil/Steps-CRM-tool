@@ -1,4 +1,34 @@
 import React, { useState } from "react";
+import AuditAvatar from "./AuditAvatar";
+
+const fieldLabel = (key) => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^./, char => char.toUpperCase());
+
+function AuditValue({ value, field }) {
+  if (value === null || value === undefined || value === "") return <span>Not recorded</span>;
+  if (Array.isArray(value)) {
+    if (!value.length) return <span>None</span>;
+    return <ol className="space-y-2">{value.map((item, index) => <li key={index}><AuditValue value={item} field={field} /></li>)}</ol>;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value);
+    if (!entries.length) return <span>None</span>;
+    return <dl className="space-y-2 border-l-2 border-gray-200 pl-3">{entries.map(([key, item]) => <div key={key}><dt className="text-xs font-medium text-gray-500">{fieldLabel(key)}</dt><dd className="text-sm text-gray-800 break-words"><AuditValue value={item} field={key} /></dd></div>)}</dl>;
+  }
+  if (typeof value === "boolean") return <span>{value ? "Yes" : "No"}</span>;
+  if (typeof value === "string" && /(?:timestamp|date|time|at)$/i.test(field) && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value))) {
+    return <span>{new Date(value).toLocaleString()}</span>;
+  }
+  return <span className="whitespace-pre-wrap">{String(value)}</span>;
+}
+
+function LocationDetails({ title, location }) {
+  return (
+    <div className="border border-gray-200 rounded-xl p-6 bg-gray-50">
+      <h3 className="text-sm font-semibold text-gray-600 mb-3">{title} (self-reported)</h3>
+      {location.status === "available" ? <p className="text-sm text-gray-800">Latitude: {location.latitude} · Longitude: {location.longitude} · Accuracy: ±{location.accuracy} m</p> : <p className="text-sm text-gray-600">Location unavailable</p>}
+    </div>
+  );
+}
 
 /**
  * Enhanced Audit Log Detail Component
@@ -33,7 +63,6 @@ const AuditLogDetail = ({ log, onClose }) => {
     return {
       formatted: date.toLocaleString(),
       relative,
-      iso: date.toISOString(),
     };
   };
 
@@ -147,20 +176,6 @@ const AuditLogDetail = ({ log, onClose }) => {
                   {timestamp.relative}
                 </p>
               </div>
-              <button
-                onClick={() => copyToClipboard(timestamp.iso, "timestamp")}
-                className="px-3 py-2 bg-white hover:bg-gray-50 rounded-lg text-sm text-gray-600 transition"
-              >
-                {copiedField === "timestamp" ? (
-                  <>
-                    <i className="fas fa-check text-green-500"></i> Copied
-                  </>
-                ) : (
-                  <>
-                    <i className="fas fa-copy"></i> Copy
-                  </>
-                )}
-              </button>
             </div>
           </div>
 
@@ -171,9 +186,7 @@ const AuditLogDetail = ({ log, onClose }) => {
               Information
             </h3>
             <div className="flex items-start gap-4">
-              <div className="w-16 h-16 bg-gradient-to-br from-purple-400 to-purple-600 rounded-full flex items-center justify-center text-white text-xl font-bold shadow-md flex-shrink-0">
-                {log.actor?.initials || "??"}
-              </div>
+              <AuditAvatar log={log} className="w-16 h-16 text-xl" />
               <div className="flex-1 space-y-3">
                 <div>
                   <p className="text-xs font-medium text-gray-500 uppercase">
@@ -182,6 +195,9 @@ const AuditLogDetail = ({ log, onClose }) => {
                   <p className="text-lg font-semibold text-gray-900">
                     {log.actor?.userName || "Unknown"}
                   </p>
+                  <p className="text-xs text-gray-500">{log.actor?.identitySource === "authenticated" ? "Authenticated account" : "Identity unverified"}{log.eventSource === "client-submitted" ? " · Client-submitted event" : ""}</p>
+                  <p className="text-xs text-gray-500">Account ID: {log.actor?.userId || "Unavailable"}</p>
+                  {(log.actor?.role || log.actor?.department || log.actor?.jobTitle) && <p className="text-xs text-gray-500">{[log.actor.role, log.actor.department, log.actor.jobTitle].filter(Boolean).join(" · ")}</p>}
                 </div>
                 <div className="flex items-center gap-2">
                   <i className="fas fa-envelope text-gray-400 text-sm"></i>
@@ -275,6 +291,7 @@ const AuditLogDetail = ({ log, onClose }) => {
                     <p className="font-mono text-lg font-semibold text-gray-900">
                       {log.ipAddress || "N/A"}
                     </p>
+                    <p className="text-xs text-gray-500">{log.ipSource === "direct" ? "Direct connection peer; VPNs may mask the device." : "IP source not recorded or unavailable."}</p>
                   </div>
                 </div>
                 <button
@@ -293,7 +310,7 @@ const AuditLogDetail = ({ log, onClose }) => {
               {/* User Agent Parsed */}
               <div>
                 <p className="text-sm font-medium text-gray-600 mb-3">
-                  Device Information
+                  Device Information (user agent, self-reported)
                 </p>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <div className="bg-gray-50 p-3 rounded-lg">
@@ -351,6 +368,9 @@ const AuditLogDetail = ({ log, onClose }) => {
             </div>
           )}
 
+          {log.attendanceLocation && <LocationDetails title="Check-in location" location={log.attendanceLocation} />}
+          {log.loginLocation && <LocationDetails title="Sign-in location" location={log.loginLocation} />}
+
           {/* Metadata Section */}
           {log.metadata && Object.keys(log.metadata).length > 0 && (
             <div className="border border-gray-200 rounded-xl overflow-hidden">
@@ -359,11 +379,8 @@ const AuditLogDetail = ({ log, onClose }) => {
                 className="w-full px-6 py-4 bg-gray-50 hover:bg-gray-100 flex items-center justify-between transition"
               >
                 <h3 className="text-sm font-semibold text-gray-600 flex items-center gap-2">
-                  <i className="fas fa-code text-gray-600"></i>
-                  Additional Metadata
-                  <span className="ml-2 text-xs bg-gray-200 px-2.5 py-1 rounded-full font-mono">
-                    {Object.keys(log.metadata).length}
-                  </span>
+                  <i className="fas fa-list text-gray-600"></i>
+                  Event details
                 </h3>
                 <i
                   className={`fas fa-chevron-${expandedMetadata ? "up" : "down"} text-gray-600 transition`}
@@ -372,85 +389,12 @@ const AuditLogDetail = ({ log, onClose }) => {
 
               {expandedMetadata && (
                 <div className="p-6 bg-white border-t border-gray-200">
-                  {log.metadata?.changes &&
-                    Array.isArray(log.metadata.changes) && (
-                      <div className="space-y-3 mb-4">
-                        <h4 className="font-semibold text-gray-900 text-sm">
-                          Changes:
-                        </h4>
-                        {log.metadata.changes.map((change, idx) => (
-                          <div
-                            key={idx}
-                            className="bg-gray-50 rounded-lg p-4 space-y-2"
-                          >
-                            <p className="text-sm font-semibold text-gray-900 flex items-center gap-2">
-                              <i className="fas fa-edit text-blue-500 text-xs"></i>
-                              {change.field}
-                            </p>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                              <div>
-                                <p className="text-gray-500 font-medium mb-1">
-                                  Old Value:
-                                </p>
-                                <p className="font-mono bg-red-50 text-red-800 p-2 rounded break-all">
-                                  {typeof change.oldValue === "object"
-                                    ? JSON.stringify(change.oldValue)
-                                    : change.oldValue || "(empty)"}
-                                </p>
-                              </div>
-                              <div>
-                                <p className="text-gray-500 font-medium mb-1">
-                                  New Value:
-                                </p>
-                                <p className="font-mono bg-green-50 text-green-800 p-2 rounded break-all">
-                                  {typeof change.newValue === "object"
-                                    ? JSON.stringify(change.newValue)
-                                    : change.newValue || "(empty)"}
-                                </p>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                  {log.metadata?.updatedFields && (
-                    <div className="mb-4">
-                      <h4 className="font-semibold text-gray-900 text-sm mb-2">
-                        Updated Fields:
-                      </h4>
-                      <div className="flex flex-wrap gap-2">
-                        {log.metadata.updatedFields.map((field, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1 bg-blue-100 text-blue-700 text-xs font-medium px-3 py-1 rounded-full"
-                          >
-                            <i className="fas fa-check-circle"></i>
-                            {field}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="bg-gray-900 text-gray-100 p-4 rounded-lg font-mono text-xs overflow-x-auto">
-                    <pre>{JSON.stringify(log.metadata, null, 2)}</pre>
-                  </div>
+                  <AuditValue value={log.metadata} field="details" />
                 </div>
               )}
             </div>
           )}
 
-          {/* Raw Data Section */}
-          <details className="border border-gray-200 rounded-xl overflow-hidden">
-            <summary className="px-6 py-4 bg-gray-50 hover:bg-gray-100 cursor-pointer font-medium text-gray-700 flex items-center gap-2">
-              <i className="fas fa-database text-gray-600"></i>
-              Raw JSON Data
-            </summary>
-            <div className="p-6 bg-gray-900 text-gray-100 font-mono text-xs overflow-x-auto border-t border-gray-200">
-              <pre>{JSON.stringify(log, null, 2)}</pre>
-            </div>
-          </details>
         </div>
 
         {/* Footer */}

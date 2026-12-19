@@ -37,7 +37,7 @@ const InventoryIssueSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // Auto-generate issue number
-InventoryIssueSchema.pre('save', async function (next) {
+InventoryIssueSchema.pre('save', async function () {
   if (!this.issueNumber) {
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
     const count = await mongoose.model('InventoryIssue').countDocuments();
@@ -45,7 +45,6 @@ InventoryIssueSchema.pre('save', async function (next) {
   }
   // Recompute total
   this.totalValue = this.lineItems.reduce((sum, li) => sum + (li.totalPrice || li.qty * li.unitPrice || 0), 0);
-  next();
 });
 
 module.exports = mongoose.model('InventoryIssue', InventoryIssueSchema);

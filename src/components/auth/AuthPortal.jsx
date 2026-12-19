@@ -1,0 +1,173 @@
+import React, { useState, useEffect, useRef } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import Login from "./Login";
+import Signup from "./Signup";
+import ForgotPassword from "./ForgotPassword";
+import { ShieldCheck, CheckCircle, Building2 } from "lucide-react";
+
+const MODES = ["login", "signup", "forgot-password"];
+
+const AuthPortal = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Determine mode from path
+  const getModeFromPath = (path) => {
+    if (path === "/signup") return "signup";
+    if (path === "/forgot-password") return "forgot-password";
+    return "login";
+  };
+
+  const [mode, setMode] = useState(() => getModeFromPath(location.pathname));
+  const modeRef = useRef(mode);
+
+  useEffect(() => {
+    const newMode = getModeFromPath(location.pathname);
+    modeRef.current = newMode;
+    setMode(newMode);
+  }, [location.pathname]);
+
+  const switchMode = (newMode) => {
+    if (newMode === modeRef.current) return;
+    modeRef.current = newMode;
+    setMode(newMode);
+
+    // Update browser URL
+    const targetPath = newMode === "signup" ? "/signup" : newMode === "forgot-password" ? "/forgot-password" : "/";
+    navigate(targetPath, { replace: true });
+  };
+
+  const activeIndex = MODES.indexOf(mode);
+
+  // Positional slide classes: panels stay mounted (preserving typed input) and
+  // slide left/right based on their position relative to the active tab.
+  const slideClass = (m) => {
+    const offset = MODES.indexOf(m) - activeIndex;
+    if (offset === 0) {
+      return "opacity-100 translate-x-0 visible relative z-20 pointer-events-auto";
+    }
+    return `opacity-0 invisible absolute top-0 left-0 w-full z-10 pointer-events-none ${offset < 0 ? "-translate-x-12" : "translate-x-12"
+      }`;
+  };
+
+  return (
+    <div className="h-screen w-screen overflow-hidden bg-slate-100/80 flex flex-col lg:flex-row relative font-sans">
+      {/* Background Animated Gradient Accents */}
+      <div className="absolute -top-8 -left-8 w-[26rem] h-[26rem] bg-indigo-300/40 rounded-full blur-3xl pointer-events-none auth-float"></div>
+      <div className="absolute -bottom-12 -right-8 w-[26rem] h-[26rem] bg-blue-300/40 rounded-full blur-3xl pointer-events-none auth-float-delayed"></div>
+
+      {/* Left Side: SaaS Showcase Hero Panel — full viewport height, hidden below lg */}
+      <div className="hidden lg:flex lg:w-[42%] xl:w-[38%] shrink-0 h-full bg-gradient-to-br from-indigo-600 via-blue-600 to-indigo-800 auth-gradient-shift p-10 xl:p-14 flex-col justify-between relative overflow-hidden text-white z-10">
+        <div className="absolute -right-16 -bottom-16 w-64 h-64 bg-white/10 rounded-full blur-2xl pointer-events-none auth-float"></div>
+        <div className="absolute -left-24 top-1/4 w-64 h-64 bg-indigo-400/20 rounded-full blur-3xl pointer-events-none auth-float-delayed"></div>
+
+        {/* Brand Header */}
+        <div>
+          <div className="flex items-center gap-3 mb-8">
+            <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 p-0.5 shadow-lg flex items-center justify-center">
+              <div className="w-full h-full bg-white rounded-[14px] flex items-center justify-center">
+                <Building2 className="w-6 h-6 text-indigo-600" />
+              </div>
+            </div>
+            <div>
+              <h1 className="text-xl font-black tracking-tight text-white flex items-center gap-2">
+                Ping
+              </h1>
+              <p className="text-xs text-indigo-100">Enterprise Operating Platform</p>
+            </div>
+          </div>
+
+          {/* Headline */}
+          <div className="space-y-4 mb-8">
+            <h2 className="text-2xl xl:text-3xl font-bold text-white leading-tight">
+              Streamline operations across your <span className="text-indigo-200 underline decoration-indigo-300/40">entire enterprise</span>
+            </h2>
+            <p className="text-sm text-indigo-100 leading-relaxed">
+              Integrated Procurement, Sales Workflows, Multi-level Approvals, Financial Accounting, and Automated Stock Control in one platform.
+            </p>
+          </div>
+
+          {/* Feature Highlights List */}
+          <div className="space-y-3.5 my-6 auth-stagger">
+            {[
+              { title: "Material Request & Payment Gate", desc: "5-stage procurement workflow with GRN inventory sync" },
+              { title: "Multi-level Approval Engine", desc: "Configurable approval chains and role routing" },
+              { title: "Real-Time Ping", desc: "Never miss updates with instant notifications and live data sync" },
+            ].map((feat, idx) => (
+              <div
+                key={idx}
+                className="flex items-start gap-3 p-3 rounded-xl bg-white/10 border border-white/15 backdrop-blur-sm hover:bg-white/15 hover:translate-x-1 transition-all duration-300"
+              >
+                <CheckCircle className="w-5 h-5 text-indigo-200 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-xs font-bold text-white">{feat.title}</h4>
+                  <p className="text-[11px] text-indigo-100">{feat.desc}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Footer Metrics */}
+        <div className="pt-6 border-t border-white/20 flex items-center justify-between text-xs text-indigo-100">
+          <span className="flex items-center gap-1.5 font-medium text-white">
+            <ShieldCheck className="w-4 h-4 text-emerald-300" /> Enterprise RBAC Security
+          </span>
+          <span className="text-indigo-200">v2.6 Pro</span>
+        </div>
+      </div>
+
+      {/* Right Side: Form Area — fills remaining width/height, scrolls internally if content overflows */}
+      <div className="flex-1 h-full overflow-y-auto bg-white relative z-10">
+        <div className="min-h-full flex flex-col justify-center px-6 sm:px-10 lg:px-16 xl:px-24 py-8 sm:py-10">
+          <div className="w-full max-w-md mx-auto flex flex-col flex-1">
+            {/* Mobile Brand Header */}
+            <div className="flex lg:hidden items-center gap-3 mb-6 auth-fade-up">
+              <div className="w-10 h-10 rounded-xl bg-indigo-600 shadow-lg shadow-indigo-600/30 flex items-center justify-center">
+                <Building2 className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h1 className="text-base font-black tracking-tight text-slate-900">
+                  Ping
+                </h1>
+                <p className="text-[11px] text-slate-500">Enterprise Operating Platform</p>
+              </div>
+            </div>
+
+            {/* Sliding Container — panels stay mounted (preserving form state) and slide
+                horizontally with a fade based on their position vs the active tab */}
+            <div className="flex-grow flex flex-col justify-center relative py-4">
+              <div
+                aria-hidden={activeIndex !== 0}
+                className={`w-full transform transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${slideClass("login")}`}
+              >
+                <Login onSwitchMode={switchMode} isEmbedded={true} />
+              </div>
+
+              <div
+                aria-hidden={activeIndex !== 1}
+                className={`w-full transform transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${slideClass("signup")}`}
+              >
+                <Signup onSwitchMode={switchMode} isEmbedded={true} />
+              </div>
+
+              <div
+                aria-hidden={activeIndex !== 2}
+                className={`w-full transform transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${slideClass("forgot-password")}`}
+              >
+                <ForgotPassword onSwitchMode={switchMode} isEmbedded={true} />
+              </div>
+            </div>
+
+            {/* Footer note */}
+            <div className="pt-4 border-t border-slate-100 mt-6 text-center text-xs text-slate-400">
+              © {new Date().getFullYear()} Ping. All rights reserved.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default AuthPortal;

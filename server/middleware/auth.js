@@ -64,7 +64,8 @@ const generateRefreshToken = (userId) => {
 // Middleware to verify JWT token
 const authMiddleware = async (req, res, next) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
+    const bearerToken = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+    const token = req.cookies?.authToken || bearerToken;
 
     if (!token) {
       return res.status(401).json({

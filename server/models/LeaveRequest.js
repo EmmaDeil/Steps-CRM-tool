@@ -4,9 +4,12 @@ const leaveRequestSchema = new mongoose.Schema({
   employeeId: { type: String, required: true },
   employeeName: { type: String, required: true },
   userId: { type: String, required: true },
+  attendanceEmployee: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee' },
+  authenticatedSubmission: { type: Boolean, default: false },
+  adminApproved: { type: Boolean, default: false },
   department: { type: String },
-  leaveType: { 
-    type: String, 
+  leaveType: {
+    type: String,
     required: true,
     enum: ['annual', 'sick', 'personal', 'unpaid']
   },
@@ -17,6 +20,19 @@ const leaveRequestSchema = new mongoose.Schema({
   managerId: { type: String, required: false }, // Made optional for rule-based approval
   managerName: { type: String, required: false },
   managerEmail: { type: String },
+  // Reliever covers the employee's responsibilities while on leave
+  relieverId: { type: String },
+  relieverName: { type: String },
+  relieverEmail: { type: String },
+  relieverStatus: { type: String, enum: ['pending', 'reviewed'], default: 'pending' },
+  relieverReviewedAt: { type: Date },
+  relieverComments: { type: String },
+  attachments: [{
+    fileName: String,
+    fileData: String,
+    fileType: String,
+    fileSize: Number,
+  }],
   // Multi-level approval fields
   usesRuleBasedApproval: { type: Boolean, default: false },
   approvalRuleId: { type: mongoose.Schema.Types.ObjectId, ref: 'ApprovalRule' },
@@ -31,8 +47,8 @@ const leaveRequestSchema = new mongoose.Schema({
     approvedAt: Date,
     comments: String
   }],
-  status: { 
-    type: String, 
+  status: {
+    type: String,
     default: 'pending_manager',
     enum: ['pending_manager', 'approved_manager', 'rejected_manager', 'pending_hr', 'approved', 'rejected']
   },

@@ -51,13 +51,12 @@ const StockTransferSchema = new mongoose.Schema(
 );
 
 // Auto-generate transfer number before validation
-StockTransferSchema.pre('validate', async function (next) {
+StockTransferSchema.pre('validate', async function () {
   if (!this.transferNumber) {
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
     const count = await mongoose.models.StockTransfer.countDocuments();
     this.transferNumber = `TRF-${yearMonth}-${String(count + 1).padStart(5, '0')}`;
   }
-  next();
 });
 
 module.exports = mongoose.model('StockTransfer', StockTransferSchema);

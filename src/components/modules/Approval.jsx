@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
 import { formatCurrency } from "../../services/currency";
 import RetirementManagement from "./RetirementManagement";
+import AttendanceWorkRequests from "./AttendanceWorkRequests";
 
 const Approval = () => {
   const { user } = useAuth();
@@ -27,6 +28,12 @@ const Approval = () => {
   const [selectedMonthYear, setSelectedMonthYear] = useState(null);
   const [editingLineItems, setEditingLineItems] = useState({});
 
+  // Reliever review queue (leave requests where the current user is the assigned reliever)
+  const [relieverQueue, setRelieverQueue] = useState([]);
+  const [relieverQueueLoading, setRelieverQueueLoading] = useState(false);
+  const [showRelieverModal, setShowRelieverModal] = useState(false);
+  const [relieverCommentDrafts, setRelieverCommentDrafts] = useState({});
+
   // Leave form state
   const [leaveFormData, setLeaveFormData] = useState({
     leaveType: "",
@@ -36,7 +43,11 @@ const Approval = () => {
     managerId: "",
     managerName: "",
     managerEmail: "",
+    relieverId: "",
+    relieverName: "",
+    relieverEmail: "",
   });
+  const [leaveAttachments, setLeaveAttachments] = useState([]);
   const [leaveAllocation, setLeaveAllocation] = useState(null);
   const [calculatedDays, setCalculatedDays] = useState(0);
   const [remainingLeave, setRemainingLeave] = useState(null);
@@ -59,7 +70,7 @@ const Approval = () => {
   });
   const [travelFormLoading, setTravelFormLoading] = useState(false);
 
-  const [_staffList, _setStaffList] = useState([]);
+  const [staffList, setStaffList] = useState([]);
   const [approverSuggestions, _setApproverSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [advanceFormData, setAdvanceFormData] = useState({
@@ -83,7 +94,7 @@ const Approval = () => {
 
   // Get current user's info
   const currentUserName = user?.fullName || "Current User";
-  const currentUserId = user?.id || user?._id || user?.userId || "";
+  const currentUserId = user?._id || user?.id || user?.userId || "";
   const currentEmployeeId = user?.publicMetadata?.employeeId || "EMP999";
   const currentDepartment = user?.publicMetadata?.department || "General";
   const hasFetchedStaffRef = useRef(false);
@@ -95,6 +106,42 @@ const Approval = () => {
     return [];
   };
 
+  const normalizeLeaveAttachments = (files) =>
+    files.map((f) => ({
+      fileName: f.name,
+      fileType: f.type,
+      fileSize: f.size,
+      rawFile: f,
+    }));
+
+  const serializeLeaveAttachments = async (items) =>
+    Promise.all(
+      items.map(async (f) => {
+        if (f.fileData) {
+          return {
+            fileName: f.fileName || f.name,
+            fileData: f.fileData,
+            fileType: f.fileType || f.type || "",
+            fileSize: f.fileSize || f.size || 0,
+          };
+        }
+
+        const source = f.rawFile || f;
+        const base64 = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result);
+          reader.readAsDataURL(source);
+        });
+
+        return {
+          fileName: f.fileName || source.name,
+          fileData: base64,
+          fileType: f.fileType || source.type || "",
+          fileSize: f.fileSize || source.size || 0,
+        };
+      }),
+    );
+
   // Fetch staff list for approver selection
   useEffect(() => {
     const fetchStaffList = async () => {
@@ -104,7 +151,7 @@ const Approval = () => {
         });
         const employees = extractList(response);
         if (employees.length > 0) {
-          _setStaffList(
+          setStaffList(
             employees.map((emp) => ({
               id: emp._id || emp.id,
               name: emp.fullName || emp.name,
@@ -160,6 +207,52 @@ const Approval = () => {
       fetchLeaveAllocation();
     }
   }, [currentEmployeeId]);
+
+  // Fetch leave requests awaiting this user's review as reliever
+  const fetchRelieverQueue = async () => {
+    if (!user?.email) return;
+    setRelieverQueueLoading(true);
+    try {
+      const response = await apiService.get("/api/approval/leave-requests", {
+        params: { relieverEmail: user.email, relieverStatus: "pending" },
+      });
+      setRelieverQueue(extractList(response));
+    } catch (error) {
+      console.error("Error fetching reliever queue:", error);
+    } finally {
+      setRelieverQueueLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchRelieverQueue();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.email]);
+
+  const handleRelieverReview = async (requestId) => {
+    try {
+      await apiService.post(
+        `/api/approval/leave-requests/${requestId}/reliever-review`,
+        { comments: relieverCommentDrafts[requestId] || "" },
+      );
+      setRelieverQueue((prev) => prev.filter((r) => r._id !== requestId));
+      toast.success("Marked as reviewed");
+    } catch (error) {
+      console.error("Error submitting reliever review:", error);
+      toast.error(error.message || "Failed to submit review");
+    }
+  };
+
+  const viewAttachment = (attachment) => {
+    if (!attachment?.fileData) {
+      toast.error("Attachment data not available");
+      return;
+    }
+    const opened = window.open(attachment.fileData, "_blank", "noopener,noreferrer");
+    if (!opened) {
+      toast.error("Popup blocked. Please allow popups to view attachment.");
+    }
+  };
 
   // Calculate days and remaining leave when dates or leave type changes
   useEffect(() => {
@@ -456,6 +549,11 @@ const Approval = () => {
       return;
     }
 
+    if (!leaveFormData.relieverId) {
+      toast.error("Please select a reliever to cover your responsibilities");
+      return;
+    }
+
     // Manager will be auto-assigned by backend based on approval rules
 
     // Check if enough leave balance
@@ -467,6 +565,8 @@ const Approval = () => {
       toast.error(`Insufficient ${leaveFormData.leaveType} leave balance`);
       return;
     }
+
+    const serializedAttachments = await serializeLeaveAttachments(leaveAttachments);
 
     const newRequest = {
       employeeName: currentUserName,
@@ -481,6 +581,10 @@ const Approval = () => {
       managerId: leaveFormData.managerId,
       managerName: leaveFormData.managerName,
       managerEmail: leaveFormData.managerEmail,
+      relieverId: leaveFormData.relieverId,
+      relieverName: leaveFormData.relieverName,
+      relieverEmail: leaveFormData.relieverEmail,
+      attachments: serializedAttachments,
       status: "pending_manager",
       requestDate: new Date().toISOString().split("T")[0],
     };
@@ -514,6 +618,23 @@ const Approval = () => {
         console.warn("Email notification failed:", emailError);
       }
 
+      // Notify the reliever to review the request before it's approved
+      try {
+        await apiService.post("/api/send-leave-reliever-email", {
+          relieverEmail: leaveFormData.relieverEmail,
+          relieverName: leaveFormData.relieverName,
+          employeeName: currentUserName,
+          leaveType: leaveFormData.leaveType,
+          fromDate: leaveFormData.fromDate,
+          toDate: leaveFormData.toDate,
+          days: calculatedDays,
+          reason: leaveFormData.reason,
+          attachments: serializedAttachments,
+        });
+      } catch (emailError) {
+        console.warn("Reliever email notification failed:", emailError);
+      }
+
       setShowLeaveForm(false);
       setLeaveFormData({
         leaveType: "",
@@ -523,7 +644,11 @@ const Approval = () => {
         managerId: leaveAllocation?.managerId || "",
         managerName: leaveAllocation?.managerName || "",
         managerEmail: leaveAllocation?.managerEmail || "",
+        relieverId: "",
+        relieverName: "",
+        relieverEmail: "",
       });
+      setLeaveAttachments([]);
       setCalculatedDays(0);
       setRemainingLeave(null);
       toast.success("Leave request submitted to manager for approval");
@@ -850,6 +975,35 @@ const Approval = () => {
               </div>
             </div>
           </div>
+          {/* Reliever Reviews Card */}
+          <div className="bg-white rounded-xl border border-[#dbe0e6] shadow-lg p-6 hover:shadow-xl transition-shadow flex flex-col items-center justify-center min-h-64 relative">
+            {relieverQueue.length > 0 && (
+              <span className="absolute top-4 right-4 inline-flex items-center justify-center min-w-[1.5rem] h-6 px-1.5 rounded-full bg-red-600 text-white text-xs font-bold">
+                {relieverQueue.length}
+              </span>
+            )}
+            <div className="text-center">
+              <div className="w-16 h-16 rounded-full bg-teal-100 flex items-center justify-center mx-auto mb-4">
+                <i className="fa-solid fa-user-check text-teal-600 text-3xl"></i>
+              </div>
+              <h3 className="text-2xl font-bold text-[#111418] mb-2">
+                Reliever Reviews
+              </h3>
+              <p className="text-sm text-[#617589] mb-6">
+                Review leave requests where you're assigned as reliever
+              </p>
+              <button
+                onClick={() => setShowRelieverModal(true)}
+                className="px-6 py-3 bg-gradient-to-r from-teal-600 to-teal-700 text-white rounded-lg hover:shadow-lg transition-all font-semibold flex items-center gap-2 mx-auto"
+              >
+                <i className="fa-solid fa-file-lines text-lg"></i>
+                {relieverQueueLoading
+                  ? "Loading..."
+                  : `Review (${relieverQueue.length})`}
+              </button>
+            </div>
+          </div>
+          <AttendanceWorkRequests />
         </div>
 
         {/* History Table - Full Screen */}
@@ -920,18 +1074,16 @@ const Approval = () => {
                           >
                             <td className="px-6 py-4">
                               <span
-                                className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold ${
-                                  record.purpose
-                                    ? "bg-blue-100 text-blue-800"
-                                    : "bg-green-100 text-green-800"
-                                }`}
+                                className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold ${record.purpose
+                                  ? "bg-blue-100 text-blue-800"
+                                  : "bg-green-100 text-green-800"
+                                  }`}
                               >
                                 <i
-                                  className={`fa-solid ${
-                                    record.purpose
-                                      ? "fa-wallet"
-                                      : "fa-money-bill-transfer"
-                                  }`}
+                                  className={`fa-solid ${record.purpose
+                                    ? "fa-wallet"
+                                    : "fa-money-bill-transfer"
+                                    }`}
                                 ></i>
                                 {record.purpose ? "Advance" : "Refund"}
                               </span>
@@ -950,13 +1102,12 @@ const Approval = () => {
                             </td>
                             <td className="px-6 py-4">
                               <span
-                                className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold ${
-                                  record.status === "approved"
-                                    ? "bg-green-100 text-green-800"
-                                    : record.status === "rejected"
-                                      ? "bg-red-100 text-red-800"
-                                      : "bg-yellow-100 text-yellow-800"
-                                }`}
+                                className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold ${record.status === "approved"
+                                  ? "bg-green-100 text-green-800"
+                                  : record.status === "rejected"
+                                    ? "bg-red-100 text-red-800"
+                                    : "bg-yellow-100 text-yellow-800"
+                                  }`}
                               >
                                 {record.status.charAt(0).toUpperCase() +
                                   record.status.slice(1)}
@@ -1085,24 +1236,6 @@ const Approval = () => {
                       <option value="Travel">Travel</option>
                       <option value="Other">Other</option>
                     </select>
-                  </div>
-                </div>
-
-                {/* Auto-Approval Routing Info */}
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                  <div className="flex items-start gap-3">
-                    <i className="fa-solid fa-info-circle text-blue-600 text-lg mt-0.5"></i>
-                    <div>
-                      <h4 className="text-sm font-semibold text-blue-900 mb-1">
-                        Auto-Approval Routing
-                      </h4>
-                      <p className="text-xs text-blue-700">
-                        This request will be automatically routed through the
-                        approval chain based on configured rules. Approvers will
-                        be assigned according to the request amount and approval
-                        workflow settings.
-                      </p>
-                    </div>
                   </div>
                 </div>
 
@@ -1313,24 +1446,6 @@ const Approval = () => {
                   />
                 </div>
 
-                {/* Auto-Approval Routing Info */}
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                  <div className="flex items-start gap-3">
-                    <i className="fa-solid fa-info-circle text-blue-600 text-lg mt-0.5"></i>
-                    <div>
-                      <h4 className="text-sm font-semibold text-blue-900 mb-1">
-                        Auto-Approval Routing
-                      </h4>
-                      <p className="text-xs text-blue-700">
-                        This request will be automatically routed through the
-                        approval chain based on configured rules. Approvers will
-                        be assigned according to the request amount and approval
-                        workflow settings.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
                 <div style={{ display: "none" }}>
                   <div className="relative">
                     <input
@@ -1499,13 +1614,13 @@ const Approval = () => {
                             ).split("-");
                             const monthName = month
                               ? new Date(
-                                  year,
-                                  parseInt(month) - 1,
-                                  1,
-                                ).toLocaleString("en-US", {
-                                  month: "long",
-                                  year: "numeric",
-                                })
+                                year,
+                                parseInt(month) - 1,
+                                1,
+                              ).toLocaleString("en-US", {
+                                month: "long",
+                                year: "numeric",
+                              })
                               : monthData.monthYear;
 
                             return (
@@ -1612,12 +1727,12 @@ const Approval = () => {
                       );
                       const monthName = month
                         ? new Date(year, parseInt(month) - 1, 1).toLocaleString(
-                            "en-US",
-                            {
-                              month: "long",
-                              year: "numeric",
-                            },
-                          )
+                          "en-US",
+                          {
+                            month: "long",
+                            year: "numeric",
+                          },
+                        )
                         : monthData.monthYear;
 
                       return [
@@ -1646,8 +1761,7 @@ const Approval = () => {
                     link.setAttribute("href", url);
                     link.setAttribute(
                       "download",
-                      `retirement_history_${
-                        new Date().toISOString().split("T")[0]
+                      `retirement_history_${new Date().toISOString().split("T")[0]
                       }.csv`,
                     );
                     link.style.visibility = "hidden";
@@ -1691,13 +1805,13 @@ const Approval = () => {
                           );
                           const monthName = month
                             ? new Date(
-                                year,
-                                parseInt(month) - 1,
-                                1,
-                              ).toLocaleString("en-US", {
-                                month: "long",
-                                year: "numeric",
-                              })
+                              year,
+                              parseInt(month) - 1,
+                              1,
+                            ).toLocaleString("en-US", {
+                              month: "long",
+                              year: "numeric",
+                            })
                             : selectedMonthYear;
                           return `${monthName} - Detailed Breakdown`;
                         })()}
@@ -1744,9 +1858,9 @@ const Approval = () => {
                       );
                       const monthName = month
                         ? new Date(year, parseInt(month) - 1, 1).toLocaleString(
-                            "en-US",
-                            { month: "long", year: "numeric" },
-                          )
+                          "en-US",
+                          { month: "long", year: "numeric" },
+                        )
                         : selectedMonthYear;
 
                       // Create CSV content
@@ -1787,8 +1901,7 @@ const Approval = () => {
                       link.setAttribute("href", url);
                       link.setAttribute(
                         "download",
-                        `retirement_${monthName.replace(/ /g, "_")}_${
-                          new Date().toISOString().split("T")[0]
+                        `retirement_${monthName.replace(/ /g, "_")}_${new Date().toISOString().split("T")[0]
                         }.csv`,
                       );
                       link.style.visibility = "hidden";
@@ -2152,6 +2265,97 @@ const Approval = () => {
           </div>
         )}
 
+        {/* Reliever Reviews Modal */}
+        {showRelieverModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 transition-opacity duration-300">
+            <div className="flex h-full max-h-[90vh] w-full max-w-2xl flex-col bg-white shadow-2xl rounded-xl overflow-hidden">
+              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5 bg-white">
+                <h3 className="text-slate-900 text-xl font-bold">
+                  Reliever Reviews
+                </h3>
+                <button
+                  onClick={() => setShowRelieverModal(false)}
+                  className="rounded-full p-2 text-slate-500 hover:bg-slate-100 transition-colors"
+                >
+                  <i className="fa-solid fa-times text-xl"></i>
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                {relieverQueue.length === 0 ? (
+                  <div className="text-center py-12">
+                    <i className="fa-solid fa-circle-check text-4xl text-slate-300 mb-4 block"></i>
+                    <p className="text-slate-500">
+                      No leave requests awaiting your review.
+                    </p>
+                  </div>
+                ) : (
+                  relieverQueue.map((request) => (
+                    <div
+                      key={request._id}
+                      className="border border-slate-200 rounded-xl p-4 bg-slate-50"
+                    >
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="text-sm font-bold text-slate-900">
+                          {request.employeeName}
+                        </h4>
+                        <span className="text-xs font-semibold text-teal-700 bg-teal-100 px-2 py-0.5 rounded-full capitalize">
+                          {request.leaveType} leave
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mb-1">
+                        <strong>Dates:</strong>{" "}
+                        {new Date(request.fromDate).toLocaleDateString()} -{" "}
+                        {new Date(request.toDate).toLocaleDateString()} (
+                        {request.days} days)
+                      </p>
+                      {request.reason && (
+                        <p className="text-xs text-slate-600 mb-2">
+                          <strong>Reason:</strong> {request.reason}
+                        </p>
+                      )}
+                      {Array.isArray(request.attachments) &&
+                        request.attachments.length > 0 && (
+                          <div className="flex flex-wrap gap-2 mb-3">
+                            {request.attachments.map((file, index) => (
+                              <button
+                                key={index}
+                                type="button"
+                                onClick={() => viewAttachment(file)}
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 hover:border-teal-400 hover:text-teal-700 transition-colors"
+                              >
+                                <i className="fa-solid fa-paperclip text-[10px]"></i>
+                                {file.fileName || "Attachment"}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      <textarea
+                        placeholder="Optional comments..."
+                        value={relieverCommentDrafts[request._id] || ""}
+                        onChange={(e) =>
+                          setRelieverCommentDrafts((prev) => ({
+                            ...prev,
+                            [request._id]: e.target.value,
+                          }))
+                        }
+                        className="w-full text-xs rounded-lg border border-slate-200 bg-white px-3 py-2 mb-3 focus:outline-0 focus:ring-2 focus:ring-teal-500/50"
+                        rows="2"
+                      ></textarea>
+                      <button
+                        onClick={() => handleRelieverReview(request._id)}
+                        className="px-4 py-2 rounded-lg text-xs font-semibold bg-teal-600 text-white hover:bg-teal-700 transition-all flex items-center gap-2"
+                      >
+                        <i className="fa-solid fa-check"></i>
+                        Mark as Reviewed
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Leave History Modal */}
         {showLeaveHistory && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 transition-opacity duration-300">
@@ -2185,13 +2389,12 @@ const Approval = () => {
                             {leave.type || "Leave"}
                           </h4>
                           <span
-                            className={`px-3 py-1 rounded-full text-xs font-medium ${
-                              leave.status === "approved"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : leave.status === "rejected"
-                                  ? "bg-red-100 text-red-700"
-                                  : "bg-amber-100 text-amber-700"
-                            }`}
+                            className={`px-3 py-1 rounded-full text-xs font-medium ${leave.status === "approved"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : leave.status === "rejected"
+                                ? "bg-red-100 text-red-700"
+                                : "bg-amber-100 text-amber-700"
+                              }`}
                           >
                             {leave.status || "pending"}
                           </span>
@@ -2348,11 +2551,10 @@ const Approval = () => {
                   {/* Live Calculation Display */}
                   {calculatedDays > 0 && remainingLeave && (
                     <div
-                      className={`p-4 rounded-lg border ${
-                        remainingLeave.remaining >= 0
-                          ? "bg-green-50 border-green-200"
-                          : "bg-red-50 border-red-200"
-                      }`}
+                      className={`p-4 rounded-lg border ${remainingLeave.remaining >= 0
+                        ? "bg-green-50 border-green-200"
+                        : "bg-red-50 border-red-200"
+                        }`}
                     >
                       <div className="flex justify-between items-center mb-2">
                         <span className="text-sm font-semibold text-slate-700">
@@ -2380,11 +2582,10 @@ const Approval = () => {
                             Remaining After Request:
                           </span>
                           <span
-                            className={`font-bold ${
-                              remainingLeave.remaining >= 0
-                                ? "text-green-700"
-                                : "text-red-700"
-                            }`}
+                            className={`font-bold ${remainingLeave.remaining >= 0
+                              ? "text-green-700"
+                              : "text-red-700"
+                              }`}
                           >
                             {remainingLeave.remaining} days
                           </span>
@@ -2399,24 +2600,6 @@ const Approval = () => {
                         )}
                     </div>
                   )}
-
-                  {/* Auto-Approval Routing Info */}
-                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                    <div className="flex items-start gap-3">
-                      <i className="fa-solid fa-info-circle text-blue-600 text-lg mt-0.5"></i>
-                      <div>
-                        <h4 className="text-sm font-semibold text-blue-900 mb-1">
-                          Auto-Approval Routing
-                        </h4>
-                        <p className="text-xs text-blue-700">
-                          This leave request will be automatically routed
-                          through the approval chain based on configured rules.
-                          Approvers will be assigned according to the leave
-                          duration and approval workflow settings.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
 
                   <div style={{ display: "none" }}>
                     <label className="block text-sm font-medium text-slate-700 mb-2">
@@ -2451,6 +2634,98 @@ const Approval = () => {
                       className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 min-h-[100px] px-4 py-3 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all"
                     ></textarea>
                   </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">
+                      Reliever <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      required
+                      value={leaveFormData.relieverId}
+                      onChange={(e) => {
+                        const selected = staffList.find(
+                          (s) => String(s.id) === e.target.value,
+                        );
+                        setLeaveFormData({
+                          ...leaveFormData,
+                          relieverId: selected?.id || "",
+                          relieverName: selected?.name || "",
+                          relieverEmail: selected?.email || "",
+                        });
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all cursor-pointer"
+                    >
+                      <option value="">Select Reliever</option>
+                      {staffList.map((staff) => (
+                        <option key={staff.id} value={staff.id}>
+                          {staff.name} {staff.role ? `(${staff.role})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-slate-500 mt-1">
+                      The reliever will receive an email to review this request
+                      before it is approved.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">
+                      Attachment
+                    </label>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.xlsx,.xls,.csv"
+                      className="hidden"
+                      id="leave-attachment-input"
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files);
+                        setLeaveAttachments((prev) => [
+                          ...prev,
+                          ...normalizeLeaveAttachments(files),
+                        ]);
+                        e.target.value = null;
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        document
+                          .getElementById("leave-attachment-input")
+                          ?.click()
+                      }
+                      className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:text-primary hover:bg-slate-50 transition-colors"
+                    >
+                      <i className="fa-solid fa-paperclip"></i>
+                      <span>Attach File</span>
+                    </button>
+                    {leaveAttachments.length > 0 && (
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {leaveAttachments.map((file, index) => (
+                          <div
+                            key={index}
+                            className="flex items-center gap-2 px-3 py-1.5 bg-slate-100 border border-slate-200 rounded-lg text-sm"
+                          >
+                            <i className="fa-solid fa-file text-slate-500 text-xs"></i>
+                            <span className="text-slate-800 text-xs">
+                              {file.fileName}
+                            </span>
+                            <button
+                              type="button"
+                              className="text-red-400 hover:text-red-600 ml-1"
+                              onClick={() =>
+                                setLeaveAttachments((prev) =>
+                                  prev.filter((_, i) => i !== index),
+                                )
+                              }
+                            >
+                              <i className="fa-solid fa-times text-xs"></i>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </form>
               </div>
               <div className="border-t border-slate-200 p-6 bg-slate-50 flex gap-3 justify-end">
@@ -2459,6 +2734,7 @@ const Approval = () => {
                     setShowLeaveForm(false);
                     setCalculatedDays(0);
                     setRemainingLeave(null);
+                    setLeaveAttachments([]);
                   }}
                   className="px-6 py-3 rounded-lg text-sm font-medium border border-slate-300 text-slate-700 hover:bg-white transition-all"
                 >
@@ -2519,13 +2795,12 @@ const Approval = () => {
                             </p>
                           </div>
                           <span
-                            className={`px-3 py-1 rounded-full text-xs font-medium ${
-                              travel.status === "approved"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : travel.status === "rejected"
-                                  ? "bg-red-100 text-red-700"
-                                  : "bg-amber-100 text-amber-700"
-                            }`}
+                            className={`px-3 py-1 rounded-full text-xs font-medium ${travel.status === "approved"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : travel.status === "rejected"
+                                ? "bg-red-100 text-red-700"
+                                : "bg-amber-100 text-amber-700"
+                              }`}
                           >
                             {travel.status || "pending"}
                           </span>
@@ -2780,24 +3055,6 @@ const Approval = () => {
                       rows="4"
                       className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 px-4 py-3 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all"
                     ></textarea>
-                  </div>
-
-                  {/* Auto-Approval Routing Info */}
-                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                    <div className="flex items-start gap-3">
-                      <i className="fa-solid fa-info-circle text-blue-600 text-lg mt-0.5"></i>
-                      <div>
-                        <h4 className="text-sm font-semibold text-blue-900 mb-1">
-                          Auto-Approval Routing
-                        </h4>
-                        <p className="text-xs text-blue-700">
-                          This travel request will be automatically routed
-                          through the approval chain based on configured rules.
-                          Approvers will be assigned according to the travel
-                          duration, budget, and approval workflow settings.
-                        </p>
-                      </div>
-                    </div>
                   </div>
 
                   <div style={{ display: "none" }}>

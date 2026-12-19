@@ -60,7 +60,7 @@ const securitySettingsSchema = new mongoose.Schema({
 });
 
 // Middleware to track changes to settings
-securitySettingsSchema.pre('save', function(next) {
+securitySettingsSchema.pre('save', function() {
   if (this.isModified() && !this.isNew) {
     const modifiedPaths = this.modifiedPaths();
     const relevantPaths = modifiedPaths.filter(path => 
@@ -89,7 +89,6 @@ securitySettingsSchema.pre('save', function(next) {
       }
     }
   }
-  next();
 });
 
 module.exports = mongoose.model('SecuritySettings', securitySettingsSchema);

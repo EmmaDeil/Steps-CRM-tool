@@ -102,6 +102,7 @@ const Analytics = () => {
     facilityData: [],
     financialData: [],
     attendanceData: [],
+    attendanceStats: {},
     approvalData: [],
     customData: [],
     moduleDetails: {},
@@ -120,6 +121,7 @@ const Analytics = () => {
             facilityData: payload.facilityData || [],
             financialData: payload.financialData || [],
             attendanceData: payload.attendanceData || [],
+            attendanceStats: payload.attendanceStats || {},
             approvalData: payload.approvalData || [],
             customData: payload.customData || [],
             moduleDetails: payload.moduleDetails || {},
@@ -266,35 +268,10 @@ const Analytics = () => {
         };
       case "Attendance Report":
         return {
-          title1: "Avg Attendance",
-          val1: datasets.stats?.avgAttendance || "0%",
-          icon1: "fa-user-check",
-          color1: "green",
-          growth1:
-            datasets.stats?.avgAttendance &&
-            datasets.stats.avgAttendance !== "0%"
-              ? "Tracking"
-              : "No data",
-          title2: "Total Absences",
-          val2: datasets.stats?.totalAbsences || 0,
-          icon2: "fa-user-xmark",
-          color2: "red",
-          status2:
-            (datasets.stats?.totalAbsences || 0) > 10
-              ? "Needs attention"
-              : "Normal",
-          title3: "Late Arrivals",
-          val3: datasets.stats?.lateArrivals || 0,
-          icon3: "fa-clock",
-          color3: "orange",
-          growth3:
-            (datasets.stats?.lateArrivals || 0) > 0 ? "Tracking" : "No data",
-          title4: "Total Employees",
-          val4: datasets.stats?.totalEmployees || 0,
-          icon4: "fa-users",
-          color4: "blue",
-          status4:
-            datasets.stats?.totalEmployees > 0 ? "Fully Staffed" : "No data",
+          title1: "Check-ins", val1: datasets.attendanceStats?.checkIns ?? 0, icon1: "fa-user-check", color1: "green", growth1: "Last 28 days",
+          title2: "On Time", val2: datasets.attendanceStats?.onTime ?? 0, icon2: "fa-user-check", color2: "blue", status2: "Last 28 days",
+          title3: "Late Arrivals", val3: datasets.attendanceStats?.late ?? 0, icon3: "fa-clock", color3: "orange", status3: "Last 28 days",
+          title4: "Historical Absences", val4: "N/A", icon4: "fa-users", color4: "blue", status4: "Not recorded historically",
         };
       case "Approval Statistics":
         return {
@@ -1048,13 +1025,7 @@ const Analytics = () => {
                           dataKey="present"
                           fill="#3b82f6"
                           radius={[4, 4, 0, 0]}
-                          name="Present"
-                        />
-                        <Bar
-                          dataKey="absent"
-                          fill="#ef4444"
-                          radius={[4, 4, 0, 0]}
-                          name="Absent"
+                          name="On time"
                         />
                         <Bar
                           dataKey="late"

@@ -1,48 +1,58 @@
-// Centralized API service for Steps CRM
+// Centralized API service for Ping
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
+import { API_BASE_URL } from './apiConfig';
+import { isOnline, reportRequestFailure, reportRequestSuccess } from './connectivity';
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.DEV ? 'http://localhost:4000' : '');
+const MAX_GET_RETRIES = 2;
+const RETRY_DELAYS_MS = [800, 2000];
+const TRANSIENT_STATUSES = [502, 503, 504];
 
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 20000,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
-// Request interceptor - Add auth token
-api.interceptors.request.use(
-  async (config) => {
-    try {
-      // Get auth token from localStorage
-      const token = localStorage.getItem('authToken');
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-      }
-    } catch (error) {
-      console.error('Error getting auth token:', error);
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
+// Only idempotent GETs are retried, and not while the browser reports no network.
+function shouldRetry(error) {
+  const config = error.config;
+  if (!config || config.method !== 'get' || config.noRetry) return false;
+  if ((config.__retryCount || 0) >= MAX_GET_RETRIES) return false;
+  if (navigator.onLine === false) return false;
+  if (error.response) return TRANSIENT_STATUSES.includes(error.response.status);
+  return true;
+}
 
 // Response interceptor - Return response body and handle errors
 api.interceptors.response.use(
-  (response) => response.data,
-  (error) => {
+  (response) => {
+    reportRequestSuccess();
+    return response.data;
+  },
+  async (error) => {
+    if (error.response && TRANSIENT_STATUSES.includes(error.response.status)) reportRequestFailure();
+    else if (error.response) reportRequestSuccess();
+    else reportRequestFailure();
+
+    if (shouldRetry(error)) {
+      const config = error.config;
+      config.__retryCount = (config.__retryCount || 0) + 1;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[config.__retryCount - 1]));
+      return api.request(config);
+    }
+
     // Handle different error types
     if (error.response?.status === 401) {
-      const isLoginOrSignup = error.config?.url?.includes('/auth/login') || 
-                              error.config?.url?.includes('/auth/signup');
-      
-      if (!isLoginOrSignup) {
+      const isLoginOrSignup = error.config?.url?.includes('/auth/login') ||
+        error.config?.url?.includes('/auth/signup');
+      const isAnonymousAuthCheck = error.config?.url === '/api/auth/verify' &&
+        error.response?.data?.error === 'No authentication token provided';
+
+      if (!isLoginOrSignup && !isAnonymousAuthCheck) {
         // Only show session error for authenticated routes
         toast.error('Your session has expired or is invalid. Please login again.', {
           duration: 5000,
@@ -58,13 +68,13 @@ api.interceptors.response.use(
     } else if (error.response?.status === 429) {
       toast.error('Too many requests. Please wait a moment before trying again.');
     } else if (error.response?.status >= 500) {
-      toast.error('Server error. Please try again later.');
+      toast.error('Server error. Please try again later.', { id: 'server-error' });
     } else if (error.code === 'ECONNABORTED') {
-      toast.error('Request timeout. Please check your connection.');
+      // The connectivity banner already explains outages
+      if (isOnline()) toast.error('Request timeout. Please check your connection.', { id: 'request-timeout' });
     } else if (!error.response) {
-      // Network error
+      // Network error: surfaced by the connectivity banner instead of per-request toasts
       console.error('Network error:', error.message);
-      // Don't show toast for network errors - app might be offline
     }
 
     // Attach server error body to the thrown error for downstream handlers
@@ -94,10 +104,14 @@ export const apiService = {
   // Module-specific endpoints
   attendance: {
     getAll: () => api.get('/api/attendance'),
-    getById: (id) => api.get(`/api/attendance/${id}`),
     create: (data) => api.post('/api/attendance', data),
-    update: (id, data) => api.put(`/api/attendance/${id}`, data),
-    delete: (id) => api.delete(`/api/attendance/${id}`),
+    checkOut: (data) => api.post('/api/attendance/checkout', data),
+    getRegularizations: () => api.get('/api/attendance/regularizations'),
+    requestRegularization: (data) => api.post('/api/attendance/regularizations', data),
+    reviewRegularization: (id, data) => api.post(`/api/attendance/regularizations/${id}/review`, data),
+    getWorkRequests: () => api.get('/api/attendance/work-requests'),
+    requestWork: (data) => api.post('/api/attendance/work-requests', data),
+    reviewWorkRequest: (id, decision) => api.post(`/api/attendance/work-requests/${id}/review`, { decision }),
   },
 
   accounting: {
@@ -107,10 +121,10 @@ export const apiService = {
   },
 
   inventory: {
-    getItems: (params) => api.get('/api/inventory/items', { params }),
-    createItem: (data) => api.post('/api/inventory/items', data),
-    updateItem: (id, data) => api.put(`/api/inventory/items/${id}`, data),
-    getStats: () => api.get('/api/inventory/stats'),
+    getItems: (params) => api.get('/api/inventory', { params }),
+    createItem: (data) => api.post('/api/inventory', data),
+    updateItem: (id, data) => api.put(`/api/inventory/${id}`, data),
+    getStats: () => api.get('/api/inventory/summary'),
   },
 
   hr: {
@@ -168,6 +182,24 @@ export const apiService = {
     update: (id, data) => api.patch(`/api/documents/${id}`, data),
     sign: (id, data) => api.post(`/api/documents/${id}/sign`, data),
     delete: (id) => api.delete(`/api/documents/${id}`),
+  },
+
+  sales: {
+    getOrders: (params) => api.get('/api/sales/orders', { params }),
+    getOrder: (id) => api.get(`/api/sales/orders/${id}`),
+    createOrder: (data) => api.post('/api/sales/orders', data),
+    updateOrder: (id, data) => api.put(`/api/sales/orders/${id}`, data),
+    confirmOrder: (id) => api.post(`/api/sales/orders/${id}/confirm`),
+    fulfillOrder: (id) => api.post(`/api/sales/orders/${id}/fulfill`),
+    cancelOrder: (id, data) => api.post(`/api/sales/orders/${id}/cancel`, data),
+    recordPayment: (id, data) => api.post(`/api/sales/orders/${id}/record-payment`, data),
+    generateInvoice: (id, data) => api.post(`/api/sales/orders/${id}/generate-invoice`, data),
+    getStats: () => api.get('/api/sales/stats'),
+    getCustomers: (params) => api.get('/api/sales/customers', { params }),
+    getCustomer: (id) => api.get(`/api/sales/customers/${id}`),
+    createCustomer: (data) => api.post('/api/sales/customers', data),
+    updateCustomer: (id, data) => api.put(`/api/sales/customers/${id}`, data),
+    deleteCustomer: (id) => api.delete(`/api/sales/customers/${id}`),
   },
 
   user: {

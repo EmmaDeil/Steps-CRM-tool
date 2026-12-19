@@ -1,0 +1,162 @@
+const DEFAULT_SCHEDULE = {
+  startTime: '09:00',
+  timezone: 'Africa/Lagos',
+  graceMinutes: 20,
+  workdays: [1, 2, 3, 4, 5],
+};
+
+function validateSchedule(schedule) {
+  if (!schedule || !/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.startTime || '')) {
+    return 'Start time must be in HH:MM format';
+  }
+  if (typeof schedule.timezone !== 'string' || !schedule.timezone.trim()) return 'Invalid attendance timezone';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: schedule.timezone }).format();
+  } catch {
+    return 'Invalid attendance timezone';
+  }
+  if (!Number.isInteger(schedule.graceMinutes) || schedule.graceMinutes < 0 || schedule.graceMinutes > 1439) {
+    return 'Grace period must be between 0 and 1439 minutes';
+  }
+  if (!Array.isArray(schedule.workdays) || schedule.workdays.length === 0 ||
+      schedule.workdays.some(day => !Number.isInteger(day) || day < 0 || day > 6) ||
+      new Set(schedule.workdays).size !== schedule.workdays.length) {
+    return 'Select at least one valid working day';
+  }
+  const [hours, minutes] = schedule.startTime.split(':').map(Number);
+  if (hours * 60 + minutes + schedule.graceMinutes >= 1440) {
+    return 'Start time plus grace period must be before midnight';
+  }
+  return null;
+}
+
+function localTime(date, timezone) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    weekday: 'short',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const weekdays = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return {
+    date: `${values.year}-${values.month}-${values.day}`,
+    seconds: Number(values.hour) * 3600 + Number(values.minute) * 60 + Number(values.second),
+    milliseconds: date.getUTCMilliseconds(),
+    weekday: weekdays[values.weekday],
+  };
+}
+
+function isLate(date, schedule) {
+  const [hours, minutes] = schedule.startTime.split(':').map(Number);
+  const time = localTime(date, schedule.timezone);
+  if (!schedule.workdays.includes(time.weekday)) return false;
+  return time.seconds * 1000 + time.milliseconds > (hours * 60 + minutes + schedule.graceMinutes) * 60000;
+}
+
+function validateLocation(location) {
+  if (!location || location.status === 'unavailable') return { status: 'unavailable' };
+  const { latitude, longitude, accuracy } = location;
+  if (location.status !== 'available' ||
+      !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+      !Number.isFinite(longitude) || longitude < -180 || longitude > 180 ||
+      !Number.isFinite(accuracy) || accuracy < 0) {
+    throw new Error('Invalid location');
+  }
+  return { status: 'available', latitude, longitude, accuracy };
+}
+
+function scheduleForWorkRequest(schedule, request) {
+  if (request?.type !== 'half-day' || request.status !== 'approved') return schedule;
+  return { ...schedule, startTime: request.startTime, timezone: request.timezone, graceMinutes: request.graceMinutes };
+}
+
+function teamStatus({ checkIn, verifiedLeave, unverifiedLeave, now, schedule, halfDay }) {
+  if (verifiedLeave) return 'leave';
+  if (checkIn) return checkIn.status;
+  if (unverifiedLeave) return 'leave-unverified';
+  if (halfDay?.status === 'approved' && halfDay.type === 'half-day') {
+    const time = localTime(now, halfDay.timezone);
+    const [hours, minutes] = halfDay.startTime.split(':').map(Number);
+    if (time.date === halfDay.date && time.seconds < (hours * 60 + minutes) * 60) return 'off';
+    schedule = scheduleForWorkRequest(schedule, halfDay);
+  }
+  if (!schedule.workdays.includes(localTime(now, schedule.timezone).weekday)) return 'off';
+  return isLate(now, schedule) ? 'absent' : 'pending';
+}
+
+function weekDates(date) {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, index) => {
+    const current = new Date(day.getTime() + index * 86400000);
+    return current.toISOString().slice(0, 10);
+  });
+}
+
+function weeklyAttendance({ now, schedule, employee, records, leaves, workRequests }) {
+  const today = localTime(now, schedule.timezone).date;
+  const startDate = employee.startDate ? new Date(employee.startDate).toISOString().slice(0, 10) : null;
+  return weekDates(today).map(date => {
+    const record = records.find(item => item.date === date);
+    const dailyLeaves = leaves.filter(item =>
+      new Date(item.fromDate).toISOString().slice(0, 10) <= date &&
+      new Date(item.toDate).toISOString().slice(0, 10) >= date);
+    const verifiedLeave = dailyLeaves.some(item => item.authenticatedSubmission && item.adminApproved &&
+      String(item.attendanceEmployee) === String(employee._id));
+    const unverifiedLeave = dailyLeaves.some(item => !item.authenticatedSubmission || !item.adminApproved ||
+      String(item.attendanceEmployee) !== String(employee._id));
+    const requests = workRequests.filter(item => item.date === date && item.status === 'approved');
+    const halfDay = requests.find(item => item.type === 'half-day');
+    const workingDay = schedule.workdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay());
+    let status;
+    if (record) status = record.status;
+    else if (verifiedLeave) status = 'leave';
+    else if (unverifiedLeave) status = 'leave-unverified';
+    else if (startDate && date < startDate) status = 'not-employed';
+    else if (!workingDay) status = 'off';
+    else if (date > today) status = 'upcoming';
+    else if (date < today) status = startDate && employee.status === 'Active' ? 'absent' : 'unknown';
+    else {
+      status = teamStatus({ now, schedule, halfDay, unverifiedLeave: employee.status === 'On Leave' });
+      if (status === 'absent' && !startDate) status = 'unknown';
+    }
+    return {
+      date, status, inferred: status === 'absent',
+      leave: verifiedLeave,
+      workFromHome: requests.some(item => item.type === 'work-from-home'),
+      halfDay: halfDay ? { startTime: halfDay.startTime, endTime: halfDay.endTime, timezone: halfDay.timezone } : null,
+      checkInTime: record?.checkInTime || null,
+      checkOutTime: record?.checkOutTime || null,
+    };
+  });
+}
+
+function workingDaysBetween(fromDate, toDate) {
+  let count = 0;
+  for (let time = Date.parse(`${fromDate}T00:00:00Z`); time <= Date.parse(`${toDate}T00:00:00Z`); time += 86400000) {
+    const weekday = new Date(time).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) count++;
+  }
+  return count;
+}
+
+const MAX_OFFLINE_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_CLOCK_SKEW_MS = 2 * 60 * 1000;
+
+// Device-supplied times are accepted only for queued offline actions and only within a bounded window.
+function validateClientTime(value, now, notBefore) {
+  const time = new Date(value);
+  if (typeof value !== 'string' || Number.isNaN(time.getTime())) throw new Error('Invalid offline timestamp');
+  if (time.getTime() > now.getTime() + MAX_CLOCK_SKEW_MS) throw new Error('Offline timestamp is in the future. Check the device clock.');
+  if (time.getTime() < now.getTime() - MAX_OFFLINE_AGE_MS) throw new Error('Offline action is older than 24 hours and was not accepted. Contact an administrator.');
+  if (notBefore && time < notBefore) throw new Error('Offline check-out is earlier than the check-in.');
+  return time;
+}
+
+function validateRequestId(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(value)) throw new Error('Invalid request id');
+  return value;
+}
+
+module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, workingDaysBetween, weekDates, weeklyAttendance };

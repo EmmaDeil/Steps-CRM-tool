@@ -90,6 +90,16 @@ const rfqSchema = new mongoose.Schema(
     expiryDate: Date,
     requiredByDate: Date,
     notes: { type: String },
+    attachments: [
+      {
+        fileName: String,
+        description: String,
+        fileData: String,
+        fileType: String,
+        fileSize: Number,
+        uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
     activities: [
       {
         type: {
@@ -117,13 +127,12 @@ const rfqSchema = new mongoose.Schema(
 );
 
 // Auto-generate RFQ Number
-rfqSchema.pre('validate', async function (next) {
+rfqSchema.pre('validate', async function () {
   if (!this.rfqNumber) {
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
     this.rfqNumber = `RFQ-${yearMonth}-${randomSuffix}`;
   }
-  next();
 });
 
 module.exports = mongoose.model('RFQ', rfqSchema);

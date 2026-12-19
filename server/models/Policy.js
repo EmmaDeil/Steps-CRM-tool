@@ -88,7 +88,6 @@ const policySchema = new mongoose.Schema({
 
 // Index for faster queries
 policySchema.index({ status: 1, category: 1 });
-policySchema.index({ policyId: 1 });
 policySchema.index({ 'author.userId': 1 });
 
 const Policy = mongoose.model('Policy', policySchema);
