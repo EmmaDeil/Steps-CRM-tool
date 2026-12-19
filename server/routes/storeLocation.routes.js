@@ -13,8 +13,8 @@ router.get('/', authMiddleware, async (req, res) => {
     const locations = await StoreLocation.find(query).sort({ name: 1 });
     res.json(locations);
   } catch (err) {
-    console.error('Error fetching store locations:', err);
-    res.status(500).json({ message: 'Failed to fetch store locations' });
+    console.error('Error fetching locations:', err);
+    res.status(500).json({ message: 'Failed to fetch locations' });
   }
 });
 
@@ -32,15 +32,15 @@ router.post('/', authMiddleware, async (req, res) => {
       description: description || '',
       createdBy: req.user?._id,
     });
-    res.status(201).json({ message: 'Store location created', data: location });
+    res.status(201).json({ message: 'Location created', data: location });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ message: 'A location with this code already exists' });
-    console.error('Error creating store location:', err);
-    res.status(500).json({ message: 'Failed to create store location' });
+    console.error('Error creating location:', err);
+    res.status(500).json({ message: 'Failed to create location' });
   }
 });
 
-// PUT update store location
+// PUT update location
 router.put('/:id', authMiddleware, async (req, res) => {
   try {
     const updates = {};

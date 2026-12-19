@@ -9,7 +9,7 @@ const ReportSchema = new mongoose.Schema({
   reportType: {
     type: String,
     required: true,
-    enum: ['Facility Usage Report', 'Financial Report', 'Attendance Report', 'Approval Statistics', 'Custom Report']
+    enum: ['Facility Usage Report', 'Financial Report', 'Attendance Report', 'Approval Statistics', 'Custom Report', 'Inventory Report', 'Vendor Report', 'User Activity Report', 'System Health Report', 'Compliance Report']
   },
   module: {
     type: String,

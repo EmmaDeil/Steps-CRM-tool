@@ -18,7 +18,7 @@ const StoreLocations = () => {
 
   const generateLocationCode = () => {
     const code = Math.random().toString(36).slice(2, 8).toUpperCase();
-    return `LOC-${code}`;
+    return `Ping-${code}`;
   };
 
   const fetchLocationsAndStock = useCallback(async () => {
@@ -31,7 +31,7 @@ const StoreLocations = () => {
       setLocations(Array.isArray(locationsResponse) ? locationsResponse : locationsResponse?.locations || []);
       setInventoryItems(inventoryResponse?.items || inventoryResponse?.data?.items || []);
     } catch (error) {
-      toast.error(error?.serverData?.message || "Failed to load store locations data");
+      toast.error(error?.serverData?.message || "Failed to load locations data");
     } finally {
       setLoading(false);
     }
@@ -170,7 +170,7 @@ const StoreLocations = () => {
           <div className="flex items-start gap-3">
             <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700"><i className="fa-solid fa-warehouse" /></span>
             <div>
-              <h2 className="text-xl font-bold tracking-tight text-slate-900">Store locations</h2>
+              <h2 className="text-xl font-bold tracking-tight text-slate-900">Locations</h2>
               <p className="mt-1 text-sm text-slate-500">Manage sites and see the inventory assigned to each location.</p>
             </div>
           </div>
