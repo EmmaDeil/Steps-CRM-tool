@@ -4,7 +4,7 @@ const schema = new mongoose.Schema({
   employee: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   employeeName: { type: String, required: true },
-  type: { type: String, enum: ['work-from-home', 'half-day'], required: true },
+  type: { type: String, enum: ['remote', 'hybrid', 'on-site', 'work-from-home', 'half-day'], required: true },
   date: { type: String, required: true },
   timezone: { type: String, required: true },
   graceMinutes: { type: Number, required: true, min: 0, max: 1439 },

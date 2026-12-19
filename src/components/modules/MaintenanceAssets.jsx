@@ -26,10 +26,13 @@ const STATUS_COLORS = {
 
 const MaintenanceAssets = ({ onBack }) => {
   const [assets, setAssets] = useState([]);
+  const [receivedRegistrations, setReceivedRegistrations] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [registrationLoading, setRegistrationLoading] = useState(true);
   const [filters, setFilters] = useState({ category: "", status: "", search: "" });
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 0 });
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [registrationToComplete, setRegistrationToComplete] = useState(null);
   const [selectedAsset, setSelectedAsset] = useState(null);
 
   const fetchAssets = async () => {
@@ -55,8 +58,21 @@ const MaintenanceAssets = ({ onBack }) => {
     }
   };
 
+  const fetchReceivedRegistrations = async () => {
+    try {
+      setRegistrationLoading(true);
+      const response = await apiService.get("/api/maintenance/assets/received-registrations");
+      setReceivedRegistrations(response.registrations || []);
+    } catch (error) {
+      console.error("Error fetching received assets for registration:", error);
+    } finally {
+      setRegistrationLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchAssets();
+    fetchReceivedRegistrations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters, pagination.page]);
 
@@ -99,6 +115,49 @@ const MaintenanceAssets = ({ onBack }) => {
             New Asset
           </button>
         </div>
+
+        {(registrationLoading || receivedRegistrations.length > 0) && (
+          <section className="mb-6 overflow-hidden rounded-xl border border-amber-200 bg-white shadow-sm">
+            <div className="flex items-center justify-between border-b border-amber-100 bg-amber-50 px-5 py-4">
+              <div>
+                <h3 className="font-semibold text-gray-900">Received — registration needed</h3>
+                <p className="mt-1 text-sm text-gray-600">Approved, fully paid asset purchases confirmed as delivered.</p>
+              </div>
+              {!registrationLoading && (
+                <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">
+                  {receivedRegistrations.length} pending
+                </span>
+              )}
+            </div>
+            <div className="divide-y divide-gray-100">
+              {registrationLoading ? (
+                <div className="px-5 py-6 text-sm text-gray-500"><i className="fa-solid fa-spinner fa-spin mr-2"></i>Checking received items…</div>
+              ) : receivedRegistrations.map((item) => (
+                <div key={item._id} className="flex flex-col gap-3 px-5 py-4 md:flex-row md:items-center md:justify-between">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-gray-900">{item.itemName}</p>
+                    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
+                      {item.serialNumber && <span>Serial: {item.serialNumber}</span>}
+                      {item.vendorName && <span>Vendor: {item.vendorName}</span>}
+                      {item.materialRequest?.requestId && <span>Request: {item.materialRequest.requestId}</span>}
+                      {item.purchaseOrder?.poNumber && <span>PO: {item.purchaseOrder.poNumber}</span>}
+                      {item.receipt?.receiptNumber && <span>Receipt: {item.receipt.receiptNumber}</span>}
+                      <span>Received: {new Date(item.purchaseDate).toLocaleDateString()}</span>
+                      <span>Cost: {Number(item.purchaseCost || 0).toLocaleString()}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRegistrationToComplete(item)}
+                    className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
+                  >
+                    <i className="fa-solid fa-pen-to-square mr-2"></i>Register asset
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="bg-white rounded-xl shadow-sm border border-gray-100 mb-6">
           <div className="p-6 border-b border-gray-200 bg-gray-50">
@@ -248,6 +307,19 @@ const MaintenanceAssets = ({ onBack }) => {
         />
       )}
 
+      {registrationToComplete && (
+        <CompleteReceivedAssetModal
+          key={registrationToComplete._id}
+          registration={registrationToComplete}
+          onClose={() => setRegistrationToComplete(null)}
+          onSuccess={() => {
+            setRegistrationToComplete(null);
+            fetchAssets();
+            fetchReceivedRegistrations();
+          }}
+        />
+      )}
+
       {selectedAsset && (
         <AssetDetailModal
           asset={selectedAsset}
@@ -258,6 +330,111 @@ const MaintenanceAssets = ({ onBack }) => {
           }}
         />
       )}
+    </div>
+  );
+};
+
+const CompleteReceivedAssetModal = ({ registration, onClose, onSuccess }) => {
+  const { departments, loading: departmentsLoading } = useDepartments();
+  const [formData, setFormData] = useState({
+    name: registration.itemName || "",
+    category: "",
+    manufacturer: "",
+    model: "",
+    serialNumber: registration.serialNumber || "",
+    location: { building: "", floor: "", room: "", specificLocation: "" },
+    department: registration.department || "",
+    warrantyExpiryDate: "",
+    notes: "",
+  });
+  const [preventiveMaintenance, setPreventiveMaintenance] = useState({ frequency: "", customIntervalDays: 30 });
+  const [submitting, setSubmitting] = useState(false);
+
+  const updateLocation = (field, value) => setFormData((current) => ({
+    ...current,
+    location: { ...current.location, [field]: value },
+  }));
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (!formData.name.trim() || !formData.category || !formData.location.building.trim() || !formData.department || !preventiveMaintenance.frequency) {
+      toast.error("Complete all required registration details");
+      return;
+    }
+    if (preventiveMaintenance.frequency === "Custom" && Number(preventiveMaintenance.customIntervalDays) < 1) {
+      toast.error("Custom maintenance interval must be at least 1 day");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await apiService.post(
+        `/api/maintenance/assets/received-registrations/${registration._id}/register`,
+        {
+          ...formData,
+          preventiveMaintenance: {
+            frequency: preventiveMaintenance.frequency,
+            customIntervalDays: preventiveMaintenance.frequency === "Custom"
+              ? Number(preventiveMaintenance.customIntervalDays)
+              : undefined,
+          },
+        },
+      );
+      toast.success(`Asset registered${response?.asset?.assetTag ? ` as ${response.asset.assetTag}` : ""}`);
+      onSuccess();
+    } catch (error) {
+      console.error("Error completing received asset registration:", error);
+      toast.error(error?.serverData?.error || error?.response?.data?.error || "Failed to register received asset");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const inputClass = "block w-full rounded-lg border border-gray-300 px-3 py-2.5 focus:border-transparent focus:ring-2 focus:ring-blue-500";
+  const labelClass = "mb-1.5 block text-sm font-medium text-gray-700";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-200 bg-white px-6 py-4">
+          <div>
+            <h3 className="text-xl font-bold text-gray-900">Register received asset</h3>
+            <p className="mt-1 text-sm text-gray-500">Procurement details are locked to the confirmed receipt.</p>
+          </div>
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600" aria-label="Close">
+            <i className="fa-solid fa-times text-xl"></i>
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-5 p-6">
+          <div className="grid grid-cols-1 gap-4 rounded-xl bg-gray-50 p-4 text-sm md:grid-cols-3">
+            <div><span className="block text-xs text-gray-500">Vendor</span><strong>{registration.vendorName || "—"}</strong></div>
+            <div><span className="block text-xs text-gray-500">Purchase date</span><strong>{new Date(registration.purchaseDate).toLocaleDateString()}</strong></div>
+            <div><span className="block text-xs text-gray-500">Purchase cost</span><strong>{Number(registration.purchaseCost || 0).toLocaleString()}</strong></div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div><label className={labelClass}>Asset name <span className="text-red-500">*</span></label><input required className={inputClass} value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} /></div>
+            <div><label className={labelClass}>Category <span className="text-red-500">*</span></label><select required className={inputClass} value={formData.category} onChange={(e) => setFormData({ ...formData, category: e.target.value })}><option value="">Select category</option>{CATEGORY_OPTIONS.map((category) => <option key={category} value={category}>{category}</option>)}</select></div>
+            <div><label className={labelClass}>Manufacturer</label><input className={inputClass} value={formData.manufacturer} onChange={(e) => setFormData({ ...formData, manufacturer: e.target.value })} /></div>
+            <div><label className={labelClass}>Model</label><input className={inputClass} value={formData.model} onChange={(e) => setFormData({ ...formData, model: e.target.value })} /></div>
+            <div><label className={labelClass}>Serial number</label><input className={inputClass} value={formData.serialNumber} onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })} disabled={Boolean(registration.serialNumber)} /></div>
+            <div><label className={labelClass}>Department <span className="text-red-500">*</span></label><select required className={inputClass} value={formData.department} onChange={(e) => setFormData({ ...formData, department: e.target.value })} disabled={departmentsLoading}><option value="">{departmentsLoading ? "Loading departments…" : "Select department"}</option>{formData.department && !departments.some((department) => department.name === formData.department) && <option value={formData.department}>{formData.department} (from request)</option>}{departments.map((department) => <option key={department._id || department.name} value={department.name}>{department.name}</option>)}</select></div>
+            <div><label className={labelClass}>Building <span className="text-red-500">*</span></label><input required className={inputClass} value={formData.location.building} onChange={(e) => updateLocation("building", e.target.value)} /></div>
+            <div><label className={labelClass}>Floor</label><input className={inputClass} value={formData.location.floor} onChange={(e) => updateLocation("floor", e.target.value)} /></div>
+            <div><label className={labelClass}>Room</label><input className={inputClass} value={formData.location.room} onChange={(e) => updateLocation("room", e.target.value)} /></div>
+            <div><label className={labelClass}>Specific location</label><input className={inputClass} value={formData.location.specificLocation} onChange={(e) => updateLocation("specificLocation", e.target.value)} /></div>
+            <div><label className={labelClass}>Warranty expiry</label><input type="date" className={inputClass} value={formData.warrantyExpiryDate} onChange={(e) => setFormData({ ...formData, warrantyExpiryDate: e.target.value })} /></div>
+            <div><label className={labelClass}>Preventive maintenance <span className="text-red-500">*</span></label><select required className={inputClass} value={preventiveMaintenance.frequency} onChange={(e) => setPreventiveMaintenance({ ...preventiveMaintenance, frequency: e.target.value })}><option value="">Select frequency</option><option value="Weekly">Weekly</option><option value="Monthly">Monthly</option><option value="Quarterly">Quarterly</option><option value="Semi-Annually">Every 6 months</option><option value="Yearly">Yearly</option><option value="Custom">Custom interval</option></select></div>
+            {preventiveMaintenance.frequency === "Custom" && <div><label className={labelClass}>Repeat every (days) <span className="text-red-500">*</span></label><input type="number" min="1" required className={inputClass} value={preventiveMaintenance.customIntervalDays} onChange={(e) => setPreventiveMaintenance({ ...preventiveMaintenance, customIntervalDays: e.target.value })} /></div>}
+          </div>
+          <div><label className={labelClass}>Notes</label><textarea rows={3} className={inputClass} value={formData.notes} onChange={(e) => setFormData({ ...formData, notes: e.target.value })} /></div>
+          <div className="flex justify-end gap-3 border-t border-gray-200 pt-4">
+            <button type="button" onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-2.5 font-medium text-gray-700 hover:bg-gray-50">Cancel</button>
+            <button type="submit" disabled={submitting} className="rounded-lg bg-blue-600 px-5 py-2.5 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{submitting ? "Saving…" : "Save and create asset ID"}</button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 };
@@ -273,17 +450,24 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
     location: { building: "", floor: "", room: "", specificLocation: "" },
     purchaseDate: "",
     purchaseCost: "",
-    warrantyProvider: "",
+    vendor: "",
     warrantyExpiryDate: "",
     department: "",
     notes: "",
   });
+  const [vendors, setVendors] = useState([]);
   const [attachments, setAttachments] = useState([]);
   const [preventiveMaintenance, setPreventiveMaintenance] = useState({
     frequency: "",
     customIntervalDays: 30,
   });
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    apiService.get("/api/vendors?status=Active&limit=500")
+      .then((response) => setVendors(response?.data?.vendors || []))
+      .catch((error) => console.error("Error loading vendors for asset registration:", error));
+  }, []);
 
   const handleAttachmentChange = (event) => {
     const files = Array.from(event.target.files || []);
@@ -502,12 +686,17 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Warranty Provider</label>
-              <input
-                type="text"
-                value={formData.warrantyProvider}
-                onChange={(e) => setFormData({ ...formData, warrantyProvider: e.target.value })}
+              <select
+                value={formData.vendor}
+                onChange={(e) => setFormData({ ...formData, vendor: e.target.value })}
                 className="block w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
+              >
+                <option value="">Select vendor (optional)</option>
+                {vendors.map((vendor) => (
+                  <option key={vendor._id} value={vendor._id}>{vendor.companyName} · {vendor.vendorId}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-gray-500">Linked to the vendor profile and saved as the warranty provider.</p>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Warranty Expiry</label>
@@ -731,10 +920,27 @@ const AssetDetailModal = ({ asset, onClose, onUpdate }) => {
                 <p className="text-gray-900">{updatedAsset.serialNumber}</p>
               </div>
             )}
+            {(updatedAsset.vendor || updatedAsset.warrantyProvider) && (
+              <div>
+                <label className="block text-sm font-medium text-gray-600 mb-1">Vendor / Warranty Provider</label>
+                <p className="text-gray-900">{updatedAsset.vendor?.companyName || updatedAsset.warrantyProvider}</p>
+                {updatedAsset.vendor?.vendorId && <p className="mt-0.5 text-xs text-gray-500">Vendor ID {updatedAsset.vendor.vendorId}</p>}
+              </div>
+            )}
             {updatedAsset.warrantyExpiryDate && (
               <div>
                 <label className="block text-sm font-medium text-gray-600 mb-1">Warranty Expiry</label>
                 <p className="text-gray-900">{new Date(updatedAsset.warrantyExpiryDate).toLocaleDateString()}</p>
+              </div>
+            )}
+            {(updatedAsset.linkedPurchaseOrder || updatedAsset.linkedMaterialRequest || updatedAsset.linkedPOReceipt) && (
+              <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 md:col-span-2">
+                <label className="block text-sm font-semibold text-blue-900 mb-2">Procurement trail</label>
+                <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-blue-800">
+                  {updatedAsset.linkedMaterialRequest && <span><i className="fa-solid fa-file-lines mr-1.5"></i>Request {updatedAsset.linkedMaterialRequest.requestId}</span>}
+                  {updatedAsset.linkedPurchaseOrder && <span><i className="fa-solid fa-cart-shopping mr-1.5"></i>PO {updatedAsset.linkedPurchaseOrder.poNumber}</span>}
+                  {updatedAsset.linkedPOReceipt && <span><i className="fa-solid fa-box-open mr-1.5"></i>Receipt {updatedAsset.linkedPOReceipt.receiptNumber}</span>}
+                </div>
               </div>
             )}
           </div>

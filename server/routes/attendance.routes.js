@@ -55,6 +55,39 @@ function respondError(res, error) {
   return res.status(error.status || 500).json({ message: error.status ? error.message : 'Attendance operation failed.' });
 }
 
+const normalizeWorkRequestType = (type) => ({
+  'work-from-home': 'remote',
+  'half-day': 'hybrid',
+}[type] || type);
+
+const isHybridRequest = (type) => ['hybrid', 'half-day'].includes(type);
+
+async function employeesVisibleTo(user, employee) {
+  const activeFilter = { status: { $in: ['Active', 'On Leave'] } };
+  if (user.role === 'Admin') return Employee.find(activeFilter).lean();
+  if (!employee) return [];
+
+  const reports = await Employee.find({
+    ...activeFilter,
+    managerId: String(employee._id),
+  }).lean();
+
+  if (reports.length > 0) {
+    return [employee.toObject ? employee.toObject() : employee, ...reports.filter(
+      (item) => String(item._id) !== String(employee._id),
+    )];
+  }
+
+  if (employee.department) {
+    return Employee.find({
+      ...activeFilter,
+      department: employee.department,
+    }).lean();
+  }
+
+  return [employee.toObject ? employee.toObject() : employee];
+}
+
 router.get('/', async (req, res) => {
   try {
     const currentSchedule = await schedule();
@@ -94,9 +127,11 @@ router.get('/', async (req, res) => {
       response.week = [];
     }
 
-    if (req.user.role === 'Admin') {
+    if (employee || req.user.role === 'Admin') {
+      const visibleEmployees = await employeesVisibleTo(req.user, employee);
+      const visibleEmployeeIds = visibleEmployees.map(item => item._id);
       const [employees, checkins, leaves, workRequests] = await Promise.all([
-        Employee.find({ status: { $in: ['Active', 'On Leave'] } }).lean(),
+        Promise.resolve(visibleEmployees),
         CheckIn.find({ date: today.date }).lean(),
         LeaveRequest.find({ status: 'approved', fromDate: { $lte: new Date(`${today.date}T23:59:59.999Z`) }, toDate: { $gte: new Date(`${today.date}T00:00:00.000Z`) } }).lean(),
         WorkRequest.find({ status: 'approved', date: today.date }).lean(),
@@ -111,16 +146,81 @@ router.get('/', async (req, res) => {
         requests[item.type] = item;
         workByEmployee.set(key, requests);
       });
-      response.team = employees.filter(item => !item.startDate || item.startDate.toISOString().slice(0, 10) <= today.date).map(item => {
+      response.team = employees.filter(item => visibleEmployeeIds.some(id => String(id) === String(item._id)))
+        .filter(item => !item.startDate || item.startDate.toISOString().slice(0, 10) <= today.date).map(item => {
         const checkin = byEmployee.get(String(item._id));
         const requests = workByEmployee.get(String(item._id)) || {};
         const onLeave = leaveEmployees.has(String(item._id));
         const unverified = item.status === 'On Leave' || (item.employeeId && unverifiedLeaveIds.has(item.employeeId));
-        const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: currentSchedule, halfDay: requests['half-day'] });
-        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, workFromHome: Boolean(requests['work-from-home']), halfDay: requests['half-day'] ? { startTime: requests['half-day'].startTime, endTime: requests['half-day'].endTime, timezone: requests['half-day'].timezone } : null };
+        const hybridRequest = requests.hybrid || requests['half-day'];
+        const effectiveArrangement = requests.remote || requests['work-from-home']
+          ? 'Remote'
+          : hybridRequest
+            ? 'Hybrid'
+            : requests['on-site']
+              ? 'On-site'
+              : (item.workArrangement === 'Onsite' ? 'On-site' : item.workArrangement);
+        const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: currentSchedule, halfDay: hybridRequest });
+        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, department: item.department, workArrangement: effectiveArrangement || null, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, workFromHome: Boolean(requests.remote || requests['work-from-home']), halfDay: hybridRequest ? { startTime: hybridRequest.startTime, endTime: hybridRequest.endTime, timezone: hybridRequest.timezone } : null };
       });
     }
     res.json(response);
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+router.get('/export', async (req, res) => {
+  try {
+    const currentSchedule = await schedule();
+    const employee = await employeeFor(req.user, null, true).catch((error) => {
+      if (req.user.role === 'Admin' && [403, 409].includes(error.status)) return null;
+      throw error;
+    });
+    const visibleEmployees = await employeesVisibleTo(req.user, employee);
+    const visibleEmployeeIds = visibleEmployees.map((item) => item._id);
+    const startDate = typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
+      ? req.query.startDate : null;
+    const endDate = typeof req.query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate)
+      ? req.query.endDate : null;
+    const dateQuery = {};
+    if (startDate) dateQuery.$gte = startDate;
+    if (endDate) dateQuery.$lte = endDate;
+    const records = await CheckIn.find({
+      employee: { $in: visibleEmployeeIds },
+      ...(Object.keys(dateQuery).length ? { date: dateQuery } : {}),
+    }).sort({ date: -1, checkInTime: -1 }).lean();
+    const employeesById = new Map(visibleEmployees.map((item) => [String(item._id), item]));
+    const rows = records.map((record) => {
+      const item = employeesById.get(String(record.employee)) || {};
+      return {
+        date: record.date,
+        employee: `${item.firstName || ''} ${item.lastName || ''}`.trim(),
+        employeeId: item.employeeId || '',
+        department: item.department || '',
+        workArrangement: item.workArrangement || '',
+        status: record.status,
+        checkInTime: record.checkInTime || '',
+        checkOutTime: record.checkOutTime || '',
+        durationMinutes: record.checkInTime && record.checkOutTime
+          ? Math.round((new Date(record.checkOutTime) - new Date(record.checkInTime)) / 60000)
+          : '',
+      };
+    });
+
+    if (String(req.query.format || 'csv').toLowerCase() === 'json') {
+      return res.json({ success: true, generatedAt: new Date().toISOString(), timezone: currentSchedule.timezone, rows });
+    }
+
+    const headers = ['Date', 'Employee', 'Employee ID', 'Department', 'Work arrangement', 'Status', 'Check-in', 'Check-out', 'Duration (minutes)'];
+    const fields = ['date', 'employee', 'employeeId', 'department', 'workArrangement', 'status', 'checkInTime', 'checkOutTime', 'durationMinutes'];
+    const escapeCsv = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const csv = [headers, ...rows.map((row) => fields.map((field) => row[field]))]
+      .map((row) => row.map(escapeCsv).join(','))
+      .join('\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="attendance-${new Date().toISOString().slice(0, 10)}.csv"`);
+    return res.send(`\uFEFF${csv}`);
   } catch (error) {
     respondError(res, error);
   }
@@ -135,7 +235,14 @@ router.get('/work-requests', async (req, res) => {
       WorkRequest.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(100).lean(),
       WorkRequest.find({ employee: { $in: reports.map(item => item._id) }, status: 'pending' }).sort({ createdAt: 1 }).limit(100).lean(),
     ]);
-    res.json({ own, pending, date: localTime(new Date(), currentSchedule.timezone).date, timezone: currentSchedule.timezone, canRequest: employee.status === 'Active' });
+    res.json({
+      own,
+      pending,
+      date: localTime(new Date(), currentSchedule.timezone).date,
+      timezone: currentSchedule.timezone,
+      canRequest: employee.status === 'Active',
+      workArrangement: employee.workArrangement === 'Onsite' ? 'On-site' : (employee.workArrangement || null),
+    });
   } catch (error) {
     respondError(res, error);
   }
@@ -144,13 +251,14 @@ router.get('/work-requests', async (req, res) => {
 router.post('/work-requests', async (req, res) => {
   try {
     const { type, date, startTime, endTime, reason, description } = req.body || {};
+    const requestType = normalizeWorkRequestType(type);
     const validDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
       Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
-    if (!validDate || !['work-from-home', 'half-day'].includes(type)) {
-      return res.status(400).json({ message: 'Select a valid request type and date.' });
+    if (!validDate || !['remote', 'hybrid', 'on-site'].includes(requestType)) {
+      return res.status(400).json({ message: 'Select Remote, Hybrid, or On-site and a valid date.' });
     }
     const currentSchedule = await schedule();
-    if (type === 'half-day') {
+    if (isHybridRequest(requestType)) {
       const validTime = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
       if (!validTime(startTime) || !validTime(endTime) || startTime >= endTime ||
           validateSchedule({ ...currentSchedule, startTime })) {
@@ -162,6 +270,10 @@ router.post('/work-requests', async (req, res) => {
       }
     }
     const employee = await employeeFor(req.user, null, true);
+    const profileArrangement = employee.workArrangement === 'Onsite' ? 'On-site' : employee.workArrangement;
+    if (requestType === 'remote' && profileArrangement === 'Remote') {
+      return res.status(409).json({ message: 'Your profile is already set to Remote. Request On-site or Hybrid instead.' });
+    }
     if (!mongoose.isValidObjectId(employee.managerId) || String(employee._id) === employee.managerId) {
       return res.status(409).json({ message: 'A different manager must be assigned to your employee profile before submitting a request.' });
     }
@@ -176,8 +288,8 @@ router.post('/work-requests', async (req, res) => {
     }
     const request = await WorkRequest.create({
       employee: employee._id, user: req.user._id, employeeName: `${employee.firstName} ${employee.lastName}`,
-      type, date, timezone: currentSchedule.timezone, graceMinutes: currentSchedule.graceMinutes,
-      ...(type === 'half-day' && { startTime, endTime, reason: reason.trim(), description: description.trim() }),
+      type: requestType, date, timezone: currentSchedule.timezone, graceMinutes: currentSchedule.graceMinutes,
+      ...(isHybridRequest(requestType) && { startTime, endTime, reason: reason.trim(), description: description.trim() }),
     });
     res.status(201).json({ request });
   } catch (error) {
@@ -228,7 +340,7 @@ router.post('/work-requests/:id/review', async (req, res) => {
         throw error;
       }
       let attendanceChange = null;
-      if (decision === 'approved' && request.type === 'half-day') {
+      if (decision === 'approved' && isHybridRequest(request.type)) {
         const record = await CheckIn.findOne({ employee: request.employee, date: request.date }).session(session);
         if (record) {
           const previousStatus = record.status;
@@ -343,7 +455,7 @@ router.post('/regularizations/:id/review', requireRole('Admin'), async (req, res
         record.timezone = currentSchedule.timezone;
         record.checkInTime = request.checkInTime;
         record.checkOutTime = request.checkOutTime;
-        const halfDay = await WorkRequest.findOne({ employee: request.employee, date: request.date, type: 'half-day', status: 'approved' }).session(session).lean();
+        const halfDay = await WorkRequest.findOne({ employee: request.employee, date: request.date, type: { $in: ['hybrid', 'half-day'] }, status: 'approved' }).session(session).lean();
         record.status = isLate(request.checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present';
         record.open = false;
         await record.save({ session });
@@ -397,7 +509,7 @@ router.post('/', async (req, res) => {
       const currentSchedule = await schedule();
       const checkInTime = clientTime || now;
       const date = localTime(checkInTime, currentSchedule.timezone).date;
-      const halfDay = await WorkRequest.findOne({ employee: employee._id, date, type: 'half-day', status: 'approved' }).session(session).lean();
+      const halfDay = await WorkRequest.findOne({ employee: employee._id, date, type: { $in: ['hybrid', 'half-day'] }, status: 'approved' }).session(session).lean();
       const result = await CheckIn.create([{
         employee: employee._id, user: req.user._id, date, timezone: currentSchedule.timezone,
         status: isLate(checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present', checkInTime,

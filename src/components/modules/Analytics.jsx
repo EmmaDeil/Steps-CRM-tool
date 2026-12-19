@@ -71,6 +71,12 @@ const Analytics = () => {
       label: "Material Requests",
       icon: "fa-boxes-stacked",
     },
+    { value: "HR", label: "Human Resources", icon: "fa-users" },
+    { value: "Inventory", label: "Inventory", icon: "fa-warehouse" },
+    { value: "Assets", label: "Equipment & Assets", icon: "fa-toolbox" },
+    { value: "Maintenance", label: "Maintenance", icon: "fa-wrench" },
+    { value: "Vendors", label: "Vendors", icon: "fa-truck-field" },
+    { value: "Sales", label: "Sales & Deals", icon: "fa-chart-line" },
   ];
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [selectedReport, setSelectedReport] = useState(null);
@@ -548,19 +554,50 @@ const Analytics = () => {
 
   const handleExport = (format) => {
     setShowExportMenu(false);
-    const exportData =
-      filteredReports.length > 0
-        ? filteredReports.map((r) => ({
-            Name: r.name,
-            Module: r.module || "",
-            Type: r.reportType || "",
-            Status: r.status || "",
-            Department: r.department || "",
-            DateGenerated: r.createdAt
-              ? new Date(r.createdAt).toLocaleDateString()
-              : "",
-          }))
-        : [{ Info: "No reports to export" }];
+    const reportRows = filteredReports.map((r) => ({
+      RecordType: "Generated Report",
+      Name: r.name,
+      Module: r.module || "",
+      Type: r.reportType || "",
+      Status: r.status || "",
+      Department: r.department || "",
+      DateGenerated: r.createdAt
+        ? new Date(r.createdAt).toLocaleDateString()
+        : "",
+    }));
+
+    // Export the live dashboard when no saved reports match the current filter.
+    // This makes Export useful on a newly installed system as well as for saved reports.
+    const liveRows = [
+      ...Object.entries(datasets.stats || {}).map(([Metric, Value]) => ({
+        RecordType: "Live Analytics",
+        Name: Metric,
+        Module: "Overview",
+        Type: "Metric",
+        Status: "Live",
+        Department: "",
+        DateGenerated: new Date().toLocaleDateString(),
+        Value: Value ?? "",
+      })),
+      ...(datasets.customData || []).map((item) => ({
+        RecordType: "Live Analytics",
+        Name: item.name || "Module",
+        Module: item.name || "",
+        Type: "Module Summary",
+        Status: "Live",
+        Department: "",
+        DateGenerated: new Date().toLocaleDateString(),
+        Total: item.total ?? 0,
+        Active: item.active ?? 0,
+        Issues: item.issues ?? 0,
+      })),
+    ];
+    const exportData = reportRows.length > 0 ? reportRows : liveRows;
+
+    if (exportData.length === 0) {
+      toast.error("There is no analytics data to export yet");
+      return;
+    }
 
     const filename = `analytics-export-${new Date().toISOString().slice(0, 10)}`;
 
@@ -574,12 +611,14 @@ const Analytics = () => {
             .join(","),
         ),
       ];
-      const blob = new Blob([csvRows.join("\n")], { type: "text/csv" });
+      const blob = new Blob(["\ufeff", csvRows.join("\n")], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
       a.download = `${filename}.csv`;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       URL.revokeObjectURL(url);
       toast.success("Exported as CSV");
     } else if (format === "json") {
@@ -590,11 +629,19 @@ const Analytics = () => {
       const a = document.createElement("a");
       a.href = url;
       a.download = `${filename}.json`;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       URL.revokeObjectURL(url);
       toast.success("Exported as JSON");
     } else if (format === "pdf") {
       // Print-based PDF export
+      const escapeHtml = (value) => String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
       const printContent = `
         <html><head><title>${filename}</title>
         <style>
@@ -606,22 +653,26 @@ const Analytics = () => {
           th { background: #f5f5f5; font-weight: 600; }
         </style></head><body>
         <h1>Analytics & Reporting Export</h1>
-        <p>Report Type: ${reportType} | Department: ${department} | Exported: ${new Date().toLocaleDateString()}</p>
+        <p>Report Type: ${escapeHtml(reportType)} | Department: ${escapeHtml(department)} | Exported: ${escapeHtml(new Date().toLocaleDateString())}</p>
         <table>
           <thead><tr>${Object.keys(exportData[0])
-            .map((h) => `<th>${h}</th>`)
+            .map((h) => `<th>${escapeHtml(h)}</th>`)
             .join("")}</tr></thead>
           <tbody>${exportData
             .map(
               (row) =>
                 `<tr>${Object.values(row)
-                  .map((v) => `<td>${v}</td>`)
+                  .map((v) => `<td>${escapeHtml(v)}</td>`)
                   .join("")}</tr>`,
             )
             .join("")}</tbody>
         </table>
         </body></html>`;
       const win = window.open("", "_blank");
+      if (!win) {
+        toast.error("Allow pop-ups to export as PDF");
+        return;
+      }
       win.document.write(printContent);
       win.document.close();
       win.print();

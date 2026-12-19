@@ -1496,10 +1496,9 @@ const HRM = () => {
                       {analytics.turnoverRates.map((v, idx) => (
                         <div
                           key={idx}
-                          className={`w-1/${analytics.turnoverRates.length
-                            } bg-blue-${100 + idx * 100
-                            } dark:bg-blue-900/40 rounded-t relative group`}
+                          className="bg-blue-500 dark:bg-blue-400/70 rounded-t relative group min-h-[2px]"
                           style={{
+                            width: `${100 / Math.max(1, analytics.turnoverRates.length)}%`,
                             height: `${Math.max(10, Math.min(100, v * 20))}%`,
                           }}
                         >

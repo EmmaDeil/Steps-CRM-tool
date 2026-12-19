@@ -19,6 +19,11 @@ const purchaseOrderSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    vendorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Vendor',
+      default: null,
+    },
     billTo: {
       type: String,
       default: '',

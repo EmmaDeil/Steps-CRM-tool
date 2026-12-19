@@ -1468,11 +1468,12 @@ async function start() {
       });
 
       // 2. Approvals Aggregation (Leave, Travel, Purchase Orders)
-      let leaves = [], travels = [], purchases = [];
+      let leaves = [], travels = [], purchases = [], salesOrders = [];
       try {
         leaves = await LeaveRequestModel.find().lean();
         travels = await TravelRequestModel.find().lean();
         purchases = await PurchaseOrderModel.find().lean();
+        salesOrders = await require('./models/SalesOrder').find().lean();
       } catch (e) { }
 
       const allRequests = [...leaves, ...travels, ...purchases];
@@ -1516,9 +1517,15 @@ async function start() {
           const monthName = date.toLocaleString('en-US', { month: 'short' });
           const key = `${date.getFullYear()}-${date.getMonth()}`;
           if (!byMonth[key]) byMonth[key] = { name: monthName, revenue: 0, expenses: 0 };
-          const amount = Number(po.totalAmount || po.amount || 0);
+          const amount = Number(po.totalAmountNgn || po.totalAmount || po.amount || 0);
           byMonth[key].expenses += amount;
-          byMonth[key].revenue += Math.floor(amount * 1.35);
+        });
+        salesOrders.forEach((order) => {
+          const date = new Date(order.createdAt || order.orderDate || Date.now());
+          const monthName = date.toLocaleString('en-US', { month: 'short' });
+          const key = `${date.getFullYear()}-${date.getMonth()}`;
+          if (!byMonth[key]) byMonth[key] = { name: monthName, revenue: 0, expenses: 0 };
+          byMonth[key].revenue += Number(order.totalAmount || order.total || 0);
         });
         // Sort by date key and take up to 12 months
         Object.keys(byMonth).sort().slice(-12).forEach(key => {
@@ -1692,6 +1699,132 @@ async function start() {
         }
       } catch (e) { }
 
+      // Cross-module operational summaries. These are intentionally derived
+      // from the source collections so Analytics and generated reports share
+      // the same live numbers as each module.
+      const addModuleSummary = (name, summary) => {
+        customData.push({ name, total: summary.total, active: summary.active, issues: summary.issues });
+        moduleDetails[name] = {
+          stats: summary.stats,
+          rate: summary.total > 0 ? `${((summary.active / summary.total) * 100).toFixed(1)}%` : '0%',
+          rateLabel: summary.rateLabel || 'Completion Rate',
+        };
+      };
+
+      try {
+        const [hrTotal, hrActive, hrOnLeave, hrExited] = await Promise.all([
+          EmployeeModel.countDocuments(),
+          EmployeeModel.countDocuments({ status: 'Active' }),
+          EmployeeModel.countDocuments({ status: 'On Leave' }),
+          EmployeeModel.countDocuments({ status: { $in: ['Inactive', 'Terminated'] } }),
+        ]);
+        addModuleSummary('HR', {
+          total: hrTotal,
+          active: hrActive,
+          issues: hrExited,
+          rateLabel: 'Active Workforce Rate',
+          stats: [
+            { label: 'Employees', value: hrTotal, icon: 'fa-users', color: 'blue' },
+            { label: 'Active', value: hrActive, icon: 'fa-user-check', color: 'green' },
+            { label: 'On Leave', value: hrOnLeave, icon: 'fa-calendar-minus', color: 'orange' },
+            { label: 'Exited', value: hrExited, icon: 'fa-user-minus', color: 'red' },
+          ],
+        });
+      } catch (e) { console.error('HR analytics summary failed:', e.message); }
+
+      try {
+        const [inventoryTotal, inventoryStock] = await Promise.all([
+          InventoryItemModel.countDocuments(),
+          InventoryItemModel.aggregate([{ $group: { _id: null, stock: { $sum: { $ifNull: ['$currentStock', 0] } } } }]),
+        ]);
+        const lowStock = await InventoryItemModel.countDocuments({ currentStock: { $lte: 0 } });
+        addModuleSummary('Inventory', {
+          total: inventoryTotal,
+          active: Math.max(0, inventoryTotal - lowStock),
+          issues: lowStock,
+          rateLabel: 'Stock Availability',
+          stats: [
+            { label: 'Items', value: inventoryTotal, icon: 'fa-boxes-stacked', color: 'blue' },
+            { label: 'Units in Stock', value: inventoryStock[0]?.stock || 0, icon: 'fa-cubes', color: 'green' },
+            { label: 'Out of Stock', value: lowStock, icon: 'fa-triangle-exclamation', color: 'red' },
+          ],
+        });
+      } catch (e) { console.error('Inventory analytics summary failed:', e.message); }
+
+      try {
+        const [assetTotal, assetOperational, assetIssues] = await Promise.all([
+          AssetModel.countDocuments({ isActive: true }),
+          AssetModel.countDocuments({ isActive: true, status: 'Operational' }),
+          AssetModel.countDocuments({ isActive: true, status: { $in: ['Under Maintenance', 'Out of Service'] } }),
+        ]);
+        addModuleSummary('Assets', {
+          total: assetTotal,
+          active: assetOperational,
+          issues: assetIssues,
+          rateLabel: 'Operational Rate',
+          stats: [
+            { label: 'Registered Assets', value: assetTotal, icon: 'fa-toolbox', color: 'blue' },
+            { label: 'Operational', value: assetOperational, icon: 'fa-circle-check', color: 'green' },
+            { label: 'Attention Needed', value: assetIssues, icon: 'fa-screwdriver-wrench', color: 'orange' },
+          ],
+        });
+      } catch (e) { console.error('Asset analytics summary failed:', e.message); }
+
+      try {
+        const [maintenanceTotal, maintenanceOpen, maintenanceCompleted] = await Promise.all([
+          MaintenanceTicketModel.countDocuments(),
+          MaintenanceTicketModel.countDocuments({ status: { $nin: ['Completed', 'Closed', 'Cancelled'] } }),
+          MaintenanceTicketModel.countDocuments({ status: { $in: ['Completed', 'Closed'] } }),
+        ]);
+        addModuleSummary('Maintenance', {
+          total: maintenanceTotal,
+          active: maintenanceCompleted,
+          issues: maintenanceOpen,
+          rateLabel: 'Completion Rate',
+          stats: [
+            { label: 'Tickets', value: maintenanceTotal, icon: 'fa-wrench', color: 'blue' },
+            { label: 'Completed', value: maintenanceCompleted, icon: 'fa-circle-check', color: 'green' },
+            { label: 'Open', value: maintenanceOpen, icon: 'fa-hourglass-half', color: 'orange' },
+          ],
+        });
+      } catch (e) { console.error('Maintenance analytics summary failed:', e.message); }
+
+      try {
+        const vendorTotal = await VendorModel.countDocuments();
+        const vendorActive = await VendorModel.countDocuments({ status: { $in: ['Active', 'active'] } });
+        addModuleSummary('Vendors', {
+          total: vendorTotal,
+          active: vendorActive,
+          issues: Math.max(0, vendorTotal - vendorActive),
+          rateLabel: 'Active Vendor Rate',
+          stats: [
+            { label: 'Vendors', value: vendorTotal, icon: 'fa-truck-field', color: 'blue' },
+            { label: 'Active', value: vendorActive, icon: 'fa-circle-check', color: 'green' },
+            { label: 'Inactive', value: Math.max(0, vendorTotal - vendorActive), icon: 'fa-circle-pause', color: 'orange' },
+          ],
+        });
+      } catch (e) { console.error('Vendor analytics summary failed:', e.message); }
+
+      try {
+        const SalesOrderModel = require('./models/SalesOrder');
+        const [salesTotal, salesCompleted, salesValue] = await Promise.all([
+          SalesOrderModel.countDocuments(),
+          SalesOrderModel.countDocuments({ status: { $in: ['fulfilled', 'completed', 'delivered'] } }),
+          SalesOrderModel.aggregate([{ $group: { _id: null, value: { $sum: { $ifNull: ['$totalAmount', 0] } } } }]),
+        ]);
+        addModuleSummary('Sales', {
+          total: salesTotal,
+          active: salesCompleted,
+          issues: Math.max(0, salesTotal - salesCompleted),
+          rateLabel: 'Fulfillment Rate',
+          stats: [
+            { label: 'Orders', value: salesTotal, icon: 'fa-cart-shopping', color: 'blue' },
+            { label: 'Fulfilled', value: salesCompleted, icon: 'fa-circle-check', color: 'green' },
+            { label: 'Order Value', value: Number(salesValue[0]?.value || 0).toLocaleString(), icon: 'fa-money-bill-wave', color: 'green' },
+          ],
+        });
+      } catch (e) { console.error('Sales analytics summary failed:', e.message); }
+
       // Calculate Stats from real data
       const avgAttendance = totalAttendanceRecords > 0 ? ((presentCount / totalAttendanceRecords) * 100).toFixed(1) + '%' : '0%';
 
@@ -1707,7 +1840,7 @@ async function start() {
       purchases.forEach(po => {
         totalExpenses += Number(po.totalAmount || po.amount || 0);
       });
-      const totalRevenue = Math.floor(totalExpenses * 1.35);
+      const totalRevenue = salesOrders.reduce((sum, order) => sum + Number(order.totalAmount || order.total || 0), 0);
       const netProfit = totalRevenue - totalExpenses;
       const avgTransaction = allRequests.length > 0 ? Math.floor(totalExpenses / allRequests.length) : 0;
 
@@ -2036,6 +2169,74 @@ async function start() {
           summary: orders.length > 0
             ? `${orders.length} sales orders totaling $${totalRevenue.toLocaleString()}, ${fulfilled} fulfilled.`
             : 'No sales records found for the selected period.'
+        };
+      } else if (reportType === 'Procurement Performance Report') {
+        const query = hasDateFilter ? { createdAt: dateFilter } : {};
+        const [requests, orders] = await Promise.all([
+          MaterialRequestModel.find(query).lean(),
+          PurchaseOrderModel.find(query).lean(),
+        ]);
+        const approvedRequests = requests.filter((item) => item.status === 'approved' || item.status === 'fulfilled').length;
+        const paidOrders = orders.filter((item) => item.status === 'paid' || item.status === 'received' || item.status === 'closed').length;
+        const spend = orders.reduce((sum, item) => sum + Number(item.totalAmountNgn || item.totalAmount || 0), 0);
+        reportData = {
+          materialRequests: requests.length,
+          approvedRequests,
+          purchaseOrders: orders.length,
+          paidOrReceivedOrders: paidOrders,
+          totalSpend: spend,
+          summary: `${requests.length} material requests and ${orders.length} purchase orders processed, with ${spend.toLocaleString()} in committed spend.`,
+        };
+      } else if (reportType === 'Inventory Health Report') {
+        const items = await InventoryItemModel.find().lean();
+        const outOfStock = items.filter((item) => Number(item.currentStock || 0) <= 0).length;
+        const totalUnits = items.reduce((sum, item) => sum + Number(item.currentStock || 0), 0);
+        reportData = {
+          itemCount: items.length,
+          totalUnits,
+          availableItems: items.length - outOfStock,
+          outOfStock,
+          stockAvailabilityRate: items.length ? `${(((items.length - outOfStock) / items.length) * 100).toFixed(1)}%` : '0%',
+          summary: `${items.length} inventory items holding ${totalUnits.toLocaleString()} units; ${outOfStock} items are out of stock.`,
+        };
+      } else if (reportType === 'Vendor Performance Report') {
+        const vendors = await VendorModel.find().lean();
+        const active = vendors.filter((vendor) => ['Active', 'active'].includes(vendor.status)).length;
+        reportData = {
+          totalVendors: vendors.length,
+          activeVendors: active,
+          inactiveVendors: vendors.length - active,
+          activeVendorRate: vendors.length ? `${((active / vendors.length) * 100).toFixed(1)}%` : '0%',
+          summary: `${active} of ${vendors.length} vendors are active and available for procurement.`,
+        };
+      } else if (reportType === 'Workforce Insights Report') {
+        const employees = await EmployeeModel.find().lean();
+        const active = employees.filter((employee) => employee.status === 'Active').length;
+        const exited = employees.filter((employee) => ['Inactive', 'Terminated'].includes(employee.status)).length;
+        const byDepartment = employees.reduce((result, employee) => {
+          const key = employee.department || 'Unassigned';
+          result[key] = (result[key] || 0) + 1;
+          return result;
+        }, {});
+        reportData = {
+          totalEmployees: employees.length,
+          activeEmployees: active,
+          onLeave: employees.filter((employee) => employee.status === 'On Leave').length,
+          exited,
+          turnoverRate: employees.length ? `${((exited / employees.length) * 100).toFixed(1)}%` : '0%',
+          departmentHeadcount: byDepartment,
+          summary: `${active} active employees across ${Object.keys(byDepartment).length} departments; ${exited} exits recorded.`,
+        };
+      } else if (reportType === 'Security Incident Report') {
+        const IncidentReportModel = require('./models/IncidentReport');
+        const incidents = await IncidentReportModel.find(hasDateFilter ? { createdAt: dateFilter } : {}).lean();
+        const closed = incidents.filter((incident) => ['closed', 'resolved', 'completed'].includes(String(incident.status || '').toLowerCase())).length;
+        reportData = {
+          totalIncidents: incidents.length,
+          resolvedIncidents: closed,
+          openIncidents: incidents.length - closed,
+          resolutionRate: incidents.length ? `${((closed / incidents.length) * 100).toFixed(1)}%` : '0%',
+          summary: `${incidents.length} incidents recorded; ${closed} resolved.`,
         };
       } else {
         reportData = { summary: 'Custom report generated. No specific data aggregation configured.' };
@@ -5686,6 +5887,10 @@ async function start() {
       const updateData = {};
       if (updates.department !== undefined) updateData.department = updates.department;
       if (updates.status !== undefined) updateData.status = updates.status;
+      if (updates.status !== undefined) {
+        updateData.statusChangedAt = new Date();
+        updateData.exitDate = ['Inactive', 'Terminated'].includes(updates.status) ? new Date() : null;
+      }
       if (updates.jobTitle !== undefined) updateData.jobTitle = updates.jobTitle;
 
       // Update multiple employees
@@ -5969,6 +6174,8 @@ async function start() {
       }
       if (status !== undefined && status !== oldEmployee.status) {
         updateData.status = status;
+        updateData.statusChangedAt = new Date();
+        updateData.exitDate = ['Inactive', 'Terminated'].includes(status) ? new Date() : null;
         changes.push({ field: 'status', oldValue: oldEmployee.status, newValue: status });
       }
       if (salary !== undefined && parseFloat(salary) !== oldEmployee.salary) {
@@ -6261,6 +6468,7 @@ async function start() {
         newHires,
         hiresRows,
         exitsRows,
+        employeeLifecycleRows,
       ] = await Promise.all([
         EmployeeModel.countDocuments(),
         EmployeeModel.countDocuments({ status: 'Active' }),
@@ -6287,19 +6495,34 @@ async function start() {
           {
             $match: {
               status: { $in: ['Inactive', 'Terminated'] },
-              updatedAt: { $gte: firstMonthStart, $lte: now },
+              $or: [
+                { exitDate: { $gte: firstMonthStart, $lte: now } },
+                { statusChangedAt: { $gte: firstMonthStart, $lte: now } },
+                {
+                  exitDate: { $exists: false },
+                  statusChangedAt: { $exists: false },
+                  updatedAt: { $gte: firstMonthStart, $lte: now },
+                },
+              ],
             },
           },
           {
             $group: {
               _id: {
-                y: { $year: '$updatedAt' },
-                m: { $month: '$updatedAt' },
+                y: { $year: { $ifNull: ['$exitDate', { $ifNull: ['$statusChangedAt', '$updatedAt'] }] } },
+                m: { $month: { $ifNull: ['$exitDate', { $ifNull: ['$statusChangedAt', '$updatedAt'] }] } },
               },
               count: { $sum: 1 },
             },
           },
         ]),
+        EmployeeModel.find({
+          $or: [
+            { startDate: { $lte: now } },
+            { statusChangedAt: { $gte: firstMonthStart, $lte: now } },
+            { exitDate: { $gte: firstMonthStart, $lte: now } },
+          ],
+        }).select('startDate status statusChangedAt exitDate updatedAt').lean(),
       ]);
 
       const hiresByMonth = {};
@@ -6331,11 +6554,23 @@ async function start() {
         ).padStart(2, '0')}`;
         const monthLabel = monthDate.toLocaleString('en-US', { month: 'short' });
 
+        const monthStart = monthDate;
+        const monthEnd = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0, 23, 59, 59, 999);
+        const headcountAt = (date) => employeeLifecycleRows.filter((employee) => {
+          const joinedAt = employee.startDate ? new Date(employee.startDate) : null;
+          const leftAt = employee.exitDate || (
+            ['Inactive', 'Terminated'].includes(employee.status) && employee.statusChangedAt
+              ? employee.statusChangedAt
+              : null
+          );
+          return (!joinedAt || joinedAt <= date) && (!leftAt || new Date(leftAt) > date);
+        }).length;
+        const openingHeadcount = headcountAt(monthStart);
+        const closingHeadcount = headcountAt(monthEnd);
+        const averageHeadcount = Math.max(1, (openingHeadcount + closingHeadcount) / 2 || activeEmployees || totalEmployees);
         const hiresCount = Number(hiresByMonth[monthKey] || 0);
         const exitsCount = Number(exitsByMonth[monthKey] || 0);
-        const turnoverRate = Number(
-          ((exitsCount / Math.max(1, activeEmployees)) * 100).toFixed(1)
-        );
+        const turnoverRate = Number(((exitsCount / averageHeadcount) * 100).toFixed(1));
 
         months.push(monthLabel);
         turnoverRates.push(turnoverRate);
@@ -6346,7 +6581,7 @@ async function start() {
       res.json({
         turnoverRates,
         months,
-        newHires,
+        newHires: hiresTrend.reduce((sum, count) => sum + count, 0),
         totalEmployees,
         activeEmployees,
         hiresTrend,

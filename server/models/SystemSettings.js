@@ -12,6 +12,7 @@ const systemSettingsSchema = new mongoose.Schema({
       'Internal Transfer',
       'RFQ',
       'Purchase Request',
+      'Asset',
       'Emergency Purchase',
       'Stock Replenishment',
       'Service Request',

@@ -104,6 +104,7 @@ export const apiService = {
   // Module-specific endpoints
   attendance: {
     getAll: () => api.get('/api/attendance'),
+    export: (params) => api.get('/api/attendance/export', { params, responseType: 'blob' }),
     create: (data) => api.post('/api/attendance', data),
     checkOut: (data) => api.post('/api/attendance/checkout', data),
     getRegularizations: () => api.get('/api/attendance/regularizations'),

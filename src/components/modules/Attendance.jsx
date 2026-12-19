@@ -43,6 +43,7 @@ const Attendance = () => {
   const [error, setError] = useState("");
   const [pending, setPending] = useState([]);
   const [legacyError, setLegacyError] = useState("");
+  const [exporting, setExporting] = useState(false);
   const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
@@ -145,6 +146,30 @@ const Attendance = () => {
     }
   };
 
+  const exportAttendance = async () => {
+    setExporting(true);
+    try {
+      const blob = await apiService.attendance.export({
+        format: "csv",
+        startDate: data.date,
+        endDate: data.date,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `attendance-${data.date}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Attendance exported successfully.");
+    } catch (err) {
+      toast.error(err.serverData?.message || "Attendance export failed.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   if (loading) return <ModuleLoader moduleName="Attendance" />;
   if (error) return <div className="p-4"><p role="alert">{error}</p><button onClick={load} className="text-blue-600">Retry</button></div>;
 
@@ -204,8 +229,8 @@ const Attendance = () => {
                       <div className="mt-2 flex flex-wrap gap-1">
                         <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${statusColors[day.status] || "bg-slate-100 text-slate-700"}`}>{statusLabels[day.status] || day.status}{day.inferred ? " (inferred)" : ""}</span>
                         {day.leave && day.status !== "leave" && <span className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">Leave</span>}
-                        {day.workFromHome && <span className="rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">Work from home</span>}
-                        {day.halfDay && <span className="rounded-full bg-violet-50 px-2 py-1 text-xs text-violet-700" title={`${day.halfDay.startTime}–${day.halfDay.endTime} ${day.halfDay.timezone}`}>Half day</span>}
+                        {day.workFromHome && <span className="rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">Remote</span>}
+                        {day.halfDay && <span className="rounded-full bg-violet-50 px-2 py-1 text-xs text-violet-700" title={`${day.halfDay.startTime}–${day.halfDay.endTime} ${day.halfDay.timezone}`}>Hybrid</span>}
                       </div>
                     </td>
                   ))}
@@ -217,8 +242,18 @@ const Attendance = () => {
         {data.team && (
           <div className="bg-white rounded-lg shadow overflow-hidden">
             <div className="p-4">
-              <h3 className="font-semibold text-lg">Today’s team attendance</h3>
-              <p className="text-sm text-gray-600 mt-1">Present: {(counts.present || 0) + (counts.late || 0)} · Late: {counts.late || 0} · Leave: {counts.leave || 0} · Leave unverified: {counts["leave-unverified"] || 0} · Absent: {counts.absent || 0} · Pending: {counts.pending || 0} · Off: {counts.off || 0}</p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold text-lg">Today’s team attendance</h3>
+                  <p className="text-sm text-gray-600 mt-1">Present: {(counts.present || 0) + (counts.late || 0)} · Late: {counts.late || 0} · Leave: {counts.leave || 0} · Leave unverified: {counts["leave-unverified"] || 0} · Absent: {counts.absent || 0} · Pending: {counts.pending || 0} · Off: {counts.off || 0}</p>
+                </div>
+                {String(user?.role || "").toLowerCase() === "admin" && (
+                  <button type="button" onClick={exportAttendance} disabled={exporting} className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+                    <i className="fa-solid fa-file-export" />
+                    {exporting ? "Exporting..." : "Export attendance"}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -232,7 +267,7 @@ const Attendance = () => {
                     <tr key={employee.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3"><span className="font-medium text-slate-900">{employee.name}</span>{employee.employeeId && <span className="block text-xs text-slate-500">{employee.employeeId}</span>}</td>
                       <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusColors[employee.status] || "bg-slate-100 text-slate-700"}`}>{statusLabels[employee.status] || employee.status}</span></td>
-                      <td className="px-4 py-3 text-slate-600">{employee.workFromHome ? "Work from home" : "Not specified"}{employee.halfDay && <span className="block text-xs">Half day: {employee.halfDay.startTime}–{employee.halfDay.endTime} ({employee.halfDay.timezone})</span>}</td>
+                      <td className="px-4 py-3 text-slate-600">{employee.workArrangement || (employee.workFromHome ? "Remote" : "Not specified")}{employee.halfDay && <span className="block text-xs">Hybrid: {employee.halfDay.startTime}–{employee.halfDay.endTime} ({employee.halfDay.timezone})</span>}</td>
                       <td className="px-4 py-3 text-slate-600">{formatTeamTime(employee.checkInTime)}</td>
                       <td className="px-4 py-3 text-slate-600">{formatTeamTime(employee.checkOutTime)}</td>
                     </tr>

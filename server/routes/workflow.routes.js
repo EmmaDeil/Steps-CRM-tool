@@ -28,6 +28,7 @@ const {
   receiveItemsFromPO,
 } = require('../utils/materialRequestWorkflow');
 const { buildApprovalChain: _buildApprovalChain, findMatchingApprovalRule: _findMatchingApprovalRule } = require('../utils/approvalRuleHelper');
+const { syncReceivedAssetsForPurchaseOrder } = require('../utils/procurementAssetSync');
 
 // Helper to emit Socket.IO events safely
 function emitWorkflowEvent(req, eventName, payload) {
@@ -314,6 +315,12 @@ router.post('/pos/:id/record-payment', async (req, res) => {
     }
 
     const result = await recordPaymentForPO(id, amount, paymentType, user, paymentMethod);
+    let assetSync = { queued: 0 };
+    try {
+      assetSync = await syncReceivedAssetsForPurchaseOrder(id);
+    } catch (syncError) {
+      console.error(`Asset registration will need retry for PO ${id}:`, syncError);
+    }
 
     // Log activity
     await AuditLogModel.create({
@@ -329,7 +336,7 @@ router.post('/pos/:id/record-payment', async (req, res) => {
     res.json({
       success: true,
       message: `Payment of ${amount} NGN recorded successfully`,
-      data: result,
+      data: { ...result, assetSync },
     });
   } catch (error) {
     console.error('Error recording payment:', error);
@@ -395,7 +402,32 @@ router.post('/pos/:id/receive-items', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Store location is required' });
     }
 
-    const result = await receiveItemsFromPO(id, receivedItems, storeLocation, user, qualityInspection);
+    const purchaseOrder = await PurchaseOrderModel.findById(id).select('lineItems');
+    if (!purchaseOrder) return res.status(404).json({ success: false, error: 'Purchase Order not found' });
+    const normalizedReceivedItems = receivedItems.map((item) => {
+      const line = purchaseOrder.lineItems.find((entry) =>
+        (item.poLineItemId && String(entry._id) === String(item.poLineItemId)) ||
+        String(entry.itemName).trim().toLowerCase() === String(item.itemName).trim().toLowerCase()
+      );
+      const quantityReceived = Number(item.quantityReceived ?? item.quantity ?? 0);
+      return {
+        ...item,
+        poLineItemId: item.poLineItemId || line?._id?.toString(),
+        quantityOrdered: Number(item.quantityOrdered ?? line?.quantity ?? quantityReceived),
+        quantityReceived,
+        quantityType: item.quantityType || line?.quantityType || 'unit',
+        unitPrice: Number(item.unitPrice ?? line?.amount ?? 0),
+        totalPrice: Number(item.totalPrice ?? quantityReceived * Number(line?.amount ?? 0)),
+      };
+    });
+
+    const result = await receiveItemsFromPO(id, normalizedReceivedItems, storeLocation, user, qualityInspection);
+    let assetSync = { queued: 0 };
+    try {
+      assetSync = await syncReceivedAssetsForPurchaseOrder(id);
+    } catch (syncError) {
+      console.error(`Asset registration will need retry for PO ${id}:`, syncError);
+    }
 
     await AuditLogModel.create({
       action: 'Items Received',
@@ -403,14 +435,16 @@ router.post('/pos/:id/receive-items', async (req, res) => {
         userId: user.userId,
         userName: user.userName,
       },
-      description: `${receivedItems.length} items received into inventory. Receipt: ${result.receipt.receiptNumber}`,
+      description: `${normalizedReceivedItems.length} items received into inventory. Receipt: ${result.receipt.receiptNumber}`,
       status: 'Success',
     });
 
     res.json({
       success: true,
-      message: 'Items received successfully into inventory',
-      data: result,
+      message: assetSync.queued
+        ? `Items received; ${assetSync.queued} asset item(s) are ready for registration in Equipment & Assets`
+        : 'Items received successfully into inventory',
+      data: { ...result, assetSync },
     });
   } catch (error) {
     console.error('Error receiving items:', error);
