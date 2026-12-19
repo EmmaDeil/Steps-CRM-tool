@@ -1,12 +1,270 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const AuditLog = require('../models/AuditLog');
 const Role = require('../models/Role');
+const JobTitle = require('../models/JobTitle');
+const Employee = require('../models/Employee');
+const User = require('../models/User');
+const JobRequisition = require('../models/JobRequisition');
+const Notification = require('../models/Notification');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 
 // All admin routes require authentication and Admin role
 router.use(authMiddleware);
 router.use(requireRole('Admin'));
+
+const writeJobTitleAudit = (req, action, description, metadata = {}, session) => {
+    const auditEntry = {
+        actor: {
+            userId: req.user._id.toString(),
+            userName: req.user.fullName || req.user.email,
+            userEmail: req.user.email,
+            initials: (req.user.fullName || req.user.email).substring(0, 2).toUpperCase(),
+            role: req.user.role,
+        },
+        action: 'Config Update',
+        actionColor: 'purple',
+        ipAddress: req.ip || req.connection?.remoteAddress || '127.0.0.1',
+        userAgent: req.headers['user-agent'],
+        description,
+        status: 'Success',
+        metadata: { entity: 'JobTitle', operation: action, ...metadata },
+    };
+    return session ? AuditLog.create([auditEntry], { session }) : AuditLog.create(auditEntry);
+};
+
+router.get('/job-titles', async (req, res) => {
+    try {
+        const jobTitles = await JobTitle.find().populate('reportsTo', 'title').sort({ title: 1 }).lean();
+        res.json({ jobTitles });
+    } catch (error) {
+        console.error('Error fetching admin job titles:', error);
+        res.status(500).json({ message: 'Failed to load job titles.' });
+    }
+});
+
+const validateReportsTo = async (reportsTo, currentId = null) => {
+    if (!reportsTo) return null;
+    if (!mongoose.isValidObjectId(reportsTo)) throw Object.assign(new Error('Select a valid reporting title.'), { status: 400 });
+    if (currentId && String(reportsTo) === String(currentId)) throw Object.assign(new Error('A job title cannot report to itself.'), { status: 400 });
+    const parent = await JobTitle.findById(reportsTo).select('_id').lean();
+    if (!parent) throw Object.assign(new Error('The selected reporting title was not found.'), { status: 400 });
+
+    const visited = new Set([String(currentId)]);
+    let cursor = parent;
+    while (cursor) {
+        const cursorId = String(cursor._id);
+        if (visited.has(cursorId)) throw Object.assign(new Error('This reporting line would create a circular hierarchy.'), { status: 400 });
+        visited.add(cursorId);
+        const nextId = (await JobTitle.findById(cursor._id).select('reportsTo').lean())?.reportsTo;
+        cursor = nextId ? await JobTitle.findById(nextId).select('_id').lean() : null;
+    }
+    return parent._id;
+};
+
+router.post('/job-titles', async (req, res) => {
+    try {
+        const title = String(req.body?.title || '').trim();
+        if (!title || title.length > 100) return res.status(400).json({ message: 'Enter a job title between 1 and 100 characters.' });
+        const reportsTo = await validateReportsTo(req.body?.reportsTo);
+        const jobTitle = await JobTitle.create({ title, reportsTo });
+        await writeJobTitleAudit(req, 'created', `Job title added: ${title}`, { jobTitleId: String(jobTitle._id), title, reportsTo: reportsTo ? String(reportsTo) : null });
+        res.status(201).json({ jobTitle });
+    } catch (error) {
+        if (error.status) return res.status(error.status).json({ message: error.message });
+        if (error.code === 11000) return res.status(409).json({ message: 'That job title already exists.' });
+        console.error('Error creating job title:', error);
+        res.status(500).json({ message: 'Failed to add job title.' });
+    }
+});
+
+router.put('/job-titles/:id', async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid job title.' });
+        const title = String(req.body?.title || '').trim();
+        if (!title || title.length > 100) return res.status(400).json({ message: 'Enter a job title between 1 and 100 characters.' });
+        const previous = await JobTitle.findById(req.params.id).lean();
+        if (!previous) return res.status(404).json({ message: 'Job title not found.' });
+        const reportsTo = Object.prototype.hasOwnProperty.call(req.body || {}, 'reportsTo')
+            ? await validateReportsTo(req.body.reportsTo, req.params.id)
+            : previous.reportsTo || null;
+        const reportsToChanged = String(previous.reportsTo || '') !== String(reportsTo || '');
+        if (previous.title === title && !reportsToChanged) return res.json({ jobTitle: previous });
+        const session = await mongoose.startSession();
+        let jobTitle;
+        let affectedEmployees = [];
+        let affectedUsers = [];
+        try {
+            await session.withTransaction(async () => {
+                affectedEmployees = previous.title === title ? [] : await Employee.find({ jobTitle: previous.title })
+                    .select('_id firstName lastName email userRef')
+                    .session(session)
+                    .lean();
+                affectedUsers = previous.title === title ? [] : await User.find({ jobTitle: previous.title })
+                    .select('_id employeeRef email firstName fullName')
+                    .session(session)
+                    .lean();
+                jobTitle = await JobTitle.findByIdAndUpdate(req.params.id, { $set: { title, reportsTo } }, { new: true, runValidators: true, session });
+                if (previous.title !== title) {
+                    await Promise.all([
+                        Employee.updateMany({ jobTitle: previous.title }, { $set: { jobTitle: title } }, { session }),
+                        User.updateMany({ jobTitle: previous.title }, { $set: { jobTitle: title } }, { session }),
+                        JobRequisition.updateMany({ title: previous.title }, { $set: { title } }, { session }),
+                    ]);
+                }
+                const employeeAuditEntries = affectedEmployees.map(employee => {
+                    const employeeName = [employee.firstName, employee.lastName].filter(Boolean).join(' ') || employee.email;
+                    return {
+                        actor: {
+                            userId: req.user._id.toString(),
+                            userName: req.user.fullName || req.user.email,
+                            userEmail: req.user.email,
+                            initials: (req.user.fullName || req.user.email).substring(0, 2).toUpperCase(),
+                            role: req.user.role,
+                        },
+                        action: 'User Updated',
+                        actionColor: 'blue',
+                        ipAddress: req.ip || req.connection?.remoteAddress || '127.0.0.1',
+                        userAgent: req.headers['user-agent'],
+                        description: `Employee ${employeeName} job title changed from ${previous.title} to ${title}`,
+                        status: 'Success',
+                        metadata: {
+                            employeeId: String(employee._id),
+                            employeeName,
+                            changes: [{ field: 'jobTitle', oldValue: previous.title, newValue: title }],
+                        },
+                    };
+                });
+                const employeeIds = new Set(affectedEmployees.map(employee => String(employee._id)));
+                const accountOnlyAuditEntries = affectedUsers
+                    .filter(user => !user.employeeRef || !employeeIds.has(String(user.employeeRef)))
+                    .map(user => ({
+                        actor: {
+                            userId: req.user._id.toString(),
+                            userName: req.user.fullName || req.user.email,
+                            userEmail: req.user.email,
+                            initials: (req.user.fullName || req.user.email).substring(0, 2).toUpperCase(),
+                            role: req.user.role,
+                        },
+                        action: 'User Updated',
+                        actionColor: 'blue',
+                        ipAddress: req.ip || req.connection?.remoteAddress || '127.0.0.1',
+                        userAgent: req.headers['user-agent'],
+                        description: `Employee ${user.fullName || user.email} job title changed from ${previous.title} to ${title}`,
+                        status: 'Success',
+                        metadata: {
+                            employeeId: String(user.employeeRef || user._id),
+                            employeeName: user.fullName || user.email,
+                            changes: [{ field: 'jobTitle', oldValue: previous.title, newValue: title }],
+                        },
+                    }));
+                if (employeeAuditEntries.length || accountOnlyAuditEntries.length) {
+                    await AuditLog.insertMany([...employeeAuditEntries, ...accountOnlyAuditEntries], { session });
+                }
+                await writeJobTitleAudit(req, 'updated', `Job title updated: ${previous.title}${previous.title !== title ? ` → ${title}` : ''}${reportsToChanged ? ' (reporting line changed)' : ''}`, {
+                    jobTitleId: String(jobTitle._id), oldTitle: previous.title, title,
+                    oldReportsTo: previous.reportsTo ? String(previous.reportsTo) : null,
+                    reportsTo: reportsTo ? String(reportsTo) : null,
+                }, session);
+            });
+        } finally {
+            await session.endSession();
+        }
+
+        const recipientsById = new Map();
+        for (const employee of affectedEmployees) {
+            const user = affectedUsers.find(account =>
+                (employee.userRef && String(account._id) === String(employee.userRef)) ||
+                (account.employeeRef && String(account.employeeRef) === String(employee._id)) ||
+                (employee.email && account.email?.toLowerCase() === employee.email.toLowerCase()),
+            );
+            const key = user ? String(user._id) : `employee:${employee._id}`;
+            recipientsById.set(key, {
+                user,
+                email: user?.email || employee.email,
+                firstName: user?.firstName || employee.firstName,
+                fullName: user?.fullName || [employee.firstName, employee.lastName].filter(Boolean).join(' '),
+                employeeId: employee._id,
+            });
+        }
+        for (const user of affectedUsers) {
+            const linkedEmployee = affectedEmployees.find(employee =>
+                (user.employeeRef && String(employee._id) === String(user.employeeRef)) ||
+                (employee.userRef && String(employee.userRef) === String(user._id)) ||
+                (employee.email && user.email?.toLowerCase() === employee.email.toLowerCase()),
+            );
+            recipientsById.set(String(user._id), {
+                user,
+                email: user.email,
+                firstName: user.firstName,
+                fullName: user.fullName,
+                employeeId: linkedEmployee?._id || user.employeeRef || user._id,
+            });
+        }
+        for (const recipient of recipientsById.values()) {
+            try {
+                if (recipient.user?._id) {
+                    await Notification.create({
+                        title: 'Congratulations on your new role!',
+                        message: `Your job title has been updated to ${title}. Congratulations!`,
+                        type: 'success',
+                        category: 'hr',
+                        source: 'employee-job-title-change',
+                        sourceKey: `job-title-change:${recipient.employeeId}:${Date.now()}`,
+                        targetUser: recipient.user._id,
+                        metadata: { employeeId: String(recipient.employeeId), field: 'jobTitle', oldTitle: previous.title, newTitle: title },
+                    });
+                }
+                if (recipient.email && process.env.NODE_ENV === 'production') {
+                    const escapeHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+                    const { transporter } = require('../utils/emailService');
+                    await transporter.sendMail({
+                        from: process.env.EMAIL_USER,
+                        to: recipient.email,
+                        subject: 'Congratulations on your new role!',
+                        html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1f2937"><h2 style="color:#047857">Congratulations, ${escapeHtml(recipient.firstName || recipient.fullName || 'there')}!</h2><p>Your job title has been updated to <strong>${escapeHtml(title)}</strong>.</p><p>We appreciate your contribution and wish you continued success in your role.</p><p><a href="${escapeHtml(process.env.FRONTEND_URL || '')}/home">Open employee portal</a></p></div>`,
+                    });
+                } else if (recipient.email) {
+                    console.log(`📧 Job-title congratulation email would be sent to ${recipient.email}`);
+                }
+            } catch (notificationError) {
+                console.error(`Failed to notify employee about renamed job title (${recipient.employeeId}):`, notificationError);
+            }
+        }
+        res.json({ jobTitle });
+    } catch (error) {
+        if (error.status) return res.status(error.status).json({ message: error.message });
+        if (error.code === 11000) return res.status(409).json({ message: 'That job title already exists.' });
+        console.error('Error updating job title:', error);
+        res.status(500).json({ message: 'Failed to update job title.' });
+    }
+});
+
+router.delete('/job-titles/:id', async (req, res) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid job title.' });
+        const jobTitle = await JobTitle.findById(req.params.id).lean();
+        if (!jobTitle) return res.status(404).json({ message: 'Job title not found.' });
+        const [employeeCount, userCount, requisitionCount] = await Promise.all([
+            Employee.countDocuments({ jobTitle: jobTitle.title }),
+            User.countDocuments({ jobTitle: jobTitle.title }),
+            JobRequisition.countDocuments({ title: jobTitle.title }),
+        ]);
+        if (employeeCount || userCount || requisitionCount) {
+            return res.status(409).json({ message: 'This title is assigned to an employee or job posting. Update those records before deleting it.' });
+        }
+        if (await JobTitle.exists({ reportsTo: jobTitle._id })) {
+            return res.status(409).json({ message: 'Other job titles report to this title. Reassign them before deleting it.' });
+        }
+        await JobTitle.deleteOne({ _id: req.params.id });
+        await writeJobTitleAudit(req, 'deleted', `Job title deleted: ${jobTitle.title}`, { jobTitleId: String(jobTitle._id), title: jobTitle.title });
+        res.json({ success: true, message: 'Job title deleted.' });
+    } catch (error) {
+        console.error('Error deleting job title:', error);
+        res.status(500).json({ message: 'Failed to delete job title.' });
+    }
+});
 
 // ============================================================
 // GET /api/admin/logs
@@ -267,6 +525,7 @@ router.get('/categories', async (req, res) => {
 // ============================================================
 const SystemSettings = require('../models/SystemSettings');
 const { validateSchedule } = require('../utils/attendance');
+const { getMaintenanceState } = require('../utils/maintenanceMode');
 
 router.get('/system-settings', async (req, res) => {
     try {
@@ -285,29 +544,97 @@ router.get('/system-settings', async (req, res) => {
 // PATCH /api/admin/system-settings
 // Update system settings
 // ============================================================
+const SUPPORTED_CURRENCIES = ['NGN', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'ZAR', 'GHS', 'KES', 'INR', 'CNY'];
+const SUPPORTED_DATE_FORMATS = ['MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD'];
+
+const isValidTimezone = (value) => {
+    try {
+        new Intl.DateTimeFormat('en-US', { timeZone: value });
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+const isHttpUrl = (value) => {
+    try {
+        const url = new URL(value);
+        return url.protocol === 'https:' || url.protocol === 'http:';
+    } catch {
+        return false;
+    }
+};
+
+// Validates and normalises the organisation-wide settings an admin may change.
+// Anything not listed here (API keys, usage timestamps, legacy fields) is ignored.
+const buildSystemSettingsUpdate = (body = {}) => {
+    const update = {};
+    const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
+
+    if (has('companyName')) {
+        const value = String(body.companyName ?? '').trim();
+        if (value.length > 120) return { error: 'Company name must be 120 characters or fewer.' };
+        update.companyName = value;
+    }
+    if (has('contactEmail')) {
+        const value = String(body.contactEmail ?? '').trim().toLowerCase();
+        if (value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return { error: 'Enter a valid contact email address.' };
+        update.contactEmail = value;
+    }
+    if (has('timezone')) {
+        const value = String(body.timezone ?? '').trim();
+        if (!value || !isValidTimezone(value)) return { error: 'Select a valid default timezone.' };
+        update.timezone = value;
+    }
+    if (has('dateFormat')) {
+        if (!SUPPORTED_DATE_FORMATS.includes(body.dateFormat)) return { error: 'Select a supported date format.' };
+        update.dateFormat = body.dateFormat;
+    }
+    if (has('currency')) {
+        if (!SUPPORTED_CURRENCIES.includes(body.currency)) return { error: 'Select a supported currency.' };
+        update.currency = body.currency;
+    }
+    if (has('primaryColor')) {
+        const value = String(body.primaryColor ?? '').trim();
+        if (!/^#[0-9a-fA-F]{6}$/.test(value)) return { error: 'Enter the brand color as a 6-digit hex value, for example #137FEC.' };
+        update.primaryColor = value;
+    }
+    if (has('logoUrl')) {
+        const value = String(body.logoUrl ?? '').trim();
+        if (value && (value.length > 2048 || !isHttpUrl(value))) return { error: 'Enter a valid http(s) logo URL.' };
+        update.logoUrl = value;
+    }
+    if (has('maintenanceMode')) {
+        if (typeof body.maintenanceMode !== 'boolean') return { error: 'Maintenance mode must be on or off.' };
+        update.maintenanceMode = body.maintenanceMode;
+    }
+    if (has('attendanceSchedule')) {
+        const error = validateSchedule(body.attendanceSchedule);
+        if (error) return { error };
+        update.attendanceSchedule = body.attendanceSchedule;
+    }
+    return { update };
+};
+
 router.patch('/system-settings', async (req, res) => {
     try {
         if (Object.prototype.hasOwnProperty.call(req.body, 'attendanceSchedule')) {
             const error = validateSchedule(req.body.attendanceSchedule);
             if (error) return res.status(400).json({ message: error });
         }
-        if (Object.prototype.hasOwnProperty.call(req.body, 'reverseGeocoderPath')) {
-            const path = req.body.reverseGeocoderPath;
-            if (typeof path !== 'string' || (path !== '' &&
-                (!/^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+\/?$/.test(path) ||
-                 path.split('/').some(part => part === '.' || part === '..')))) {
-                return res.status(400).json({ message: 'Reverse-geocoder must be a same-origin path without query parameters.' });
-            }
-        }
         let settings = await SystemSettings.findOne();
         if (!settings) {
-            settings = new SystemSettings(req.body);
+            settings = new SystemSettings(update);
         } else {
-            Object.assign(settings, req.body);
+            settings.set(update);
         }
         await settings.save();
-        
-        // Audit log for setting update
+
+        // Apply a maintenance-mode change immediately instead of waiting for the cache to expire
+        if (Object.prototype.hasOwnProperty.call(update, 'maintenanceMode')) {
+            getMaintenanceState().invalidate(settings.maintenanceMode === true);
+        }
+        // Audit log for setting update (field names only; values may be sensitive)
         await AuditLog.create({
             actor: {
                 userId: req.user._id.toString(),
@@ -319,7 +646,7 @@ router.patch('/system-settings', async (req, res) => {
             actionColor: 'orange',
             ipAddress: req.ip || req.connection?.remoteAddress || '127.0.0.1',
             userAgent: req.headers['user-agent'],
-            description: `System settings updated by ${req.user.email}`,
+            description: `System settings updated by ${req.user.email}: ${Object.keys(update).join(', ') || 'no changes'}`,
             status: 'Success',
         });
 

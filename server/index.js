@@ -34,6 +34,8 @@ const ArchivedLogModel = require('./models/ArchivedLog');
 const PolicyModel = require('./models/Policy');
 const EmployeeModel = require('./models/Employee');
 const JobRequisitionModel = require('./models/JobRequisition');
+const JobApplicationModel = require('./models/JobApplication');
+const StoreLocationModel = require('./models/StoreLocation');
 const TrainingModel = require('./models/Training');
 const DepartmentModel = require('./models/Department');
 const JobTitleModel = require('./models/JobTitle');
@@ -42,6 +44,8 @@ const BudgetCategoryModel = require('./models/BudgetCategory');
 const InventoryItemModel = require('./models/InventoryItem');
 const NotificationModel = require('./models/Notification');
 const PreventiveMaintenanceScheduleModel = require('./models/PreventiveMaintenanceSchedule');
+const MaintenanceTicketModel = require('./models/MaintenanceTicket');
+const AssetModel = require('./models/Asset');
 const { generateTicketForSchedule } = require('./routes/maintenancePreventive.routes');
 const { validatePassword } = require('./utils/passwordValidator');
 const { auditRequestContext, getClientIP } = require('./utils/auditContext');
@@ -49,6 +53,7 @@ const { validateLocation } = require('./utils/attendance');
 const { removeUserAuditDetails, removeAttendanceLocation } = require('./utils/auditPrivacy');
 const auditProfilePicture = require('./utils/auditProfilePicture');
 const { updateEmployeeAndAccount, resolveEmployeeForUser, normalizeWorkArrangement } = require('./utils/employeeAccount');
+const { startHeartbeat, getDowntimeSummary } = require('./utils/serverUptime');
 
 // Static lists used to seed the DB when empty
 const DEFAULT_ROLES = [
@@ -133,10 +138,12 @@ const DEFAULT_JOB_TITLES = [
 ];
 const VendorModel = require('./models/Vendor');
 const approvalRuleRoutes = require('./routes/approvalRule.routes');
-const { sendApprovalEmail, sendPOReviewEmail, sendPasswordResetEmail, sendTemporaryPasswordEmail, sendSecurityAlertEmail, sendNotificationRuleEmail, sendEmailOTP, sendInventoryExpiryAlertEmail, sendWelcomeVerificationEmail, sendLeaveRelieverEmail } = require('./utils/emailService');
+const { sendApprovalEmail, sendPOReviewEmail, sendPasswordResetEmail, sendTemporaryPasswordEmail, sendSecurityAlertEmail, sendNotificationRuleEmail, sendEmailOTP, sendInventoryExpiryAlertEmail, sendWelcomeVerificationEmail, sendLeaveRelieverEmail, transporter } = require('./utils/emailService');
 const { sendSMSOTP } = require('./utils/smsService');
 const { buildApprovalChain } = require('./utils/approvalRuleHelper');
 const { Server } = require('socket.io');
+const { getMaintenanceState, isMaintenanceBypassRole, maintenanceResponseBody } = require('./utils/maintenanceMode');
+const { emailNotificationsEnabled, inAppNotificationsEnabled } = require('./utils/notificationPreferences');
 const http = require('http');
 
 const app = express();
@@ -204,6 +211,9 @@ const authLimiter = rateLimit({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 app.use(morgan('dev'));
+
+// Maintenance mode: signed-in non-admin users receive 503 on API requests
+app.use('/api', require('./middleware/maintenanceGuard').createMaintenanceGuard());
 
 // Request timeout middleware - prevent hanging requests
 app.use((req, res, next) => {
@@ -380,6 +390,20 @@ async function start() {
       String(user?.role || '').trim().toLowerCase(),
     );
 
+  const canManageRecruitment = (user) => {
+    if (hasAdminPrivileges(user)) return true;
+    const department = String(user?.department || '').trim().toLowerCase();
+    const jobTitle = String(user?.jobTitle || '').trim().toLowerCase();
+    return ['hr', 'human resources', 'people & culture', 'people operations'].includes(department) ||
+      /\b(hr|human resources|recruiter|talent acquisition|people operations)\b/.test(jobTitle);
+  };
+
+  const requireRecruitmentAccess = (req, res, next) => {
+    if (!req.user) return res.status(401).json({ success: false, message: 'Authentication required.' });
+    if (!canManageRecruitment(req.user)) return res.status(403).json({ success: false, message: 'HR recruitment access is required.' });
+    next();
+  };
+
   const canManageVendors = (user) =>
     hasAdminPrivileges(user) ||
     ['editor'].includes(String(user?.role || '').trim().toLowerCase());
@@ -413,6 +437,32 @@ async function start() {
     } catch (error) {
       console.error('Health check error:', error);
       res.status(503).json({ success: false, error: 'Health check failed' });
+    }
+  });
+
+  // Organisation-wide display settings every user (and the sign-in page) needs.
+  // Only non-sensitive fields are exposed.
+  app.get('/api/settings/public', async (req, res) => {
+    try {
+      const settings = await require('./models/SystemSettings').findOne()
+        .select('companyName currency timezone dateFormat logoUrl primaryColor maintenanceMode')
+        .lean();
+      res.set('Cache-Control', 'no-store');
+      res.json({
+        success: true,
+        data: {
+          companyName: settings?.companyName || '',
+          currency: settings?.currency || 'NGN',
+          timezone: settings?.timezone || 'UTC',
+          dateFormat: settings?.dateFormat || 'MM/DD/YYYY',
+          logoUrl: settings?.logoUrl || '',
+          primaryColor: settings?.primaryColor || '#137fec',
+          maintenanceMode: settings?.maintenanceMode === true,
+        },
+      });
+    } catch (error) {
+      console.error('Public settings error:', error);
+      res.status(500).json({ success: false, error: 'Failed to load settings' });
     }
   });
 
@@ -551,6 +601,12 @@ async function start() {
       // Sanitize inputs
       const email = (req.body.email || '').toString().trim().toLowerCase();
       const password = (req.body.password || '').toString();
+      let loginLocation;
+      try {
+        loginLocation = validateLocation(req.body.location);
+      } catch {
+        return res.status(400).json({ success: false, error: 'Invalid location' });
+      }
 
       // Validate input
       if (!email || !password) {
@@ -655,6 +711,11 @@ async function start() {
           success: false,
           error: 'Account is not active',
         });
+      }
+
+      // Maintenance mode: only administrators may sign in
+      if (!isMaintenanceBypassRole(user.role) && await getMaintenanceState().isEnabled()) {
+        return res.status(503).json(maintenanceResponseBody());
       }
 
       // Check if MFA is required for this user
@@ -1070,6 +1131,11 @@ async function start() {
       const userId = req.user._id;
       const now = new Date();
 
+      // Users who turned off in-app notifications see none
+      if (!(await inAppNotificationsEnabled(userId))) {
+        return res.json({ notifications: [] });
+      }
+
       const docs = await NotificationModel.find({
         $or: [{ targetUser: null }, { targetUser: userId }],
         $and: [
@@ -1460,11 +1526,12 @@ async function start() {
       });
 
       // 2. Approvals Aggregation (Leave, Travel, Purchase Orders)
-      let leaves = [], travels = [], purchases = [];
+      let leaves = [], travels = [], purchases = [], salesOrders = [];
       try {
         leaves = await LeaveRequestModel.find().lean();
         travels = await TravelRequestModel.find().lean();
         purchases = await PurchaseOrderModel.find().lean();
+        salesOrders = await require('./models/SalesOrder').find().lean();
       } catch (e) { }
 
       const allRequests = [...leaves, ...travels, ...purchases];
@@ -1508,9 +1575,15 @@ async function start() {
           const monthName = date.toLocaleString('en-US', { month: 'short' });
           const key = `${date.getFullYear()}-${date.getMonth()}`;
           if (!byMonth[key]) byMonth[key] = { name: monthName, revenue: 0, expenses: 0 };
-          const amount = Number(po.totalAmount || po.amount || 0);
+          const amount = Number(po.totalAmountNgn || po.totalAmount || po.amount || 0);
           byMonth[key].expenses += amount;
-          byMonth[key].revenue += Math.floor(amount * 1.35);
+        });
+        salesOrders.forEach((order) => {
+          const date = new Date(order.createdAt || order.orderDate || Date.now());
+          const monthName = date.toLocaleString('en-US', { month: 'short' });
+          const key = `${date.getFullYear()}-${date.getMonth()}`;
+          if (!byMonth[key]) byMonth[key] = { name: monthName, revenue: 0, expenses: 0 };
+          byMonth[key].revenue += Number(order.totalAmount || order.total || 0);
         });
         // Sort by date key and take up to 12 months
         Object.keys(byMonth).sort().slice(-12).forEach(key => {
@@ -1684,6 +1757,132 @@ async function start() {
         }
       } catch (e) { }
 
+      // Cross-module operational summaries. These are intentionally derived
+      // from the source collections so Analytics and generated reports share
+      // the same live numbers as each module.
+      const addModuleSummary = (name, summary) => {
+        customData.push({ name, total: summary.total, active: summary.active, issues: summary.issues });
+        moduleDetails[name] = {
+          stats: summary.stats,
+          rate: summary.total > 0 ? `${((summary.active / summary.total) * 100).toFixed(1)}%` : '0%',
+          rateLabel: summary.rateLabel || 'Completion Rate',
+        };
+      };
+
+      try {
+        const [hrTotal, hrActive, hrOnLeave, hrExited] = await Promise.all([
+          EmployeeModel.countDocuments(),
+          EmployeeModel.countDocuments({ status: 'Active' }),
+          EmployeeModel.countDocuments({ status: 'On Leave' }),
+          EmployeeModel.countDocuments({ status: { $in: ['Inactive', 'Terminated'] } }),
+        ]);
+        addModuleSummary('HR', {
+          total: hrTotal,
+          active: hrActive,
+          issues: hrExited,
+          rateLabel: 'Active Workforce Rate',
+          stats: [
+            { label: 'Employees', value: hrTotal, icon: 'fa-users', color: 'blue' },
+            { label: 'Active', value: hrActive, icon: 'fa-user-check', color: 'green' },
+            { label: 'On Leave', value: hrOnLeave, icon: 'fa-calendar-minus', color: 'orange' },
+            { label: 'Exited', value: hrExited, icon: 'fa-user-minus', color: 'red' },
+          ],
+        });
+      } catch (e) { console.error('HR analytics summary failed:', e.message); }
+
+      try {
+        const [inventoryTotal, inventoryStock] = await Promise.all([
+          InventoryItemModel.countDocuments(),
+          InventoryItemModel.aggregate([{ $group: { _id: null, stock: { $sum: { $ifNull: ['$currentStock', 0] } } } }]),
+        ]);
+        const lowStock = await InventoryItemModel.countDocuments({ currentStock: { $lte: 0 } });
+        addModuleSummary('Inventory', {
+          total: inventoryTotal,
+          active: Math.max(0, inventoryTotal - lowStock),
+          issues: lowStock,
+          rateLabel: 'Stock Availability',
+          stats: [
+            { label: 'Items', value: inventoryTotal, icon: 'fa-boxes-stacked', color: 'blue' },
+            { label: 'Units in Stock', value: inventoryStock[0]?.stock || 0, icon: 'fa-cubes', color: 'green' },
+            { label: 'Out of Stock', value: lowStock, icon: 'fa-triangle-exclamation', color: 'red' },
+          ],
+        });
+      } catch (e) { console.error('Inventory analytics summary failed:', e.message); }
+
+      try {
+        const [assetTotal, assetOperational, assetIssues] = await Promise.all([
+          AssetModel.countDocuments({ isActive: true }),
+          AssetModel.countDocuments({ isActive: true, status: 'Operational' }),
+          AssetModel.countDocuments({ isActive: true, status: { $in: ['Under Maintenance', 'Out of Service'] } }),
+        ]);
+        addModuleSummary('Assets', {
+          total: assetTotal,
+          active: assetOperational,
+          issues: assetIssues,
+          rateLabel: 'Operational Rate',
+          stats: [
+            { label: 'Registered Assets', value: assetTotal, icon: 'fa-toolbox', color: 'blue' },
+            { label: 'Operational', value: assetOperational, icon: 'fa-circle-check', color: 'green' },
+            { label: 'Attention Needed', value: assetIssues, icon: 'fa-screwdriver-wrench', color: 'orange' },
+          ],
+        });
+      } catch (e) { console.error('Asset analytics summary failed:', e.message); }
+
+      try {
+        const [maintenanceTotal, maintenanceOpen, maintenanceCompleted] = await Promise.all([
+          MaintenanceTicketModel.countDocuments(),
+          MaintenanceTicketModel.countDocuments({ status: { $nin: ['Completed', 'Closed', 'Cancelled'] } }),
+          MaintenanceTicketModel.countDocuments({ status: { $in: ['Completed', 'Closed'] } }),
+        ]);
+        addModuleSummary('Maintenance', {
+          total: maintenanceTotal,
+          active: maintenanceCompleted,
+          issues: maintenanceOpen,
+          rateLabel: 'Completion Rate',
+          stats: [
+            { label: 'Tickets', value: maintenanceTotal, icon: 'fa-wrench', color: 'blue' },
+            { label: 'Completed', value: maintenanceCompleted, icon: 'fa-circle-check', color: 'green' },
+            { label: 'Open', value: maintenanceOpen, icon: 'fa-hourglass-half', color: 'orange' },
+          ],
+        });
+      } catch (e) { console.error('Maintenance analytics summary failed:', e.message); }
+
+      try {
+        const vendorTotal = await VendorModel.countDocuments();
+        const vendorActive = await VendorModel.countDocuments({ status: { $in: ['Active', 'active'] } });
+        addModuleSummary('Vendors', {
+          total: vendorTotal,
+          active: vendorActive,
+          issues: Math.max(0, vendorTotal - vendorActive),
+          rateLabel: 'Active Vendor Rate',
+          stats: [
+            { label: 'Vendors', value: vendorTotal, icon: 'fa-truck-field', color: 'blue' },
+            { label: 'Active', value: vendorActive, icon: 'fa-circle-check', color: 'green' },
+            { label: 'Inactive', value: Math.max(0, vendorTotal - vendorActive), icon: 'fa-circle-pause', color: 'orange' },
+          ],
+        });
+      } catch (e) { console.error('Vendor analytics summary failed:', e.message); }
+
+      try {
+        const SalesOrderModel = require('./models/SalesOrder');
+        const [salesTotal, salesCompleted, salesValue] = await Promise.all([
+          SalesOrderModel.countDocuments(),
+          SalesOrderModel.countDocuments({ status: { $in: ['fulfilled', 'completed', 'delivered'] } }),
+          SalesOrderModel.aggregate([{ $group: { _id: null, value: { $sum: { $ifNull: ['$totalAmount', 0] } } } }]),
+        ]);
+        addModuleSummary('Sales', {
+          total: salesTotal,
+          active: salesCompleted,
+          issues: Math.max(0, salesTotal - salesCompleted),
+          rateLabel: 'Fulfillment Rate',
+          stats: [
+            { label: 'Orders', value: salesTotal, icon: 'fa-cart-shopping', color: 'blue' },
+            { label: 'Fulfilled', value: salesCompleted, icon: 'fa-circle-check', color: 'green' },
+            { label: 'Order Value', value: Number(salesValue[0]?.value || 0).toLocaleString(), icon: 'fa-money-bill-wave', color: 'green' },
+          ],
+        });
+      } catch (e) { console.error('Sales analytics summary failed:', e.message); }
+
       // Calculate Stats from real data
       const avgAttendance = totalAttendanceRecords > 0 ? ((presentCount / totalAttendanceRecords) * 100).toFixed(1) + '%' : '0%';
 
@@ -1699,7 +1898,7 @@ async function start() {
       purchases.forEach(po => {
         totalExpenses += Number(po.totalAmount || po.amount || 0);
       });
-      const totalRevenue = Math.floor(totalExpenses * 1.35);
+      const totalRevenue = salesOrders.reduce((sum, order) => sum + Number(order.totalAmount || order.total || 0), 0);
       const netProfit = totalRevenue - totalExpenses;
       const avgTransaction = allRequests.length > 0 ? Math.floor(totalExpenses / allRequests.length) : 0;
 
@@ -2028,6 +2227,74 @@ async function start() {
           summary: orders.length > 0
             ? `${orders.length} sales orders totaling $${totalRevenue.toLocaleString()}, ${fulfilled} fulfilled.`
             : 'No sales records found for the selected period.'
+        };
+      } else if (reportType === 'Procurement Performance Report') {
+        const query = hasDateFilter ? { createdAt: dateFilter } : {};
+        const [requests, orders] = await Promise.all([
+          MaterialRequestModel.find(query).lean(),
+          PurchaseOrderModel.find(query).lean(),
+        ]);
+        const approvedRequests = requests.filter((item) => item.status === 'approved' || item.status === 'fulfilled').length;
+        const paidOrders = orders.filter((item) => item.status === 'paid' || item.status === 'received' || item.status === 'closed').length;
+        const spend = orders.reduce((sum, item) => sum + Number(item.totalAmountNgn || item.totalAmount || 0), 0);
+        reportData = {
+          materialRequests: requests.length,
+          approvedRequests,
+          purchaseOrders: orders.length,
+          paidOrReceivedOrders: paidOrders,
+          totalSpend: spend,
+          summary: `${requests.length} material requests and ${orders.length} purchase orders processed, with ${spend.toLocaleString()} in committed spend.`,
+        };
+      } else if (reportType === 'Inventory Health Report') {
+        const items = await InventoryItemModel.find().lean();
+        const outOfStock = items.filter((item) => Number(item.currentStock || 0) <= 0).length;
+        const totalUnits = items.reduce((sum, item) => sum + Number(item.currentStock || 0), 0);
+        reportData = {
+          itemCount: items.length,
+          totalUnits,
+          availableItems: items.length - outOfStock,
+          outOfStock,
+          stockAvailabilityRate: items.length ? `${(((items.length - outOfStock) / items.length) * 100).toFixed(1)}%` : '0%',
+          summary: `${items.length} inventory items holding ${totalUnits.toLocaleString()} units; ${outOfStock} items are out of stock.`,
+        };
+      } else if (reportType === 'Vendor Performance Report') {
+        const vendors = await VendorModel.find().lean();
+        const active = vendors.filter((vendor) => ['Active', 'active'].includes(vendor.status)).length;
+        reportData = {
+          totalVendors: vendors.length,
+          activeVendors: active,
+          inactiveVendors: vendors.length - active,
+          activeVendorRate: vendors.length ? `${((active / vendors.length) * 100).toFixed(1)}%` : '0%',
+          summary: `${active} of ${vendors.length} vendors are active and available for procurement.`,
+        };
+      } else if (reportType === 'Workforce Insights Report') {
+        const employees = await EmployeeModel.find().lean();
+        const active = employees.filter((employee) => employee.status === 'Active').length;
+        const exited = employees.filter((employee) => ['Inactive', 'Terminated'].includes(employee.status)).length;
+        const byDepartment = employees.reduce((result, employee) => {
+          const key = employee.department || 'Unassigned';
+          result[key] = (result[key] || 0) + 1;
+          return result;
+        }, {});
+        reportData = {
+          totalEmployees: employees.length,
+          activeEmployees: active,
+          onLeave: employees.filter((employee) => employee.status === 'On Leave').length,
+          exited,
+          turnoverRate: employees.length ? `${((exited / employees.length) * 100).toFixed(1)}%` : '0%',
+          departmentHeadcount: byDepartment,
+          summary: `${active} active employees across ${Object.keys(byDepartment).length} departments; ${exited} exits recorded.`,
+        };
+      } else if (reportType === 'Security Incident Report') {
+        const IncidentReportModel = require('./models/IncidentReport');
+        const incidents = await IncidentReportModel.find(hasDateFilter ? { createdAt: dateFilter } : {}).lean();
+        const closed = incidents.filter((incident) => ['closed', 'resolved', 'completed'].includes(String(incident.status || '').toLowerCase())).length;
+        reportData = {
+          totalIncidents: incidents.length,
+          resolvedIncidents: closed,
+          openIncidents: incidents.length - closed,
+          resolutionRate: incidents.length ? `${((closed / incidents.length) * 100).toFixed(1)}%` : '0%',
+          summary: `${incidents.length} incidents recorded; ${closed} resolved.`,
         };
       } else {
         reportData = { summary: 'Custom report generated. No specific data aggregation configured.' };
@@ -4276,6 +4543,9 @@ async function start() {
       if (user.status !== 'Active' || !user.mfaEnabled || !user.mfaSecret) {
         return res.status(403).json({ success: false, error: 'Account or MFA is no longer active' });
       }
+      if (!isMaintenanceBypassRole(user.role) && await getMaintenanceState().isEnabled()) {
+        return res.status(503).json(maintenanceResponseBody());
+      }
 
       // Check TOTP code
       const isValid = authenticator.check(code, user.mfaSecret);
@@ -5462,16 +5732,44 @@ async function start() {
   });
 
   // Add new employee
-  app.post('/api/hr/employees', async (req, res) => {
+  app.post('/api/hr/employees', authMiddleware, requireRole('Admin', 'HR'), async (req, res) => {
     try {
-      const { name, email, phone, dateOfBirth, department, jobTitle, startDate } = req.body;
+      const {
+        name: submittedName,
+        firstName: submittedFirstName,
+        lastName: submittedLastName,
+        email: submittedEmail,
+        phone,
+        cug,
+        dateOfBirth,
+        department,
+        jobTitle,
+        startDate,
+      } = req.body || {};
+      const nameParts = String(submittedName || '').trim().split(/\s+/).filter(Boolean);
+      const firstName = String(submittedFirstName || nameParts.shift() || '').trim();
+      const lastName = String(submittedLastName || nameParts.join(' ') || '').trim();
+      const email = String(submittedEmail || '').trim().toLowerCase();
+      const normalizedDepartment = String(department || '').trim();
+      const normalizedJobTitle = String(jobTitle || '').trim();
 
-      if (!name || !email) {
-        return res.status(400).json({ message: 'Name and email are required' });
+      if (!firstName || !lastName || !email || !normalizedDepartment || !normalizedJobTitle || !startDate) {
+        return res.status(400).json({ message: 'First name, last name, email, department, job title, and start date are required' });
+      }
+      if (!/^\S+@\S+\.\S+$/.test(email)) {
+        return res.status(400).json({ message: 'Enter a valid email address' });
+      }
+      const parsedStartDate = new Date(startDate);
+      if (Number.isNaN(parsedStartDate.getTime())) {
+        return res.status(400).json({ message: 'Enter a valid start date' });
+      }
+      const managedJobTitle = await JobTitleModel.findOne({ title: normalizedJobTitle }).lean();
+      if (!managedJobTitle) {
+        return res.status(400).json({ message: 'Select a job title from the managed job titles list' });
       }
 
       // Check if email already exists
-      const existingEmployee = await EmployeeModel.findOne({ email: email.toLowerCase() });
+      const existingEmployee = await EmployeeModel.findOne({ email });
       if (existingEmployee) {
         return res.status(400).json({ message: 'Employee with this email already exists' });
       }
@@ -5481,14 +5779,16 @@ async function start() {
       const employeeId = `EMP-${String(count + 1).padStart(5, '0')}`;
 
       const newEmployee = new EmployeeModel({
-        name,
-        email: email.toLowerCase(),
+        firstName,
+        lastName,
+        email,
         phone: phone || '',
+        cug: cug || '',
         dateOfBirth: dateOfBirth || null,
-        department: department || 'Engineering',
-        role: jobTitle || 'Employee',
-        jobTitle: jobTitle || 'Employee',
-        startDate: startDate || new Date(),
+        department: normalizedDepartment,
+        role: normalizedJobTitle,
+        jobTitle: normalizedJobTitle,
+        startDate: parsedStartDate,
         status: 'Active',
         employeeId,
       });
@@ -5497,27 +5797,26 @@ async function start() {
 
       // Auto-create or link a corresponding User account
       try {
-        let existingUser = await UserModel.findOne({ email: email.toLowerCase() });
+        let existingUser = await UserModel.findOne({ email });
         if (existingUser) {
           existingUser.employeeRef = newEmployee._id;
-          if (!existingUser.department && department) existingUser.department = department;
-          if (!existingUser.jobTitle && jobTitle) existingUser.jobTitle = jobTitle;
+          if (!existingUser.department) existingUser.department = normalizedDepartment;
+          if (!existingUser.jobTitle) existingUser.jobTitle = normalizedJobTitle;
           await existingUser.save();
           newEmployee.userRef = existingUser._id;
           await newEmployee.save();
         } else {
           const crypto = require('crypto');
           const tempPassword = crypto.randomBytes(16).toString('hex');
-          const nameParts = name.split(' ');
           const newUser = await UserModel.create({
-            firstName: nameParts[0] || 'Unknown',
-            lastName: nameParts.slice(1).join(' ') || 'User',
-            fullName: name,
-            email: email.toLowerCase(),
+            firstName,
+            lastName,
+            fullName: `${firstName} ${lastName}`.trim(),
+            email,
             password: tempPassword,
-            role: jobTitle || 'Employee',
-            department: department || 'Engineering',
-            jobTitle: jobTitle || 'Employee',
+            role: normalizedJobTitle,
+            department: normalizedDepartment,
+            jobTitle: normalizedJobTitle,
             status: 'active',
             employeeRef: newEmployee._id,
           });
@@ -5533,8 +5832,11 @@ async function start() {
         id: newEmployee._id.toString(),
         _id: newEmployee._id,
         name: newEmployee.name,
+        firstName: newEmployee.firstName,
+        lastName: newEmployee.lastName,
         email: newEmployee.email,
         phone: newEmployee.phone,
+        cug: newEmployee.cug,
         dateOfBirth: newEmployee.dateOfBirth,
         department: newEmployee.department,
         role: newEmployee.role,
@@ -5547,6 +5849,12 @@ async function start() {
       res.status(201).json({ success: true, data: response });
     } catch (err) {
       console.error('Error adding employee:', err);
+      if (err.name === 'ValidationError') {
+        return res.status(400).json({ success: false, message: err.message });
+      }
+      if (err.code === 11000) {
+        return res.status(409).json({ success: false, message: 'An employee with this email already exists' });
+      }
       res.status(500).json({ success: false, message: 'Failed to add employee', error: err.message });
     }
   });
@@ -5678,6 +5986,10 @@ async function start() {
       const updateData = {};
       if (updates.department !== undefined) updateData.department = updates.department;
       if (updates.status !== undefined) updateData.status = updates.status;
+      if (updates.status !== undefined) {
+        updateData.statusChangedAt = new Date();
+        updateData.exitDate = ['Inactive', 'Terminated'].includes(updates.status) ? new Date() : null;
+      }
       if (updates.jobTitle !== undefined) updateData.jobTitle = updates.jobTitle;
 
       // Update multiple employees
@@ -5715,6 +6027,42 @@ async function start() {
       if (session) await session.endSession();
     }
   });
+
+  const notifyJobTitleChange = async ({ employeeId, user, email, firstName, fullName, oldTitle, newTitle }) => {
+    try {
+      if (user?._id) {
+        await NotificationModel.create({
+          title: 'Congratulations on your new role!',
+          message: `Your job title has been updated to ${newTitle}. Congratulations!`,
+          type: 'success',
+          category: 'hr',
+          source: 'employee-job-title-change',
+          sourceKey: `job-title-change:${employeeId}:${Date.now()}`,
+          targetUser: user._id,
+          metadata: { employeeId: String(employeeId), field: 'jobTitle', oldTitle: oldTitle || '', newTitle },
+        });
+      }
+
+      if (!email) return;
+      if (!(await emailNotificationsEnabled(email))) return;
+      const escapeHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+      const recipientName = firstName || fullName || 'there';
+      const mailOptions = {
+        from: process.env.EMAIL_USER,
+        to: email,
+        subject: 'Congratulations on your new role!',
+        html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1f2937"><h2 style="color:#047857">Congratulations, ${escapeHtml(recipientName)}!</h2><p>Your job title has been updated to <strong>${escapeHtml(newTitle)}</strong>.</p><p>We appreciate your contribution and wish you continued success in your role.</p><p style="margin-top:24px"><a href="${escapeHtml(process.env.FRONTEND_URL || '')}/home" style="background:#047857;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px">Open employee portal</a></p></div>`,
+      };
+      if (process.env.NODE_ENV === 'production') {
+        const { transporter } = require('./utils/emailService');
+        await transporter.sendMail(mailOptions);
+      } else {
+        console.log(`📧 Job-title congratulation email would be sent to ${email}`);
+      }
+    } catch (notificationError) {
+      console.error('Failed to send job-title change notification:', notificationError);
+    }
+  };
 
   // Update employee by ID with avatar upload
   app.put('/api/hr/employees/:id', authMiddleware, async (req, res) => {
@@ -5807,6 +6155,14 @@ async function start() {
         }
       }
 
+      let normalizedJobTitle = jobTitle;
+      const currentJobTitle = oldEmployee?.jobTitle ?? linkedUser?.jobTitle ?? '';
+      if (isHR && jobTitle !== undefined && jobTitle && jobTitle.trim() !== currentJobTitle) {
+        const managedTitle = await JobTitleModel.findOne({ title: jobTitle.trim() }).lean();
+        if (!managedTitle) return res.status(400).json({ success: false, message: 'Select a job title from the managed job-title list.' });
+        normalizedJobTitle = managedTitle.title;
+      }
+
       if (!oldEmployee && linkedUser) {
         const requiresEmployee = ['cug', 'dateOfBirth', 'address', 'emergencyContact', 'documents', 'startDate', 'employmentType', 'managerId', 'managerName', 'location', 'workArrangement', 'salary', 'paySchedule', 'bonus', 'allowances', 'role', 'status'];
         const hasValue = value => Array.isArray(value) ? value.length > 0 : value && typeof value === 'object' ? Object.values(value).some(Boolean) : Boolean(value);
@@ -5817,7 +6173,7 @@ async function start() {
         if (email !== undefined) userUpdateData.email = email.toLowerCase();
         if (phone !== undefined) userUpdateData.phoneNumber = phone || null;
         if (department !== undefined) userUpdateData.department = department || null;
-        if (jobTitle !== undefined) userUpdateData.jobTitle = jobTitle || null;
+        if (normalizedJobTitle !== undefined) userUpdateData.jobTitle = normalizedJobTitle || null;
         if (isHR && firstName !== undefined) userUpdateData.firstName = firstName;
         if (isHR && lastName !== undefined) userUpdateData.lastName = lastName;
         if (isHR && (firstName !== undefined || lastName !== undefined)) {
@@ -5848,6 +6204,37 @@ async function start() {
 
         if (!updatedUser) {
           return res.status(404).json({ success: false, message: 'Employee not found' });
+        }
+
+        if (normalizedJobTitle !== undefined && normalizedJobTitle && normalizedJobTitle !== linkedUser.jobTitle) {
+          await AuditLogModel.create({
+            actor: {
+              userId: String(req.user._id),
+              userName: req.user?.fullName || req.user?.email || 'System',
+              userEmail: req.user?.email || '',
+              initials: String(req.user?.fullName || req.user?.email || 'SY').substring(0, 2).toUpperCase(),
+            },
+            action: 'User Updated',
+            actionColor: 'blue',
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+            description: `Employee ${updatedUser.fullName || updatedUser.email} job title changed from ${linkedUser.jobTitle || 'Unassigned'} to ${normalizedJobTitle}`,
+            status: 'Success',
+            metadata: {
+              employeeId: String(updatedUser._id),
+              employeeName: updatedUser.fullName || [updatedUser.firstName, updatedUser.lastName].filter(Boolean).join(' '),
+              changes: [{ field: 'jobTitle', oldValue: linkedUser.jobTitle || '', newValue: normalizedJobTitle }],
+            },
+          });
+          await notifyJobTitleChange({
+            employeeId: updatedUser._id,
+            user: updatedUser,
+            email: updatedUser.email,
+            firstName: updatedUser.firstName,
+            fullName: updatedUser.fullName,
+            oldTitle: linkedUser.jobTitle,
+            newTitle: normalizedJobTitle,
+          });
         }
 
         return res.json({
@@ -5951,9 +6338,9 @@ async function start() {
         updateData.department = department;
         changes.push({ field: 'department', oldValue: oldEmployee.department, newValue: department });
       }
-      if (jobTitle !== undefined && jobTitle !== oldEmployee.jobTitle) {
-        updateData.jobTitle = jobTitle;
-        changes.push({ field: 'jobTitle', oldValue: oldEmployee.jobTitle, newValue: jobTitle });
+      if (normalizedJobTitle !== undefined && normalizedJobTitle !== oldEmployee.jobTitle) {
+        updateData.jobTitle = normalizedJobTitle;
+        changes.push({ field: 'jobTitle', oldValue: oldEmployee.jobTitle, newValue: normalizedJobTitle });
       }
       if (role !== undefined && role !== oldEmployee.role) {
         updateData.role = role;
@@ -5961,6 +6348,8 @@ async function start() {
       }
       if (status !== undefined && status !== oldEmployee.status) {
         updateData.status = status;
+        updateData.statusChangedAt = new Date();
+        updateData.exitDate = ['Inactive', 'Terminated'].includes(status) ? new Date() : null;
         changes.push({ field: 'status', oldValue: oldEmployee.status, newValue: status });
       }
       if (salary !== undefined && parseFloat(salary) !== oldEmployee.salary) {
@@ -6065,6 +6454,22 @@ async function start() {
         await session.endSession();
       }
 
+      const jobTitleChange = changes.find(change => change.field === 'jobTitle' && change.newValue);
+      if (jobTitleChange) {
+        const employeeUser = employee.userRef
+          ? await UserModel.findById(employee.userRef).select('_id email fullName firstName').lean()
+          : await UserModel.findOne({ employeeRef: employee._id }).select('_id email fullName firstName').lean();
+        await notifyJobTitleChange({
+          employeeId: employee._id,
+          user: employeeUser,
+          email: employeeUser?.email || employee.email,
+          firstName: employeeUser?.firstName || employee.firstName,
+          fullName: employeeUser?.fullName || [employee.firstName, employee.lastName].filter(Boolean).join(' '),
+          oldTitle: jobTitleChange.oldValue,
+          newTitle: jobTitleChange.newValue,
+        });
+      }
+
       // Format response
       const response = {
         id: employee._id.toString(),
@@ -6151,9 +6556,51 @@ async function start() {
 
   app.use('/api/hr/employees', require('./routes/employeeActivity.routes'));
 
-  // Requisitions - Get all job requisitions
-  app.get('/api/hr/requisitions', async (req, res) => {
+  // Resolve who a position reports to from its department and job-title hierarchy
+  app.get('/api/hr/reporting-line', authMiddleware, requireRecruitmentAccess, async (req, res) => {
     try {
+      const department = String(req.query.department || '').trim();
+      const jobTitle = String(req.query.jobTitle || '').trim();
+      if (!department || !jobTitle) {
+        return res.status(400).json({ success: false, message: 'Department and job title are required' });
+      }
+
+      const [title, departmentRecord] = await Promise.all([
+        JobTitleModel.findOne({ title: jobTitle }).populate('reportsTo', 'title').lean(),
+        DepartmentModel.findOne({ name: department }).select('headEmployeeName').lean(),
+      ]);
+      if (!title) {
+        return res.status(404).json({ success: false, message: 'Job title not found' });
+      }
+
+      const reportsTo = title.reportsTo?.title || '';
+      const holder = reportsTo
+        ? await EmployeeModel.findOne({ department, jobTitle: reportsTo, status: 'Active' })
+          .select('firstName lastName')
+          .lean()
+        : null;
+
+      res.json({
+        success: true,
+        data: {
+          reportsTo,
+          holderName: holder ? [holder.firstName, holder.lastName].filter(Boolean).join(' ') : '',
+          departmentHead: departmentRecord?.headEmployeeName || '',
+        },
+      });
+    } catch (err) {
+      console.error('Error resolving reporting line:', err);
+      res.status(500).json({ success: false, message: 'Failed to resolve reporting line' });
+    }
+  });
+
+  // Requisitions - Get all job requisitions
+  app.get('/api/hr/requisitions', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      await JobRequisitionModel.updateMany(
+        { status: 'published', applicationDeadline: { $lte: new Date() } },
+        { $set: { status: 'closed', closedAt: new Date() } },
+      );
       const requisitions = await JobRequisitionModel.find()
         .select('-__v')
         .sort({ createdAt: -1 })
@@ -6168,6 +6615,16 @@ async function start() {
         status: req.status,
         experienceLevel: req.experienceLevel,
         description: req.description,
+        jobSummary: req.jobSummary,
+        reportsTo: req.reportsTo,
+        salaryRange: req.salaryRange,
+        location: req.location,
+        locationId: req.locationId,
+        workArrangement: req.workArrangement,
+        applicationDeadline: req.applicationDeadline,
+        employmentType: req.employmentType,
+        requirements: req.requirements,
+        responsibilities: req.responsibilities,
         candidates: req.candidates || 0,
         progressPct: req.progressPct || 0,
         createdAt: req.createdAt,
@@ -6181,12 +6638,48 @@ async function start() {
   });
 
   // Add new requisition (job posting)
-  app.post('/api/hr/requisitions', async (req, res) => {
+  app.post('/api/hr/requisitions', authMiddleware, requireRecruitmentAccess, async (req, res) => {
     try {
-      const { title, department, status, experienceLevel, description } = req.body;
+      const { title, department, status, experienceLevel, description, jobSummary, reportsTo, salaryRange, locationId, workArrangement, applicationDeadline, employmentType, requirements, responsibilities } = req.body;
 
       if (!title || !department) {
         return res.status(400).json({ message: 'Title and department are required' });
+      }
+      const normalizedReportsTo = String(reportsTo || '').trim();
+      if (normalizedReportsTo && !(await JobTitleModel.exists({ title: normalizedReportsTo }))) {
+        return res.status(400).json({ message: 'Select a reporting position from the managed job titles.' });
+      }
+
+      const deadline = applicationDeadline ? new Date(applicationDeadline) : null;
+      if (applicationDeadline && !Number.isFinite(deadline.getTime())) {
+        return res.status(400).json({ message: 'Enter a valid application deadline.' });
+      }
+      if (deadline) deadline.setUTCHours(23, 59, 59, 999);
+      if ((status || 'draft') === 'published' && (!deadline || deadline <= new Date())) {
+        return res.status(400).json({ message: 'A future application deadline is required before publishing.' });
+      }
+      let selectedLocation = null;
+      if (locationId) {
+        if (!mongoose.isValidObjectId(locationId)) return res.status(400).json({ message: 'Select a valid location.' });
+        selectedLocation = await StoreLocationModel.findOne({ _id: locationId, isActive: true, isDeleted: false }).lean();
+        if (!selectedLocation) return res.status(400).json({ message: 'The selected location is unavailable.' });
+      }
+      if (workArrangement && !['On-site', 'Hybrid', 'Remote'].includes(workArrangement)) {
+        return res.status(400).json({ message: 'Select a valid work arrangement.' });
+      }
+      const parsedSalary = salaryRange || {};
+      const salaryMin = parsedSalary.min === '' || parsedSalary.min == null ? undefined : Number(parsedSalary.min);
+      const salaryMax = parsedSalary.max === '' || parsedSalary.max == null ? undefined : Number(parsedSalary.max);
+      if ((salaryMin !== undefined && (!Number.isFinite(salaryMin) || salaryMin < 0)) ||
+          (salaryMax !== undefined && (!Number.isFinite(salaryMax) || salaryMax < 0)) ||
+          (salaryMin !== undefined && salaryMax !== undefined && salaryMax < salaryMin)) {
+        return res.status(400).json({ message: 'Enter a valid compensation range.' });
+      }
+      if (parsedSalary.currency && !['NGN', 'USD', 'GBP', 'EUR'].includes(parsedSalary.currency)) {
+        return res.status(400).json({ message: 'Select a supported compensation currency.' });
+      }
+      if (parsedSalary.period && !['hourly', 'monthly', 'annually'].includes(parsedSalary.period)) {
+        return res.status(400).json({ message: 'Select a supported compensation period.' });
       }
 
       const newRequisition = new JobRequisitionModel({
@@ -6195,8 +6688,24 @@ async function start() {
         status: status || 'draft',
         experienceLevel: experienceLevel || 'mid',
         description: description || '',
+        jobSummary: jobSummary || '',
+        reportsTo: normalizedReportsTo,
+        salaryRange: {
+          ...(salaryMin !== undefined && { min: salaryMin }),
+          ...(salaryMax !== undefined && { max: salaryMax }),
+          currency: parsedSalary.currency || 'NGN',
+          period: parsedSalary.period || 'annually',
+        },
+        locationId: selectedLocation?._id || null,
+        location: selectedLocation ? [selectedLocation.name, selectedLocation.address].filter(Boolean).join(' — ') : '',
+        workArrangement: workArrangement || 'On-site',
+        applicationDeadline: deadline,
+        employmentType: employmentType || 'full-time',
+        requirements: Array.isArray(requirements) ? requirements : [],
+        responsibilities: Array.isArray(responsibilities) ? responsibilities : [],
         candidates: 0,
         progressPct: 0,
+        createdBy: req.user?._id,
       });
 
       await newRequisition.save();
@@ -6209,15 +6718,198 @@ async function start() {
         status: newRequisition.status,
         experienceLevel: newRequisition.experienceLevel,
         description: newRequisition.description,
+        jobSummary: newRequisition.jobSummary,
+        reportsTo: newRequisition.reportsTo,
+        salaryRange: newRequisition.salaryRange,
+        location: newRequisition.location,
+        locationId: newRequisition.locationId,
+        workArrangement: newRequisition.workArrangement,
+        applicationDeadline: newRequisition.applicationDeadline,
+        employmentType: newRequisition.employmentType,
+        requirements: newRequisition.requirements,
+        responsibilities: newRequisition.responsibilities,
         candidates: newRequisition.candidates,
         progressPct: newRequisition.progressPct,
         createdAt: newRequisition.createdAt,
+        publicUrl: newRequisition.status === 'published'
+          ? `${process.env.FRONTEND_URL}/careers/${newRequisition._id}`
+          : null,
       };
 
       res.status(201).json({ success: true, data: response });
     } catch (err) {
       console.error('Error creating requisition:', err);
       res.status(500).json({ success: false, message: 'Failed to create requisition', error: err.message });
+    }
+  });
+
+  app.patch('/api/hr/requisitions/:id/status', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const allowedStatuses = ['draft', 'published', 'closed', 'filled'];
+      if (!allowedStatuses.includes(req.body?.status)) {
+        return res.status(400).json({ message: 'Select a valid job status.' });
+      }
+      const current = await JobRequisitionModel.findById(req.params.id).lean();
+      if (!current) return res.status(404).json({ message: 'Job requisition not found.' });
+      if (req.body.status === 'published' && (!current.applicationDeadline || new Date(current.applicationDeadline) <= new Date())) {
+        return res.status(400).json({ message: 'Set a future application deadline before publishing this job.' });
+      }
+      const requisition = await JobRequisitionModel.findByIdAndUpdate(
+        req.params.id,
+        { $set: { status: req.body.status, ...(req.body.status === 'closed' ? { closedAt: new Date() } : { closedAt: null }) } },
+        { new: true, runValidators: true },
+      ).lean();
+      if (!requisition) return res.status(404).json({ message: 'Job requisition not found.' });
+      res.json({
+        requisition,
+        publicUrl: requisition.status === 'published'
+          ? `${process.env.FRONTEND_URL}/careers/${requisition._id}`
+          : null,
+      });
+    } catch (error) {
+      console.error('Error updating requisition status:', error);
+      res.status(500).json({ message: 'Failed to update job status.' });
+    }
+  });
+
+  // Public job details: deliberately outside authenticated application routes.
+  app.get('/api/public/jobs/:id', async (req, res) => {
+    try {
+      const job = await JobRequisitionModel.findById(req.params.id).select('-__v -createdBy -hiringManager').lean();
+      if (!job || job.status !== 'published') return res.status(404).json({ message: 'This job is not available.' });
+      if (job.applicationDeadline && new Date(job.applicationDeadline) <= new Date()) {
+        await JobRequisitionModel.updateOne({ _id: job._id, status: 'published' }, { $set: { status: 'closed', closedAt: new Date() } });
+        return res.status(410).json({ message: 'Applications for this job have closed.' });
+      }
+      res.json({ job });
+    } catch (error) {
+      res.status(404).json({ message: 'This job is not available.' });
+    }
+  });
+
+  app.post('/api/public/jobs/:id/applications', async (req, res) => {
+    try {
+      const job = await JobRequisitionModel.findById(req.params.id).lean();
+      if (!job || job.status !== 'published') return res.status(404).json({ message: 'This job is not available.' });
+      if (job.applicationDeadline && new Date(job.applicationDeadline) <= new Date()) {
+        await JobRequisitionModel.updateOne({ _id: job._id, status: 'published' }, { $set: { status: 'closed', closedAt: new Date() } });
+        return res.status(410).json({ message: 'The application deadline has passed. Applications are closed.' });
+      }
+      const { fullName, email, phone, coverLetter, linkedinUrl, cv } = req.body || {};
+      if (!fullName?.trim() || !/^\S+@\S+\.\S+$/.test(String(email || '').trim())) {
+        return res.status(400).json({ message: 'Full name and a valid email are required.' });
+      }
+      let normalizedLinkedinUrl = '';
+      if (linkedinUrl) {
+        try {
+          const parsedLinkedinUrl = new URL(linkedinUrl);
+          if (parsedLinkedinUrl.protocol !== 'https:' || !/(^|\.)linkedin\.com$/i.test(parsedLinkedinUrl.hostname)) throw new Error('Invalid LinkedIn URL');
+          normalizedLinkedinUrl = parsedLinkedinUrl.toString();
+        } catch {
+          return res.status(400).json({ message: 'Enter a valid LinkedIn profile URL.' });
+        }
+      }
+
+      let savedCv;
+      if (cv) {
+        const allowedTypes = {
+          'application/pdf': 'pdf',
+          'application/msword': 'doc',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+        };
+        const fileName = String(cv.fileName || '').replace(/[\\/\r\n]/g, '').slice(0, 255);
+        const extension = fileName.split('.').pop()?.toLowerCase();
+        const contentType = String(cv.contentType || '').toLowerCase();
+        const encodedData = String(cv.data || '').replace(/^data:[^;]+;base64,/, '');
+        const fileBuffer = Buffer.from(encodedData, 'base64');
+        const validSignature = extension === 'pdf'
+          ? fileBuffer.subarray(0, 5).toString() === '%PDF-'
+          : extension === 'docx'
+            ? fileBuffer[0] === 0x50 && fileBuffer[1] === 0x4b
+            : extension === 'doc'
+              ? fileBuffer.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))
+              : false;
+        if (!allowedTypes[contentType] || allowedTypes[contentType] !== extension || !validSignature ||
+            fileBuffer.length === 0 || fileBuffer.length > 5 * 1024 * 1024) {
+          return res.status(400).json({ message: 'Upload a valid PDF, DOC, or DOCX CV no larger than 5 MB.' });
+        }
+        savedCv = { fileName: fileName || `cv.${extension}`, contentType, fileSize: fileBuffer.length, data: fileBuffer.toString('base64') };
+      }
+
+      const application = await JobApplicationModel.create({
+        requisition: job._id,
+        fullName,
+        email,
+        phone,
+        coverLetter,
+        linkedinUrl: normalizedLinkedinUrl,
+        ...(savedCv && { cv: savedCv }),
+        statusHistory: [{ status: 'new' }],
+      });
+      await JobRequisitionModel.findByIdAndUpdate(job._id, { $inc: { candidates: 1 } });
+      const hrUsers = await UserModel.find({
+        status: 'Active',
+        $or: [
+          { role: { $in: ['Admin', 'HR', 'HR Manager'] } },
+          { department: { $regex: '^(HR|Human Resources|People & Culture|People Operations)$', $options: 'i' } },
+          { jobTitle: { $regex: '(HR|Human Resources|Recruiter|Talent Acquisition|People Operations)', $options: 'i' } },
+        ],
+      }).select('email').lean();
+      const recipients = hrUsers.map(user => user.email).filter(Boolean);
+      if (!recipients.length && process.env.HR_RECRUITMENT_EMAIL) recipients.push(process.env.HR_RECRUITMENT_EMAIL);
+      if (recipients.length && transporter) {
+        transporter.sendMail({
+          from: process.env.EMAIL_USER,
+          to: recipients.join(','),
+          subject: `New application received: ${job.title}`,
+          html: `<p>A new application was received for <strong>${job.title}</strong>.</p><p><strong>Candidate:</strong> ${fullName}<br><strong>Email:</strong> ${email}<br><strong>Phone:</strong> ${phone || 'Not provided'}<br><strong>LinkedIn:</strong> ${normalizedLinkedinUrl || 'Not provided'}<br><strong>CV:</strong> ${savedCv ? 'Uploaded and available in HRM' : 'Not provided'}</p><p>Open HRM to review the application and CV, and update the candidate's progress.</p>`,
+        }).catch(error => console.error('Recruitment notification email failed:', error));
+      }
+      res.status(201).json({ success: true, message: 'Application submitted successfully.' });
+    } catch (error) {
+      console.error('Error submitting job application:', error);
+      res.status(500).json({ message: 'Unable to submit application.' });
+    }
+  });
+
+  app.get('/api/hr/requisitions/:id/applications', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const applications = await JobApplicationModel.find({ requisition: req.params.id }).select('-cv.data').sort({ createdAt: -1 }).lean();
+      res.json({ applications });
+    } catch (error) {
+      res.status(500).json({ message: 'Failed to load applications.' });
+    }
+  });
+
+  app.get('/api/hr/applications/:id/cv', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const application = await JobApplicationModel.findById(req.params.id).select('cv').lean();
+      if (!application?.cv?.data) return res.status(404).json({ message: 'CV not found.' });
+      const safeName = String(application.cv.fileName || 'candidate-cv').replace(/[\\/\r\n";]/g, '_');
+      res.set('Content-Type', application.cv.contentType || 'application/octet-stream');
+      res.set('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.send(Buffer.from(application.cv.data, 'base64'));
+    } catch (error) {
+      res.status(500).json({ message: 'Failed to download CV.' });
+    }
+  });
+
+  app.patch('/api/hr/applications/:id', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const allowed = ['new', 'screening', 'interview', 'offer', 'hired', 'rejected'];
+      if (!allowed.includes(req.body?.status)) return res.status(400).json({ message: 'Invalid application status.' });
+      const application = await JobApplicationModel.findByIdAndUpdate(req.params.id, { $set: { status: req.body.status }, $push: { statusHistory: { status: req.body.status, changedBy: req.user._id } } }, { new: true, runValidators: true }).lean();
+      if (!application) return res.status(404).json({ message: 'Application not found.' });
+      const applications = await JobApplicationModel.find({ requisition: application.requisition }).select('status').lean();
+      const progressWeights = { new: 10, screening: 30, interview: 60, offer: 80, hired: 100, rejected: 0 };
+      const progressPct = applications.length
+        ? Math.round(applications.reduce((total, item) => total + (progressWeights[item.status] || 0), 0) / applications.length)
+        : 0;
+      await JobRequisitionModel.findByIdAndUpdate(application.requisition, { candidates: applications.length, progressPct });
+      res.json({ application });
+    } catch (error) {
+      res.status(500).json({ message: 'Failed to update application.' });
     }
   });
 
@@ -6253,6 +6945,7 @@ async function start() {
         newHires,
         hiresRows,
         exitsRows,
+        employeeLifecycleRows,
       ] = await Promise.all([
         EmployeeModel.countDocuments(),
         EmployeeModel.countDocuments({ status: 'Active' }),
@@ -6279,19 +6972,34 @@ async function start() {
           {
             $match: {
               status: { $in: ['Inactive', 'Terminated'] },
-              updatedAt: { $gte: firstMonthStart, $lte: now },
+              $or: [
+                { exitDate: { $gte: firstMonthStart, $lte: now } },
+                { statusChangedAt: { $gte: firstMonthStart, $lte: now } },
+                {
+                  exitDate: { $exists: false },
+                  statusChangedAt: { $exists: false },
+                  updatedAt: { $gte: firstMonthStart, $lte: now },
+                },
+              ],
             },
           },
           {
             $group: {
               _id: {
-                y: { $year: '$updatedAt' },
-                m: { $month: '$updatedAt' },
+                y: { $year: { $ifNull: ['$exitDate', { $ifNull: ['$statusChangedAt', '$updatedAt'] }] } },
+                m: { $month: { $ifNull: ['$exitDate', { $ifNull: ['$statusChangedAt', '$updatedAt'] }] } },
               },
               count: { $sum: 1 },
             },
           },
         ]),
+        EmployeeModel.find({
+          $or: [
+            { startDate: { $lte: now } },
+            { statusChangedAt: { $gte: firstMonthStart, $lte: now } },
+            { exitDate: { $gte: firstMonthStart, $lte: now } },
+          ],
+        }).select('startDate status statusChangedAt exitDate updatedAt').lean(),
       ]);
 
       const hiresByMonth = {};
@@ -6323,11 +7031,23 @@ async function start() {
         ).padStart(2, '0')}`;
         const monthLabel = monthDate.toLocaleString('en-US', { month: 'short' });
 
+        const monthStart = monthDate;
+        const monthEnd = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0, 23, 59, 59, 999);
+        const headcountAt = (date) => employeeLifecycleRows.filter((employee) => {
+          const joinedAt = employee.startDate ? new Date(employee.startDate) : null;
+          const leftAt = employee.exitDate || (
+            ['Inactive', 'Terminated'].includes(employee.status) && employee.statusChangedAt
+              ? employee.statusChangedAt
+              : null
+          );
+          return (!joinedAt || joinedAt <= date) && (!leftAt || new Date(leftAt) > date);
+        }).length;
+        const openingHeadcount = headcountAt(monthStart);
+        const closingHeadcount = headcountAt(monthEnd);
+        const averageHeadcount = Math.max(1, (openingHeadcount + closingHeadcount) / 2 || activeEmployees || totalEmployees);
         const hiresCount = Number(hiresByMonth[monthKey] || 0);
         const exitsCount = Number(exitsByMonth[monthKey] || 0);
-        const turnoverRate = Number(
-          ((exitsCount / Math.max(1, activeEmployees)) * 100).toFixed(1)
-        );
+        const turnoverRate = Number(((exitsCount / averageHeadcount) * 100).toFixed(1));
 
         months.push(monthLabel);
         turnoverRates.push(turnoverRate);
@@ -6338,7 +7058,7 @@ async function start() {
       res.json({
         turnoverRates,
         months,
-        newHires,
+        newHires: hiresTrend.reduce((sum, count) => sum + count, 0),
         totalEmployees,
         activeEmployees,
         hiresTrend,
@@ -7053,10 +7773,13 @@ async function start() {
     }
   });
 
-  // Get user settings/preferences
-  app.get('/api/user/settings/:id', async (req, res) => {
+  // Get user settings/preferences (own account only)
+  app.get('/api/user/settings/:id', authMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
+      if (String(req.user._id) !== String(id)) {
+        return res.status(403).json({ success: false, error: 'You can only view your own settings' });
+      }
       const user = await UserModel.findById(id)
         .select('preferences email fullName department jobTitle')
         .lean();
@@ -7083,34 +7806,62 @@ async function start() {
     }
   });
 
-  // Update user settings/preferences
-  app.patch('/api/user/settings/:id', async (req, res) => {
+  // Update user settings/preferences (own account only)
+  app.patch('/api/user/settings/:id', authMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
+      if (String(req.user._id) !== String(id)) {
+        return res.status(403).json({ success: false, error: 'You can only change your own settings' });
+      }
       const { preferences = {} } = req.body || {};
+
+      const isValidTimezone = (value) => {
+        try {
+          new Intl.DateTimeFormat('en-US', { timeZone: value });
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      // An empty timezone/date format clears the personal choice so the organization default applies.
+      const clearsPreference = (value) => value === '' || value === null;
+      if (preferences.timezone !== undefined && !clearsPreference(preferences.timezone) && (typeof preferences.timezone !== 'string' || !isValidTimezone(preferences.timezone))) {
+        return res.status(400).json({ success: false, error: 'Select a valid timezone' });
+      }
+      if (preferences.dateFormat !== undefined && !clearsPreference(preferences.dateFormat) && !['MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD'].includes(preferences.dateFormat)) {
+        return res.status(400).json({ success: false, error: 'Select a supported date format' });
+      }
+      for (const key of ['emailNotifications', 'inAppNotifications']) {
+        if (preferences[key] !== undefined && typeof preferences[key] !== 'boolean') {
+          return res.status(400).json({ success: false, error: 'Notification preferences must be on or off' });
+        }
+      }
 
       const allowedPreferences = {
         theme: preferences.theme,
         language: preferences.language,
         timezone: preferences.timezone,
         dateFormat: preferences.dateFormat,
-        currency: preferences.currency,
         emailNotifications: preferences.emailNotifications,
         inAppNotifications: preferences.inAppNotifications,
-        weeklyDigest: preferences.weeklyDigest,
       };
 
       const cleanedPreferences = Object.fromEntries(
         Object.entries(allowedPreferences).filter(([, value]) => value !== undefined),
       );
+      const setOps = {};
+      const unsetOps = {};
+      for (const [key, value] of Object.entries(cleanedPreferences)) {
+        if (['timezone', 'dateFormat'].includes(key) && clearsPreference(value)) unsetOps[`preferences.${key}`] = '';
+        else setOps[`preferences.${key}`] = value;
+      }
+      const update = {};
+      if (Object.keys(setOps).length) update.$set = setOps;
+      if (Object.keys(unsetOps).length) update.$unset = unsetOps;
 
-      const updated = await UserModel.findByIdAndUpdate(
-        id,
-        { $set: { preferences: cleanedPreferences } },
-        { new: true, runValidators: true },
-      )
-        .select('preferences')
-        .lean();
+      const updated = Object.keys(update).length
+        ? await UserModel.findByIdAndUpdate(id, update, { new: true, runValidators: true }).select('preferences').lean()
+        : await UserModel.findById(id).select('preferences').lean();
 
       if (!updated) {
         return res.status(404).json({ success: false, error: 'User not found' });
@@ -8146,6 +8897,14 @@ async function start() {
   // SYSTEM ADMIN ENDPOINTS
   // =====================================================
 
+  const systemCpuCoreCount = Math.max(1, require('os').cpus().length);
+  let previousSystemCpuSample = {
+    usage: process.cpuUsage(),
+    capturedAt: process.hrtime.bigint(),
+    load: null,
+    hasBaseline: false,
+  };
+
   // Get system statistics
   app.get('/api/admin/system-stats', authMiddleware, requireRole('Admin', 'Security Admin'), async (req, res) => {
     try {
@@ -8154,23 +8913,39 @@ async function start() {
         EmployeeModel.countDocuments()
       ]);
 
-      // Calculate system load based on recent activity
-      const recentActivity = await AuditLogModel.countDocuments({
-        timestamp: { $gte: new Date(Date.now() - 60 * 60 * 1000) } // Last hour
-      });
-
-      // System load as percentage (scale based on activity)
-      const systemLoad = Math.min(Math.round((recentActivity / 100) * 100), 100);
-
-      // Calculate uptime (mock for now - would need actual server start time)
-      const uptime = 99.9;
+      const capturedAt = process.hrtime.bigint();
+      const elapsedMicroseconds = Number(capturedAt - previousSystemCpuSample.capturedAt) / 1000;
+      const cpuUsage = process.cpuUsage(previousSystemCpuSample.usage);
+      const cpuLoad = previousSystemCpuSample.hasBaseline && elapsedMicroseconds > 0
+        ? Math.min(100, Math.max(0, ((cpuUsage.user + cpuUsage.system) / (elapsedMicroseconds * systemCpuCoreCount)) * 100))
+        : null;
+      const systemLoad = Number.isFinite(cpuLoad) ? Math.round(cpuLoad * 10) / 10 : null;
+      const loadTrend = systemLoad === null || previousSystemCpuSample.load === null
+        ? 'Sampling'
+        : systemLoad > previousSystemCpuSample.load + 1
+          ? 'Rising'
+          : systemLoad < previousSystemCpuSample.load - 1
+            ? 'Falling'
+            : 'Stable';
+      previousSystemCpuSample = { usage: process.cpuUsage(), capturedAt, load: systemLoad, hasBaseline: true };
+      const uptime = Math.floor(process.uptime());
+      let downtime = { available: false, reason: 'serverless' };
+      if (!isServerlessRuntime) {
+        try {
+          downtime = await getDowntimeSummary();
+        } catch (downtimeError) {
+          console.error('Error calculating server downtime:', downtimeError);
+          downtime = { available: false, reason: 'error' };
+        }
+      }
 
       res.json({
         success: true,
         data: {
           systemLoad,
-          loadTrend: systemLoad > 80 ? 'high' : systemLoad > 50 ? 'moderate' : 'low',
+          loadTrend,
           uptime,
+          downtime,
           totalUsers: users + employees,
           timestamp: new Date()
         }
@@ -8293,6 +9068,7 @@ async function start() {
     server = httpServer.listen(port, () => {
       console.log(`Ping backend listening on http://localhost:${port}`);
       console.log('WebSocket server ready for real-time updates');
+      startHeartbeat();
     });
   }
 
@@ -8522,30 +9298,132 @@ async function start() {
   const runPreventiveMaintenanceJob = async () => {
     try {
       const now = new Date();
-      const dueSchedules = await PreventiveMaintenanceScheduleModel.find({
-        isActive: true,
-        autoGenerateTicket: true,
-      });
+      const schedules = await PreventiveMaintenanceScheduleModel.find({ isActive: true });
 
       let generatedCount = 0;
-      for (const schedule of dueSchedules) {
-        const leadTimeMs = (schedule.leadTimeDays || 0) * 24 * 60 * 60 * 1000;
-        const triggerAt = new Date(schedule.nextDueDate.getTime() - leadTimeMs);
-        if (triggerAt > now) continue;
+      let reminderCount = 0;
+      const utcDay = (date) => Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+      const escapeHtml = (value) => String(value || '').replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      })[character]);
 
+      for (const schedule of schedules) {
         try {
-          await generateTicketForSchedule(schedule, schedule.createdBy);
-          generatedCount += 1;
+          const asset = await AssetModel.findById(schedule.asset)
+            .select('assetTag name location department isActive')
+            .lean();
+          if (!asset || asset.isActive === false) continue;
+          const dueDate = new Date(schedule.nextDueDate);
+          const cycleDueDate = dueDate.toISOString().slice(0, 10);
+          const daysUntilDue = Math.ceil((utcDay(dueDate) - utcDay(now)) / 86400000);
+
+          if (schedule.autoGenerateTicket) {
+            const triggerAt = new Date(dueDate.getTime() - (schedule.leadTimeDays || 0) * 86400000);
+            const existingCycleTicket = await MaintenanceTicketModel.findOne({
+              relatedPMSchedule: schedule._id,
+              dueDate,
+              status: { $nin: ['Completed', 'Cancelled'] },
+            }).select('_id');
+            if (triggerAt <= now && !existingCycleTicket) {
+              await generateTicketForSchedule(schedule, schedule.createdBy);
+              generatedCount += 1;
+            }
+          }
+
+          const reminderKey = daysUntilDue === 30 ? '30-days'
+            : daysUntilDue === 21 ? '21-days'
+              : daysUntilDue === 14 ? '14-days'
+                : daysUntilDue === 7 ? '7-days'
+                  : daysUntilDue >= 0 && daysUntilDue <= 6 ? `${daysUntilDue}-days`
+                    : daysUntilDue <= -7 ? 'overdue-7-days' : null;
+          if (!reminderKey || schedule.remindersSent?.some((reminder) =>
+            reminder.reminderKey === reminderKey &&
+            new Date(reminder.cycleDueDate).toISOString().slice(0, 10) === cycleDueDate
+          )) continue;
+
+          const overdue = daysUntilDue <= -7;
+          const timing = overdue
+            ? 'Preventive maintenance is 7 days overdue.'
+            : daysUntilDue === 0
+              ? 'Preventive maintenance is due today.'
+              : `Preventive maintenance will be due in ${daysUntilDue} day${daysUntilDue === 1 ? '' : 's'}.`;
+          const title = overdue ? `Overdue maintenance: ${asset.name}` : `Maintenance due soon: ${asset.name}`;
+          const message = overdue
+            ? `${asset.name} (${asset.assetTag}) at ${asset.location?.building || 'Unknown building'}, floor ${asset.location?.floor || 'N/A'} has not been marked complete and may be at risk of damage.`
+            : `${asset.name} (${asset.assetTag}) at ${asset.location?.building || 'Unknown building'}, floor ${asset.location?.floor || 'N/A'}: ${timing}`;
+
+          const team = schedule.assignedTeam || asset.department;
+          const [teamUsers, teamEmployees, completedTicket] = await Promise.all([
+            team ? UserModel.find({ department: team, status: 'Active' }).select('email') : [],
+            team ? EmployeeModel.find({ department: team, status: 'Active' }).select('email') : [],
+            overdue ? MaintenanceTicketModel.findOne({
+              relatedPMSchedule: schedule._id,
+              dueDate,
+              status: 'Completed',
+            }).select('_id') : null,
+          ]);
+          if (overdue && completedTicket) continue;
+
+          const recipients = [...new Set([...teamUsers, ...teamEmployees]
+            .map((person) => String(person.email || '').trim().toLowerCase())
+            .filter((email) => /^\S+@\S+\.\S+$/.test(email)))];
+          const html = `<div style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#1f2937"><h2 style="color:${overdue ? '#b91c1c' : '#1d4ed8'}">${escapeHtml(title)}</h2><p>${escapeHtml(timing)}</p><table style="border-collapse:collapse;width:100%"><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Asset</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(asset.name)}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Unique asset ID</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(asset.assetTag)}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Building</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(asset.location?.building || 'N/A')}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Floor</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(asset.location?.floor || 'N/A')}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Due date</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(dueDate.toLocaleDateString())}</td></tr><tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Assigned department</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${escapeHtml(team || 'Unassigned')}</td></tr></table>${overdue ? '<p style="color:#b91c1c;font-weight:bold">The asset may be at risk of damage. Please arrange maintenance and update the maintenance ticket.</p>' : ''}<p style="font-size:12px;color:#6b7280">Automated preventive maintenance reminder.</p></div>`;
+
+          const notificationSourceKey = `asset-pm-${schedule._id}-${cycleDueDate}-${reminderKey}`;
+          const existingNotification = await NotificationModel.findOne({
+            sourceKey: { $regex: `^${notificationSourceKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` },
+          }).select('_id');
+          if (!existingNotification) {
+            const notificationTargets = [...new Set(teamUsers.map((user) => String(user._id)))];
+            if (notificationTargets.length) {
+              await NotificationModel.insertMany(notificationTargets.map((targetUser) => ({
+                title,
+                message,
+                type: overdue ? 'error' : daysUntilDue <= 7 ? 'warning' : 'info',
+                category: 'maintenance',
+                source: 'preventive-maintenance-reminder',
+                sourceKey: `${notificationSourceKey}-${targetUser}`,
+                targetUser,
+                metadata: { assetId: asset._id, assetTag: asset.assetTag, scheduleId: schedule._id, dueDate },
+              })));
+            } else {
+              await NotificationModel.create({
+                title,
+                message,
+                type: overdue ? 'error' : daysUntilDue <= 7 ? 'warning' : 'info',
+                category: 'maintenance',
+                source: 'preventive-maintenance-reminder',
+                sourceKey: notificationSourceKey,
+                metadata: { assetId: asset._id, assetTag: asset.assetTag, scheduleId: schedule._id, dueDate },
+              });
+            }
+          }
+
+          if (!recipients.length) {
+            console.warn(`No active email recipients found for PM team "${team || 'Unassigned'}" (${asset.assetTag}); email reminder will retry.`);
+            continue;
+          }
+
+          if (process.env.NODE_ENV === 'production') {
+            await transporter.sendMail({
+              from: process.env.EMAIL_USER,
+              to: recipients.join(', '),
+              subject: title,
+              html,
+            });
+          } else {
+            console.log(`📧 Preventive maintenance reminder would be emailed to ${recipients.join(', ')}: ${asset.assetTag} (${reminderKey})`);
+          }
+
+          schedule.remindersSent.push({ cycleDueDate: dueDate, reminderKey, sentAt: now });
+          await schedule.save();
+          reminderCount += 1;
         } catch (err) {
-          console.error(`Error generating ticket for PM schedule ${schedule.scheduleNumber}:`, err);
+          console.error(`Error processing PM schedule ${schedule.scheduleNumber}:`, err);
         }
       }
 
-      if (generatedCount > 0) {
-        console.log(`🛠️ Preventive maintenance job: generated ${generatedCount} ticket(s)`);
-      } else {
-        console.log('🛠️ Preventive maintenance job: no schedules due');
-      }
+      console.log(`🛠️ Preventive maintenance job: generated ${generatedCount} ticket(s), sent ${reminderCount} reminder(s)`);
     } catch (error) {
       console.error('❌ Error running preventive maintenance job:', error);
     }
@@ -8567,6 +9445,19 @@ async function start() {
   };
 
   if (!isServerlessRuntime) {
+    const closeExpiredJobRequisitions = async () => {
+      try {
+        const result = await JobRequisitionModel.updateMany(
+          { status: 'published', applicationDeadline: { $lte: new Date() } },
+          { $set: { status: 'closed', closedAt: new Date() } },
+        );
+        if (result.modifiedCount) console.log(`⏱️ Closed ${result.modifiedCount} expired job posting(s)`);
+      } catch (error) {
+        console.error('Error closing expired job postings:', error);
+      }
+    };
+    closeExpiredJobRequisitions();
+    setInterval(closeExpiredJobRequisitions, 60 * 1000);
     scheduleInventoryExpiryAlertJob();
     runInventoryExpiryAlertJob().catch((err) => console.error('Error running initial inventory expiry alert job:', err));
     schedulePreventiveMaintenanceJob();

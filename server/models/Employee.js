@@ -11,6 +11,8 @@ const EmployeeSchema = new mongoose.Schema({
   jobTitle: { type: String },
   startDate: { type: Date },
   status: { type: String, default: 'Active', enum: ['Active', 'On Leave', 'Inactive', 'Terminated'] },
+  statusChangedAt: { type: Date, default: Date.now },
+  exitDate: { type: Date, default: null },
   avatar: { type: String, default: '' }, // Stores base64 data URL (data:image/png;base64,...)
   employeeId: { type: String },
   attendanceVersion: { type: Number, default: 0, select: false },
@@ -73,5 +75,8 @@ EmployeeSchema.set('toJSON', {
     return ret;
   }
 });
+
+EmployeeSchema.index({ managerId: 1, status: 1 });
+EmployeeSchema.index({ department: 1, status: 1 });
 
 module.exports = mongoose.model('Employee', EmployeeSchema);

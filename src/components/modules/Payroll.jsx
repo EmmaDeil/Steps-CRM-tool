@@ -42,7 +42,7 @@ const Payroll = ({ onBack }) => {
 
   // Pay Rates
   const [payRates, setPayRates] = useState({
-    overtimeRate: 60,
+    overtimeRate: 0,
   });
 
   // Pagination
@@ -289,10 +289,10 @@ const Payroll = ({ onBack }) => {
       };
 
       await apiService.post("/api/payroll/draft", draftData);
-      toast.success("Payroll draft saved on the server!");
+      toast.success("Payroll draft saved!");
     } catch (error) {
       console.error("Error saving draft:", error);
-      toast.error("Failed to save secure draft");
+      toast.error("Failed to save draft");
     } finally {
       setLoading(false);
     }
@@ -324,7 +324,7 @@ const Payroll = ({ onBack }) => {
       toast.error(
         error?.response?.data?.message ||
         error?.serverData?.message ||
-        "Failed to submit payroll via server",
+        "Failed to submit payroll",
       );
     } finally {
       setLoading(false);
@@ -600,8 +600,8 @@ const Payroll = ({ onBack }) => {
                   />
                   <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                     <i className="fa-solid fa-info-circle mr-1"></i>
-                    End date will be calculated automatically based on payment
-                    schedule
+                    {/* End date will be calculated automatically based on payment
+                    schedule */}
                   </p>
                 </div>
                 <div className="md:col-span-2">
@@ -627,15 +627,15 @@ const Payroll = ({ onBack }) => {
                   </div>
                   <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
                     <i className="fa-solid fa-info-circle mr-1"></i>
-                    Select payment frequency - end date will be calculated
-                    automatically
+                    {/* Select payment frequency - end date will be calculated
+                    automatically */}
                   </p>
                 </div>
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                     Period End Date
                     <span className="text-xs font-normal text-gray-500 ml-2">
-                      (Auto-calculated)
+                      {/* (Auto-calculated) */}
                     </span>
                   </label>
                   <input

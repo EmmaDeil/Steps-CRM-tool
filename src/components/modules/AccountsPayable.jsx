@@ -5,10 +5,12 @@ import Pagination from "../Pagination";
 import { apiService } from "../../services/api";
 import { formatCurrency } from "../../services/currency";
 import { useCurrency } from "../../context/useCurrency";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 import AccountsPayableDetail from "./AccountsPayableDetail";
 
 const AccountsPayable = ({ onBack }) => {
   const { currency } = useCurrency();
+  const { formatDate } = useDateFormatter();
   const [loading, setLoading] = useState(true);
   const [invoices, setInvoices] = useState([]);
   const [selectedInvoices, setSelectedInvoices] = useState([]);
@@ -445,7 +447,7 @@ const AccountsPayable = ({ onBack }) => {
                         </td>
                         <td className="py-3 px-4 text-slate-600">
                           {invoice.issueDate
-                            ? new Date(invoice.issueDate).toLocaleDateString()
+                            ? formatDate(invoice.issueDate)
                             : "N/A"}
                         </td>
                         <td
@@ -456,7 +458,7 @@ const AccountsPayable = ({ onBack }) => {
                           }`}
                         >
                           {invoice.dueDate
-                            ? new Date(invoice.dueDate).toLocaleDateString()
+                            ? formatDate(invoice.dueDate)
                             : "N/A"}
                         </td>
                         <td className="py-3 px-4 text-right font-medium text-slate-900 tabular-nums">

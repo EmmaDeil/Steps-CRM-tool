@@ -104,6 +104,13 @@ const preventiveMaintenanceScheduleSchema = new mongoose.Schema(
         cycleDueDate: Date,
       },
     ],
+    remindersSent: [
+      {
+        cycleDueDate: { type: Date, required: true },
+        reminderKey: { type: String, required: true },
+        sentAt: { type: Date, default: Date.now },
+      },
+    ],
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

@@ -18,9 +18,14 @@ const api = axios.create({
 });
 
 // Only idempotent GETs are retried, and not while the browser reports no network.
+function isMaintenanceResponse(error) {
+  return error.response?.status === 503 && error.response?.data?.maintenance === true;
+}
+
 function shouldRetry(error) {
   const config = error.config;
   if (!config || config.method !== 'get' || config.noRetry) return false;
+  if (isMaintenanceResponse(error)) return false;
   if ((config.__retryCount || 0) >= MAX_GET_RETRIES) return false;
   if (navigator.onLine === false) return false;
   if (error.response) return TRANSIENT_STATUSES.includes(error.response.status);
@@ -34,6 +39,15 @@ api.interceptors.response.use(
     return response.data;
   },
   async (error) => {
+    if (isMaintenanceResponse(error)) {
+      // The server answered: it is in maintenance mode, not down.
+      reportRequestSuccess();
+      const isSignIn = /\/auth\/(login|mfa-verify)/.test(error.config?.url || '');
+      if (!isSignIn) window.dispatchEvent(new Event('app:maintenance'));
+      error.serverData = error.response.data;
+      return Promise.reject(error);
+    }
+
     if (error.response && TRANSIENT_STATUSES.includes(error.response.status)) reportRequestFailure();
     else if (error.response) reportRequestSuccess();
     else reportRequestFailure();
@@ -103,7 +117,7 @@ export const apiService = {
 
   // Module-specific endpoints
   attendance: {
-    getAll: () => api.get('/api/attendance', { timeout: 12000, noRetry: true }),
+    getAll: () => api.get('/api/attendance'),
     create: (data) => api.post('/api/attendance', data),
     checkOut: (data) => api.post('/api/attendance/checkout', data),
     getRegularizations: () => api.get('/api/attendance/regularizations'),

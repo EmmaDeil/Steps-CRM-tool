@@ -331,7 +331,7 @@ export default function Home() {
                 fallback={<ModuleLoadingState moduleName={found.name} />}
               >
                 <ModuleEntryGate moduleId={id} moduleName={found.name}>
-                  <ModuleComp />
+                  <ModuleComp moduleName={found.name || requestedModuleName} />
                 </ModuleEntryGate>
               </Suspense>
             </ModuleErrorBoundary>

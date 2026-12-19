@@ -22,6 +22,7 @@ const {
   getStockAtLocation,
 } = require('../utils/stockTransferHelpers');
 const { buildApprovalChain } = require('../utils/approvalRuleHelper');
+const { syncReceivedAssetsForPurchaseOrder } = require('../utils/procurementAssetSync');
 
 const createProcurementNotification = async ({ title, message, sourceKey, metadata = {} }) => {
   try {
@@ -47,6 +48,7 @@ const REQUEST_TYPE_MAP = {
   'internal transfer': 'Internal Transfer',
   rfq: 'RFQ',
   'purchase request': 'Purchase Request',
+  asset: 'Asset',
   'emergency purchase': 'Emergency Purchase',
   'stock replenishment': 'Stock Replenishment',
   'service request': 'Service Request',
@@ -67,6 +69,7 @@ const DEFAULT_MATERIAL_REQUEST_TYPES = [
   'Internal Transfer',
   'RFQ',
   'Purchase Request',
+  'Asset',
   'Emergency Purchase',
   'Stock Replenishment',
   'Service Request',
@@ -85,7 +88,7 @@ const getMaterialRequestTypes = async () => {
   const configured = Array.isArray(settings?.materialRequestTypes)
     ? settings.materialRequestTypes
     : [];
-  return configured.length > 0 ? configured : DEFAULT_MATERIAL_REQUEST_TYPES;
+  return [...new Set([...(configured.length > 0 ? configured : DEFAULT_MATERIAL_REQUEST_TYPES), 'Asset'])];
 };
 
 const buildRfqPdfBuffer = async (request, vendors) => {
@@ -167,9 +170,16 @@ const createPurchaseOrderFromRequest = async ({ request, vendor, actor }) => {
     requestedBy: request.requestedBy,
     requestType: request.requestType,
   });
+  const selectedVendor = vendor || request.preferredVendor || '';
+  const vendorRecord = selectedVendor
+    ? mongoose.Types.ObjectId.isValid(selectedVendor)
+      ? await Vendor.findById(selectedVendor).select('_id companyName')
+      : await Vendor.findOne({ companyName: selectedVendor }).select('_id companyName')
+    : null;
 
   const newPO = new PurchaseOrder({
-    vendor: vendor || request.preferredVendor || 'TBD',
+    vendor: vendorRecord?.companyName || selectedVendor || 'TBD',
+    vendorId: vendorRecord?._id || null,
     status: 'draft',
     currency: request.currency || 'NGN',
     exchangeRateToNgn: request.exchangeRateToNgn || 1,
@@ -1110,10 +1120,17 @@ router.post('/purchase-orders/:id/mark-paid', async (req, res) => {
     }
 
     if (po.status === 'paid') {
+      let assetSync = { queued: 0 };
+      try {
+        assetSync = await syncReceivedAssetsForPurchaseOrder(po._id);
+      } catch (syncError) {
+        console.error(`Asset registration will need retry for PO ${po._id}:`, syncError);
+      }
       return res.json({
         success: true,
         message: 'Purchase order was already paid',
         data: po,
+        assetSync,
       });
     }
 
@@ -1126,7 +1143,16 @@ router.post('/purchase-orders/:id/mark-paid', async (req, res) => {
 
     po.status = 'paid';
     po.paidDate = new Date();
+    po.paidAmount = Math.max(Number(po.paidAmount || 0), Number(po.totalAmountNgn || po.totalAmount || 0));
+    po.paidPercentage = po.totalAmountNgn > 0 ? 100 : Number(po.paidPercentage || 0);
     await po.save();
+
+    let assetSync = { queued: 0 };
+    try {
+      assetSync = await syncReceivedAssetsForPurchaseOrder(po._id);
+    } catch (syncError) {
+      console.error(`Asset registration will need retry for PO ${po._id}:`, syncError);
+    }
 
     let budgetUpdate = null;
     const budgetCode = String(po?.linkedMaterialRequestId?.budgetCode || '').trim();
@@ -1161,7 +1187,7 @@ router.post('/purchase-orders/:id/mark-paid', async (req, res) => {
       }
     }
 
-    res.json({ success: true, message: 'Payment recorded', data: po, budgetUpdate });
+    res.json({ success: true, message: 'Payment recorded', data: po, assetSync, budgetUpdate });
   } catch (err) {
     console.error('Error marking PO as paid:', err);
     res.status(500).json({ success: false, message: 'Failed to update payment status', error: err.message });

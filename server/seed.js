@@ -6,12 +6,13 @@
  * Run with: node server/seed.js
  * 
  * Options:
- *   --clear    Clear all collections before seeding
+ *   --clear    Clear seed-managed collections, then seed all data
  *   --users    Seed only users
  *   --all      Seed all data (default)
  */
 
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 const mongoose = require('mongoose');
 
 // Import models
@@ -28,7 +29,18 @@ const SecuritySettingsModel = require('./models/SecuritySettings');
 const args = process.argv.slice(2);
 const shouldClear = args.includes('--clear');
 const seedUsersOnly = args.includes('--users');
-const seedAll = args.includes('--all') || args.length === 0;
+const seedAll = args.includes('--all') || args.length === 0 || shouldClear;
+const supportedArgs = new Set(['--clear', '--users', '--all']);
+
+for (const arg of args) {
+  if (!supportedArgs.has(arg)) {
+    throw new Error(`Unknown option: ${arg}. Supported options are --clear, --users, and --all.`);
+  }
+}
+
+if ((seedUsersOnly && shouldClear) || (seedUsersOnly && args.includes('--all'))) {
+  throw new Error('Use --users by itself; it cannot be combined with --clear or --all.');
+}
 
 // Seed data
 const seedData = {
@@ -36,9 +48,9 @@ const seedData = {
     { id: 1, name: "Approval", componentName: "Approval" },
     { id: 2, name: "Inventory", componentName: "Inventory" },
     { id: 3, name: "HRM", componentName: "HRM" },
-    { id: 4, name: "Facility Maintenance", componentName: "FacilityMaintenance" },
+    { id: 4, name: "FM", componentName: "FM" },
     { id: 5, name: "Finance", componentName: "Finance" },
-    { id: 6, name: "Security Logs", componentName: "SecurityLogs" },
+    { id: 6, name: "Security", componentName: "Security" },
     { id: 7, name: "Admin", componentName: "Admin" },
     { id: 8, name: "Attendance", componentName: "Attendance" },
     { id: 9, name: "DocSign", componentName: "DocSign" },
@@ -84,7 +96,7 @@ const seedData = {
       firstName: "Admin",
       lastName: "User",
       email: "admin@ping.com",
-      password: "Admin@123", // Will be hashed
+      password: process.env.SEED_ADMIN_PASSWORD || 'Admin@123', // Hashed by the User model
       role: "Admin",
       status: "Active",
       department: "IT",
@@ -94,7 +106,7 @@ const seedData = {
       firstName: "Eclefzy",
       lastName: "Admin",
       email: "eclefzy@gmail.com",
-      password: "Admin@123",
+      password: process.env.SEED_ADMIN_PASSWORD || 'Admin@123',
       role: "Admin",
       status: "Active",
       department: "IT",
@@ -104,7 +116,7 @@ const seedData = {
       firstName: "John",
       lastName: "Doe",
       email: "john.doe@ping.com",
-      password: "User@123",
+      password: process.env.SEED_USER_PASSWORD || 'User@123',
       role: "user",
       status: "Active",
       department: "Engineering",
@@ -114,7 +126,7 @@ const seedData = {
       firstName: "Jane",
       lastName: "Smith",
       email: "jane.smith@ping.com",
-      password: "User@123",
+      password: process.env.SEED_USER_PASSWORD || 'User@123',
       role: "Editor",
       status: "Active",
       department: "Human Resources",
@@ -126,10 +138,10 @@ const seedData = {
     moduleUsage: [
       { name: "Approval", value: 85 },
       { name: "Inventory", value: 62 },
-      { name: "HR Management", value: 78 },
-      { name: "Facility Maintenance", value: 45 },
+      { name: "HRM", value: 78 },
+      { name: "FM", value: 45 },
       { name: "Finance", value: 92 },
-      { name: "Security Logs", value: 38 },
+      { name: "Security", value: 38 },
       { name: "Admin", value: 55 },
       { name: "Attendance", value: 88 },
       { name: "DocSign", value: 71 },
@@ -137,6 +149,8 @@ const seedData = {
       { name: "Purchase Orders", value: 76 },
       { name: "Analytics", value: 49 },
       { name: "Policy", value: 52 },
+      { name: "Incident Reporting", value: 58 },
+      { name: "Sales", value: 67 },
     ],
     recentActivity: [
       { date: "Mon", actions: 12 },
@@ -148,7 +162,7 @@ const seedData = {
       { date: "Sun", actions: 5 },
     ],
     stats: {
-      totalModules: 13,
+      totalModules: 15,
       activeUsers: 127,
       todayActions: 89,
       alerts: 3,
@@ -188,28 +202,29 @@ const seedData = {
 
   securitySettings: {
     passwordPolicy: {
-      minLength: 8,
-      requireUppercase: true,
-      requireLowercase: true,
-      requireNumbers: true,
-      requireSpecialChars: true,
-      expirationDays: 90,
+      enabled: true,
+      minLength: 12,
+      uppercaseRequired: true,
+      lowercaseRequired: true,
+      numberRequired: true,
+      specialChars: true,
+      expiry: 90,
     },
-    sessionPolicy: {
-      maxSessionDuration: 24,
-      inactivityTimeout: 30,
-      maxConcurrentSessions: 3,
-    },
-    loginAttempts: {
-      maxAttempts: 5,
-      lockoutDuration: 15,
-    },
-    twoFactorAuth: {
+    mfaSettings: {
       enabled: false,
-      mandatory: false,
+      method: 'Authenticator App',
+      enforcement: 'Optional',
+      gracePeriod: 'None',
+    },
+    sessionControl: {
+      idleTimeout: 30,
+      concurrentSessions: 3,
+      rememberMeDuration: 30,
     },
   },
 };
+
+let hasSeedErrors = false;
 
 async function clearCollections() {
   console.log('\n🗑️  Clearing existing data...');
@@ -230,6 +245,7 @@ async function clearCollections() {
       await model.deleteMany({});
       console.log(`   ✓ Cleared ${model.modelName} collection`);
     } catch (error) {
+      hasSeedErrors = true;
       console.error(`   ✗ Error clearing ${model.modelName}:`, error.message);
     }
   }
@@ -238,20 +254,16 @@ async function clearCollections() {
 async function seedModules() {
   console.log('\n📦 Seeding modules...');
   try {
-    const count = await ModuleModel.countDocuments();
-    if (count === 0 || shouldClear) {
-      for (const module of seedData.modules) {
-        await ModuleModel.findOneAndUpdate(
-          { id: module.id },
-          module,
-          { upsert: true, new: true }
-        );
-      }
-      console.log(`   ✓ Seeded ${seedData.modules.length} modules`);
-    } else {
-      console.log('   ⊘ Modules already exist (use --clear to reset)');
+    for (const module of seedData.modules) {
+      await ModuleModel.findOneAndUpdate(
+        { id: module.id },
+        module,
+        { upsert: true, new: true }
+      );
     }
+    console.log(`   ✓ Upserted ${seedData.modules.length} modules`);
   } catch (error) {
+    hasSeedErrors = true;
     console.error('   ✗ Error seeding modules:', error.message);
   }
 }
@@ -267,6 +279,7 @@ async function seedDepartments() {
       console.log('   ⊘ Departments already exist (use --clear to reset)');
     }
   } catch (error) {
+    hasSeedErrors = true;
     console.error('   ✗ Error seeding departments:', error.message);
   }
 }
@@ -283,6 +296,7 @@ async function seedJobTitles() {
       console.log('   ⊘ Job titles already exist (use --clear to reset)');
     }
   } catch (error) {
+    hasSeedErrors = true;
     console.error('   ✗ Error seeding job titles:', error.message);
   }
 }
@@ -307,11 +321,14 @@ async function seedUsers() {
         console.log(`   ✓ Updated user: ${userData.email}`);
       }
     }
-    console.log('\n   Default credentials:');
-    console.log('   Admin: admin@ping.com / Admin@123');
-    console.log('   Manager: eclefzy@gmail.com / Admin@123');
-    console.log('   User: john.doe@ping.com / User@123');
+    if (process.env.NODE_ENV !== 'production') {
+      console.log('\n   Development seed credentials:');
+      console.log(`   Admin: admin@ping.com / ${seedData.users[0].password}`);
+      console.log(`   Admin: eclefzy@gmail.com / ${seedData.users[1].password}`);
+      console.log(`   User: john.doe@ping.com / ${seedData.users[2].password}`);
+    }
   } catch (error) {
+    hasSeedErrors = true;
     console.error('   ✗ Error seeding users:', error.message);
   }
 }
@@ -327,6 +344,7 @@ async function seedAnalytics() {
       console.log('   ⊘ Analytics already exist (use --clear to reset)');
     }
   } catch (error) {
+    hasSeedErrors = true;
     console.error('   ✗ Error seeding analytics:', error.message);
   }
 }
@@ -342,6 +360,7 @@ async function seedAttendance() {
       console.log('   ⊘ Attendance records already exist (use --clear to reset)');
     }
   } catch (error) {
+    hasSeedErrors = true;
     console.error('   ✗ Error seeding attendance:', error.message);
   }
 }
@@ -357,6 +376,7 @@ async function seedPolicies() {
       console.log('   ⊘ Policies already exist (use --clear to reset)');
     }
   } catch (error) {
+    hasSeedErrors = true;
     console.error('   ✗ Error seeding policies:', error.message);
   }
 }
@@ -372,6 +392,7 @@ async function seedSecuritySettings() {
       console.log('   ⊘ Security settings already exist (use --clear to reset)');
     }
   } catch (error) {
+    hasSeedErrors = true;
     console.error('   ✗ Error seeding security settings:', error.message);
   }
 }
@@ -379,13 +400,19 @@ async function seedSecuritySettings() {
 async function main() {
   try {
     console.log('\n🌱 Starting database seeding process...\n');
-    console.log('📍 MongoDB URI:', process.env.MONGODB_URI || 'Not set');
+    if (!process.env.MONGODB_URI) {
+      throw new Error('MONGODB_URI is not set. Configure it in server/.env before running the seeder.');
+    }
+    if (shouldClear && process.env.NODE_ENV === 'production' && process.env.ALLOW_DESTRUCTIVE_SEED !== 'true') {
+      throw new Error('Refusing to clear production data. Set ALLOW_DESTRUCTIVE_SEED=true only if this deletion is intentional.');
+    }
+    if (process.env.NODE_ENV === 'production' && (!process.env.SEED_ADMIN_PASSWORD || !process.env.SEED_USER_PASSWORD)) {
+      throw new Error('Production user seeding requires SEED_ADMIN_PASSWORD and SEED_USER_PASSWORD.');
+    }
+    console.log('📍 MongoDB URI is configured');
 
     // Connect to MongoDB
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/ping', {
-      useNewUrlParser: true,
-      useUnifiedTopology: true,
-    });
+    await mongoose.connect(process.env.MONGODB_URI);
     console.log('✓ Connected to MongoDB\n');
 
     // Clear collections if requested
@@ -407,14 +434,26 @@ async function main() {
       await seedUsers();
     }
 
-    console.log('\n✅ Seeding completed successfully!\n');
   } catch (error) {
+    hasSeedErrors = true;
     console.error('\n❌ Seeding failed:', error.message);
     console.error(error);
   } finally {
-    await mongoose.connection.close();
-    console.log('🔌 Database connection closed\n');
-    process.exit(0);
+    try {
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.connection.close();
+      }
+      console.log('🔌 Database connection closed\n');
+    } catch (error) {
+      hasSeedErrors = true;
+      console.error('✗ Error closing database connection:', error.message);
+    }
+    if (hasSeedErrors) {
+      process.exitCode = 1;
+      console.error('\n⚠️  Seeding finished with errors; review the output above.\n');
+    } else {
+      console.log('\n✅ Seeding completed successfully!\n');
+    }
   }
 }
 

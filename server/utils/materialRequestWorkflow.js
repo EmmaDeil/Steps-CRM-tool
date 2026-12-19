@@ -159,8 +159,10 @@ const generatePOFromRFQ = async (rfqId, quotationIndex, createdByUser) => {
     }
 
     // Create Purchase Order
+    const materialRequest = await MaterialRequestModel.findById(rfq.materialRequestId).select('requestTitle requestId');
     const po = new PurchaseOrderModel({
       vendor: rfq.vendor.vendorName,
+      vendorId: rfq.vendor.vendorId || undefined,
       orderDate: new Date(),
       currency: rfq.currency,
       exchangeRateToNgn: rfq.exchangeRateToNgn,
@@ -178,7 +180,7 @@ const generatePOFromRFQ = async (rfqId, quotationIndex, createdByUser) => {
         description: item.description,
       })),
       requestBreakdown: {
-        requestTitle: '', // Will be fetched from material request
+        requestTitle: materialRequest?.requestTitle || materialRequest?.requestId || '',
         requestedBy: rfq.requestedBy.userName,
         department: rfq.department,
         requestType: rfq.requestType,

@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const MaintenanceTicket = require("../models/MaintenanceTicket");
+const PreventiveMaintenanceSchedule = require("../models/PreventiveMaintenanceSchedule");
 const NotificationModel = require("../models/Notification");
 const MaintenanceControl = require("../models/MaintenanceControl");
 const { verifyToken } = require("../middleware/auth");
@@ -248,6 +249,9 @@ router.put("/:id", verifyToken, async (req, res) => {
     const { id } = req.params;
     const updateData = { ...req.body };
     const isClosingStatus = ["Completed", "Cancelled"].includes(updateData.status);
+    const ticketBeforeUpdate = updateData.status === "Completed"
+      ? await MaintenanceTicket.findById(id).select("estimatedCost actualCost approvalStatus status relatedPMSchedule")
+      : null;
 
     if (isClosingStatus) {
       const role = String(req.user.role || "").toLowerCase();
@@ -262,14 +266,11 @@ router.put("/:id", verifyToken, async (req, res) => {
       }
 
       if (updateData.status === "Completed") {
-        const existingTicket = await MaintenanceTicket.findById(id).select(
-          "estimatedCost actualCost approvalStatus"
-        );
         const settings = await MaintenanceControl.getSingleton();
-        const cost = Number(updateData.actualCost ?? existingTicket?.actualCost ?? existingTicket?.estimatedCost ?? 0);
+        const cost = Number(updateData.actualCost ?? ticketBeforeUpdate?.actualCost ?? ticketBeforeUpdate?.estimatedCost ?? 0);
 
         if (settings.approvalRule?.enabled && cost >= settings.approvalRule.costThreshold) {
-          const currentApproval = updateData.approvalStatus ?? existingTicket?.approvalStatus;
+          const currentApproval = updateData.approvalStatus ?? ticketBeforeUpdate?.approvalStatus;
           if (currentApproval !== "Approved") {
             updateData.approvalStatus = "Pending Approval";
             return res.status(409).json({
@@ -321,6 +322,25 @@ router.put("/:id", verifyToken, async (req, res) => {
       timestamp: new Date(),
     });
     await ticket.save();
+
+    if (
+      updateData.status === "Completed" &&
+      ticketBeforeUpdate?.status !== "Completed" &&
+      ticketBeforeUpdate?.relatedPMSchedule
+    ) {
+      const schedule = await PreventiveMaintenanceSchedule.findById(ticketBeforeUpdate.relatedPMSchedule);
+      if (schedule?.isActive) {
+        const completionDate = ticket.completedDate || new Date();
+        schedule.lastCompletedDate = completionDate;
+        schedule.nextDueDate = PreventiveMaintenanceSchedule.computeNextDueDate(
+          completionDate,
+          schedule.frequency,
+          schedule.customIntervalDays
+        );
+        schedule.remindersSent = [];
+        await schedule.save();
+      }
+    }
 
     res.json({
       message: "Ticket updated successfully",

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useAuth } from "../../context/useAuth";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
 import Breadcrumb from "../Breadcrumb";
@@ -8,6 +9,7 @@ import RetirementManagement from "./RetirementManagement";
 import AttendanceWorkRequests from "./AttendanceWorkRequests";
 
 const Approval = () => {
+  const { formatDate } = useDateFormatter();
   const { user } = useAuth();
   const [advanceRequests, setAdvanceRequests] = useState([]);
   const [refundRequests, setRefundRequests] = useState([]);
@@ -78,7 +80,7 @@ const Approval = () => {
     reason: "",
     approver: "",
     approverEmail: "",
-    currency: "USD",
+    currency: "NGN",
     purpose: "",
   });
   const [refundFormData, setRefundFormData] = useState({
@@ -460,7 +462,7 @@ const Approval = () => {
         reason: "",
         approver: "",
         approverEmail: "",
-        currency: "USD",
+        currency: "NGN",
         purpose: "",
       });
       toast.success("Request submitted successfully");
@@ -525,7 +527,7 @@ const Approval = () => {
         transactionDate: "",
         approver: "",
         approverEmail: "",
-        currency: "USD",
+        currency: "NGN",
       });
       toast.success("Refund request submitted successfully");
       fetchData(); // Refresh data
@@ -1197,6 +1199,7 @@ const Approval = () => {
                       }
                       required
                     >
+                      <option value="NGN">NGN</option>
                       <option value="USD">USD</option>
                       <option value="EUR">EUR</option>
                       <option value="GBP">GBP</option>
@@ -2304,8 +2307,8 @@ const Approval = () => {
                       </div>
                       <p className="text-xs text-slate-600 mb-1">
                         <strong>Dates:</strong>{" "}
-                        {new Date(request.fromDate).toLocaleDateString()} -{" "}
-                        {new Date(request.toDate).toLocaleDateString()} (
+                        {formatDate(request.fromDate)} -{" "}
+                        {formatDate(request.toDate)} (
                         {request.days} days)
                       </p>
                       {request.reason && (

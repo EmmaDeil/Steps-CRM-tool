@@ -9,7 +9,27 @@ const ReportSchema = new mongoose.Schema({
   reportType: {
     type: String,
     required: true,
-    enum: ['Facility Usage Report', 'Financial Report', 'Attendance Report', 'Approval Statistics', 'Custom Report']
+    enum: [
+      'Facility Usage Report',
+      'Financial Report',
+      'Attendance Report',
+      'Approval Statistics',
+      'Custom Report',
+      'Procurement Performance Report',
+      'Inventory Health Report',
+      'Vendor Performance Report',
+      'Workforce Insights Report',
+      'Accounts Payable Aging Report',
+      'Payroll Variance Report',
+      'Security Incident Report',
+      'Sales Report',
+      // Retain legacy values so existing saved reports remain valid.
+      'Inventory Report',
+      'Vendor Report',
+      'User Activity Report',
+      'System Health Report',
+      'Compliance Report'
+    ]
   },
   module: {
     type: String,

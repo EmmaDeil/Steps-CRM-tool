@@ -9,7 +9,9 @@ import ApprovalSettings from "./ApprovalSettings";
 import SystemSettings from "./SystemSettings";
 import SkuItemManager from "./SkuItemManager";
 import StoreLocations from "./StoreLocations";
+import JobTitleManagement from "./JobTitleManagement";
 import AuditAvatar from "../common/AuditAvatar";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
 
 const DEFAULT_ROLE_PERMISSIONS = {
   userManagement: {
@@ -54,7 +56,26 @@ const withDefaultPermissions = (permissions = {}) => ({
   },
 });
 
+const formatUptime = (seconds) => {
+  if (!seconds) return "Waiting for server data";
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return [days && `${days}d`, hours && `${hours}h`, `${minutes}m`].filter(Boolean).join(" ");
+};
+
+const formatDuration = (totalSeconds) => {
+  const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  if (seconds < 60) return `${seconds}s`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainingSeconds = seconds % 60;
+  if (hours) return `${hours}h ${minutes}m`;
+  return remainingSeconds ? `${minutes}m ${remainingSeconds}s` : `${minutes}m`;
+};
+
 const Admin = () => {
+  const { formatDateTime } = useDateFormatter();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = searchParams.get("view") || "dashboard";
@@ -63,10 +84,9 @@ const Admin = () => {
     usersGrowth: 0,
     pendingApprovals: 0,
     totalRequests: 0,
-    totalRevenue: 0,
-    revenueGrowth: 0,
-    systemLoad: 0,
-    loadTrend: "stable",
+    downtime: null,
+    systemLoad: null,
+    loadTrend: "Sampling",
     uptime: 0,
     totalAdvanceRequests: 0,
     totalRefundRequests: 0,
@@ -276,34 +296,39 @@ const Admin = () => {
           apiService.get("/api/users"),
         ]);
 
-      const users = Array.isArray(usersRes) ? usersRes : [];
+      const asArray = (response) => Array.isArray(response)
+        ? response
+        : Array.isArray(response?.data)
+          ? response.data
+          : [];
+      const advanceRequests = asArray(advanceRes);
+      const refundRequests = asArray(refundRes);
+      const retirementBreakdowns = asArray(retirementRes);
+      const users = asArray(usersRes);
       const activeUsersCount = users.filter(
         (u) => u.status === "Active",
       ).length;
       const pendingUsersCount = users.filter(
         (u) => u.status === "Pending",
       ).length;
+      const isApprovalPending = (item) => ["pending", "awaiting"].includes(String(item?.status || "").toLowerCase());
 
-      // Calculate system stats from real data
-      const pendingApprovals =
-        (advanceRes.data?.filter((r) => r.status === "pending").length || 0) +
-        (refundRes.data?.filter((r) => r.status === "pending").length || 0) +
-        pendingUsersCount;
+      const pendingApprovals = advanceRequests.filter(isApprovalPending).length
+        + refundRequests.filter(isApprovalPending).length
+        + pendingUsersCount;
 
       setSystemStats({
         activeUsers: activeUsersCount,
-        usersGrowth: 0, // Would need historical data to calculate
+        usersGrowth: null,
         pendingApprovals,
-        totalRequests:
-          (advanceRes.data?.length || 0) + (refundRes.data?.length || 0),
-        totalRevenue: 0, // Would need to be calculated from financial data
-        revenueGrowth: 0, // Would need historical data
-        systemLoad: 0,
-        loadTrend: "stable",
+        totalRequests: advanceRequests.length + refundRequests.length,
+        downtime: null,
+        systemLoad: null,
+        loadTrend: "Sampling",
         uptime: 0,
-        totalAdvanceRequests: advanceRes.data?.length || 0,
-        totalRefundRequests: refundRes.data?.length || 0,
-        totalRetirementBreakdowns: retirementRes.data?.length || 0,
+        totalAdvanceRequests: advanceRequests.length,
+        totalRefundRequests: refundRequests.length,
+        totalRetirementBreakdowns: retirementBreakdowns.length,
       });
 
       // Fetch system stats and service status
@@ -357,15 +382,22 @@ const Admin = () => {
       if (response.data) {
         setSystemStats((prev) => ({
           ...prev,
-          systemLoad: response.data.systemLoad || 0,
-          loadTrend: response.data.loadTrend || "stable",
-          uptime: response.data.uptime || 0,
+          systemLoad: Number.isFinite(response.data.systemLoad) ? response.data.systemLoad : null,
+          loadTrend: response.data.loadTrend || "Sampling",
+          uptime: Number(response.data.uptime) || 0,
+          downtime: response.data.downtime || null,
         }));
       }
     } catch (error) {
       console.error("Error fetching system stats:", error);
     }
   };
+
+  useEffect(() => {
+    if (activeView !== "dashboard") return undefined;
+    const timer = setInterval(fetchSystemStats, 30000);
+    return () => clearInterval(timer);
+  }, [activeView]);
 
   useEffect(() => {
     if (activeView === "users") {
@@ -692,6 +724,8 @@ const Admin = () => {
     return descriptions[role] || "";
   };
 
+  const systemsOperational = serviceStatus.length > 0 && serviceStatus.every((service) => service.status === "online");
+
   if (activeView === "security") {
     return <SecuritySettings />;
   }
@@ -776,8 +810,31 @@ const Admin = () => {
             { label: "Store Locations", icon: "fa-warehouse" },
           ]}
         />
-        <div className="max-w-8xl mx-auto px-4 sm:px-6 lg:px-4 py-8 flex-1 flex flex-col">
+        <div className="w-full max-w-none min-w-0 px-3 py-4 sm:px-5 sm:py-6 lg:px-8 flex-1 flex flex-col">
           <StoreLocations />
+        </div>
+        <Footer variant="admin" />
+      </div>
+    );
+  }
+
+  if (activeView === "user-job-titles") {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col">
+        <Breadcrumb
+          items={[
+            { label: "Home", href: "/home", icon: "fa-house" },
+            { label: "Admin Controls", onClick: () => setSearchParams({ view: "dashboard" }), icon: "fa-user-shield" },
+            { label: "User Management", onClick: () => setSearchParams({ view: "users" }), icon: "fa-users" },
+            { label: "Job Titles", icon: "fa-briefcase" },
+          ]}
+        />
+        <div className="w-full max-w-none min-w-0 px-3 py-5 sm:px-5 lg:px-8 flex-1">
+          <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200">
+            <button type="button" onClick={() => setSearchParams({ view: "users" })} className="border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-600 hover:text-blue-700">Users &amp; access</button>
+            <button type="button" aria-current="page" className="border-b-2 border-blue-700 px-4 py-3 text-sm font-semibold text-blue-700">Job titles</button>
+          </div>
+          <JobTitleManagement />
         </div>
         <Footer variant="admin" />
       </div>
@@ -949,7 +1006,7 @@ const Admin = () => {
                         className="hover:bg-gray-50 transition-colors"
                       >
                         <td className="px-4 py-3 text-gray-500 font-mono text-xs whitespace-nowrap">
-                          {new Date(log.timestamp).toLocaleString()}
+                          {formatDateTime(log.timestamp)}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
@@ -1049,7 +1106,11 @@ const Admin = () => {
             { label: "User Management", icon: "fa-users" },
           ]}
         />
-        <div className="w-full p-6">
+        <div className="w-full min-w-0 px-3 py-5 sm:px-5 lg:px-8">
+          <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200">
+            <button type="button" aria-current="page" className="border-b-2 border-blue-700 px-4 py-3 text-sm font-semibold text-blue-700">Users &amp; access</button>
+            <button type="button" onClick={() => setSearchParams({ view: "user-job-titles" })} className="border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-600 hover:text-blue-700">Job titles</button>
+          </div>
           {/* Header */}
           <div className="mb-6">
             <div className="flex items-center justify-between">
@@ -2230,10 +2291,7 @@ const Admin = () => {
                     <i className="fa-solid fa-users text-blue-600 text-2xl"></i>
                   </div>
                 </div>
-                <p className="text-sm text-green-600 font-semibold">
-                  <i className="fa-solid fa-arrow-up"></i> +
-                  {systemStats.usersGrowth}%
-                </p>
+                <p className="text-sm text-gray-500 font-medium">Current active accounts</p>
               </div>
 
               {/* Pending Approvals */}
@@ -2251,29 +2309,38 @@ const Admin = () => {
                     <i className="fa-solid fa-clock text-yellow-600 text-2xl"></i>
                   </div>
                 </div>
-                <p className="text-sm text-yellow-700 font-semibold bg-yellow-100 px-2 py-1 rounded w-fit">
-                  Action Required
+                <p className={`text-sm font-semibold px-2 py-1 rounded w-fit ${systemStats.pendingApprovals > 0 ? "text-yellow-700 bg-yellow-100" : "text-emerald-700 bg-emerald-100"}`}>
+                  {systemStats.pendingApprovals > 0 ? `${systemStats.pendingApprovals} require review` : "All caught up"}
                 </p>
               </div>
 
-              {/* Total Revenue */}
+              {/* Average Server Downtime (24h) */}
               <div className="bg-white rounded-lg p-6 border border-gray-200">
                 <div className="flex items-center justify-between mb-4">
                   <div>
                     <p className="text-sm font-medium text-gray-600 mb-1">
-                      Total Revenue
+                      Avg. Server Downtime (24h)
                     </p>
                     <p className="text-3xl font-bold text-[#111418]">
-                      ${(systemStats.totalRevenue / 1000).toFixed(1)}k
+                      {!systemStats.downtime?.available
+                        ? "—"
+                        : systemStats.downtime.outageCount === 0
+                          ? "None"
+                          : formatDuration(systemStats.downtime.averageDowntimeSeconds)}
                     </p>
                   </div>
-                  <div className="w-14 h-14 bg-green-100 rounded-lg flex items-center justify-center">
-                    <i className="fa-solid fa-chart-line text-green-600 text-2xl"></i>
+                  <div className={`w-14 h-14 rounded-lg flex items-center justify-center ${systemStats.downtime?.available && systemStats.downtime.outageCount > 0 ? "bg-amber-100" : "bg-green-100"}`}>
+                    <i className={`fa-solid fa-server text-2xl ${systemStats.downtime?.available && systemStats.downtime.outageCount > 0 ? "text-amber-600" : "text-green-600"}`}></i>
                   </div>
                 </div>
-                <p className="text-sm text-green-600 font-semibold">
-                  <i className="fa-solid fa-arrow-up"></i> +
-                  {systemStats.revenueGrowth}%
+                <p className="text-sm font-semibold text-gray-600">
+                  {!systemStats.downtime?.available
+                    ? systemStats.downtime?.reason === "serverless"
+                      ? "Not tracked on serverless hosting"
+                      : "Collecting uptime data"
+                    : systemStats.downtime.outageCount === 0
+                      ? `${systemStats.downtime.availabilityPercent}% availability`
+                      : `${systemStats.downtime.outageCount} ${systemStats.downtime.outageCount === 1 ? "outage" : "outages"} · ${formatDuration(systemStats.downtime.totalDowntimeSeconds)} total · ${systemStats.downtime.availabilityPercent}% availability`}
                 </p>
               </div>
 
@@ -2285,15 +2352,15 @@ const Admin = () => {
                       System Load
                     </p>
                     <p className="text-3xl font-bold text-[#111418]">
-                      {systemStats.systemLoad}%
+                      {systemStats.systemLoad === null ? "—" : `${systemStats.systemLoad}%`}
                     </p>
                   </div>
                   <div className="w-14 h-14 bg-purple-100 rounded-lg flex items-center justify-center">
                     <i className="fa-solid fa-gauge text-purple-600 text-2xl"></i>
                   </div>
                 </div>
-                <p className="text-sm text-gray-600 font-semibold capitalize">
-                  {systemStats.loadTrend}
+                <p className="text-sm text-gray-600 font-semibold">
+                  {systemStats.systemLoad === null ? "Collecting CPU sample" : `${systemStats.loadTrend} · measured server CPU`}
                 </p>
               </div>
             </>
@@ -2304,13 +2371,13 @@ const Admin = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
           {/* System Health */}
           <div className="lg:col-span-1 bg-gradient-to-br from-slate-900 to-slate-800 rounded-lg p-8 text-white flex flex-col items-center justify-center border border-gray-700">
-            <div className="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center mb-4">
-              <i className="fa-solid fa-check-circle text-green-400 text-4xl"></i>
+            <div className={`w-20 h-20 ${systemsOperational ? "bg-green-500/20" : "bg-amber-500/20"} rounded-full flex items-center justify-center mb-4`}>
+              <i className={`fa-solid ${systemsOperational ? "fa-check-circle text-green-400" : "fa-triangle-exclamation text-amber-400"} text-4xl`}></i>
             </div>
-            <h3 className="text-2xl font-bold mb-2">System Healthy</h3>
-            <p className="text-gray-300">{systemStats.uptime}% Uptime</p>
+            <h3 className="text-2xl font-bold mb-2">{servicesLoading ? "Checking System" : systemsOperational ? "System Healthy" : "System Status Unavailable"}</h3>
+            <p className="text-gray-300">Server runtime: {formatUptime(systemStats.uptime)}</p>
             <div className="mt-6 text-sm text-gray-400">
-              All systems operational
+              {servicesLoading ? "Loading monitored services" : systemsOperational ? "All monitored services operational" : "Check service status for current details"}
             </div>
           </div>
 

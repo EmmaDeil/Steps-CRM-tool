@@ -76,6 +76,36 @@ const assetSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    vendor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Vendor',
+      default: null,
+    },
+    linkedMaterialRequest: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'MaterialRequest',
+      default: null,
+    },
+    linkedPurchaseOrder: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'PurchaseOrder',
+      default: null,
+    },
+    linkedPOReceipt: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'POReceipt',
+      default: null,
+    },
+    sourceLineItemId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
+    procurementAssetKey: {
+      type: String,
+      unique: true,
+      sparse: true,
+      default: undefined,
+    },
     warrantyExpiryDate: {
       type: Date,
     },
@@ -135,6 +165,7 @@ assetSchema.index({ category: 1 });
 assetSchema.index({ status: 1 });
 assetSchema.index({ isActive: 1 });
 assetSchema.index({ createdAt: -1 });
+assetSchema.index({ linkedMaterialRequest: 1, linkedPurchaseOrder: 1 });
 
 const Asset = mongoose.model("Asset", assetSchema);
 

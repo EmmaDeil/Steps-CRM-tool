@@ -703,6 +703,7 @@ const PaymentModal = ({ onClose, poId, remainingAmount, onSuccess }) => {
 const ReceivingModal = ({ onClose, poId, lineItems, onSuccess }) => {
   const [receivedItems, setReceivedItems] = useState(
     lineItems.map((item) => ({
+      poLineItemId: item._id,
       itemName: item.itemName,
       quantity: item.quantity || 0,
       quantityType: item.quantityType,

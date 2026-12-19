@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { emailNotificationsEnabled, skippedEmailResult } = require('./notificationPreferences');
 
 function requireEnv(name) {
   const value = process.env[name];
@@ -39,6 +40,7 @@ async function sendApprovalEmail(requestData) {
   if (!requestData.approverEmail) {
     throw new Error('approverEmail is required to send approval email');
   }
+  if (!(await emailNotificationsEnabled(requestData.approverEmail))) return skippedEmailResult();
 
   const approvalLink = `${frontendUrl}/material-requests?action=approve&id=${requestData._id}`;
 
@@ -119,6 +121,7 @@ async function sendPOReviewEmail(poData) {
   if (!poData.requesterEmail) {
     throw new Error('requesterEmail is required to send PO review email');
   }
+  if (!(await emailNotificationsEnabled(poData.requesterEmail))) return skippedEmailResult();
 
   const reviewLink = `${frontendUrl}/purchase-orders?action=review&id=${poData._id}`;
 
@@ -499,7 +502,7 @@ async function sendSignatureRequestEmail(documentData, recipientEmail, recipient
       const SystemSettings = require('../models/SystemSettings');
       const settings = await SystemSettings.findOne();
       if (settings) {
-        companyName = settings.companyName || 'Acme Corp';
+        companyName = settings.companyName || '';
         companyLogo = settings.logoUrl || '';
         primaryColor = settings.primaryColor || '#137fec';
       }
@@ -727,6 +730,7 @@ async function sendLeaveRelieverEmail(data) {
   if (!data.relieverEmail) {
     throw new Error('relieverEmail is required to send reliever notification email');
   }
+  if (!(await emailNotificationsEnabled(data.relieverEmail))) return skippedEmailResult();
 
   const reviewDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toLocaleDateString('en-US', {
     month: 'short',

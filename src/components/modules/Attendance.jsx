@@ -43,6 +43,7 @@ const Attendance = () => {
   const [error, setError] = useState("");
   const [pending, setPending] = useState([]);
   const [legacyError, setLegacyError] = useState("");
+  const [exporting, setExporting] = useState(false);
   const loadVersion = useRef(0);
   const activeLoads = useRef(0);
 
@@ -72,26 +73,36 @@ const Attendance = () => {
     } catch (err) {
       setLegacyError(`Cannot read saved offline actions: ${err.message}`);
     }
-    const refresh = () => { if (isOnline()) load(true); };
-    const timer = window.setInterval(refresh, 15000);
-    const stopListening = onRestored(refresh);
-    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(() => {
+      if (isOnline()) load();
+    }, 15000);
+    const stopListening = onRestored(load);
+    window.addEventListener("focus", load);
+    const onLegacySync = (event) => {
+      if (event.detail.userId !== userId) return;
+      const { result } = event.detail;
+      setPending(result.remaining);
+      setLegacyError(result.rejected[0]?.message || (result.remaining.length ? "Sync is waiting for the server or your session." : ""));
+      if (result.synced) load();
+    };
+    window.addEventListener("attendance:legacy-sync", onLegacySync);
     return () => {
       window.clearInterval(timer);
       versionRef.current++;
       stopListening();
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", load);
+      window.removeEventListener("attendance:legacy-sync", onLegacySync);
     };
   }, [load, userId]);
 
   const submit = async (checkout) => {
     setSaving(true);
     try {
-      const location = checkout ? undefined : await getDeviceLocation();
       if (!isOnline()) {
-        toast.error("Attendance requires a connection. Request a correction if you missed a check-in.");
+        toast.error("Attendance is online-only. Reconnect and try again, or request a correction if you missed a check-in.");
         return;
       }
+      const location = checkout ? undefined : await getDeviceLocation();
       if (checkout) {
         await apiService.attendance.checkOut();
       } else {
@@ -117,6 +128,30 @@ const Attendance = () => {
       setLegacyError("");
     } catch (err) {
       setLegacyError(`Cannot archive the offline action: ${err.message}`);
+    }
+  };
+
+  const exportAttendance = async () => {
+    setExporting(true);
+    try {
+      const blob = await apiService.attendance.export({
+        format: "csv",
+        startDate: data.date,
+        endDate: data.date,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `attendance-${data.date}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Attendance exported successfully.");
+    } catch (err) {
+      toast.error(err.serverData?.message || "Attendance export failed.");
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -149,7 +184,8 @@ const Attendance = () => {
               <ul className="list-disc ml-5">
                 {pending.map(item => <li key={item.id}>{item.type === "checkin" ? "Check-in" : "Check-out"} at {new Date(item.clientTimestamp).toLocaleString()} <button type="button" onClick={() => markHandled(item)} className="underline">Mark handled</button></li>)}
               </ul>
-              <p>{legacyError || "Offline sync is no longer available."} Actions remain on this device; use the correction form below if needed.</p>
+              <p>{legacyError || "A final sync will be attempted when connected."} Unaccepted actions remain on this device; use the correction form below if needed.</p>
+              <button type="button" onClick={sync} className="underline">Retry legacy sync</button>
             </div>
           )}
           <button type="button" disabled={saving || connectivity !== "online" || !data.employee || (!open && (!data.employee.canCheckIn || checkedInToday))} onClick={() => submit(open)} className="mt-3 px-4 py-2 rounded bg-blue-600 text-white disabled:opacity-50">
@@ -178,8 +214,8 @@ const Attendance = () => {
                       <div className="mt-2 flex flex-wrap gap-1">
                         <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${statusColors[day.status] || "bg-slate-100 text-slate-700"}`}>{statusLabels[day.status] || day.status}{day.inferred ? " (inferred)" : ""}</span>
                         {day.leave && day.status !== "leave" && <span className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">Leave</span>}
-                        {day.workFromHome && <span className="rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">Work from home</span>}
-                        {day.halfDay && <span className="rounded-full bg-violet-50 px-2 py-1 text-xs text-violet-700" title={`${day.halfDay.startTime}–${day.halfDay.endTime} ${day.halfDay.timezone}`}>Half day</span>}
+                        {day.workFromHome && <span className="rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">Remote</span>}
+                        {day.halfDay && <span className="rounded-full bg-violet-50 px-2 py-1 text-xs text-violet-700" title={`${day.halfDay.startTime}–${day.halfDay.endTime} ${day.halfDay.timezone}`}>Hybrid</span>}
                       </div>
                     </td>
                   ))}
@@ -191,8 +227,18 @@ const Attendance = () => {
         {data.team && (
           <div className="bg-white rounded-lg shadow overflow-hidden">
             <div className="p-4">
-              <h3 className="font-semibold text-lg">Today’s team attendance</h3>
-              <p className="text-sm text-gray-600 mt-1">Present: {(counts.present || 0) + (counts.late || 0)} · Late: {counts.late || 0} · Leave: {counts.leave || 0} · Leave unverified: {counts["leave-unverified"] || 0} · Absent: {counts.absent || 0} · Pending: {counts.pending || 0} · Off: {counts.off || 0}</p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold text-lg">Today’s team attendance</h3>
+                  <p className="text-sm text-gray-600 mt-1">Present: {(counts.present || 0) + (counts.late || 0)} · Late: {counts.late || 0} · Leave: {counts.leave || 0} · Leave unverified: {counts["leave-unverified"] || 0} · Absent: {counts.absent || 0} · Pending: {counts.pending || 0} · Off: {counts.off || 0}</p>
+                </div>
+                {String(user?.role || "").toLowerCase() === "admin" && (
+                  <button type="button" onClick={exportAttendance} disabled={exporting} className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+                    <i className="fa-solid fa-file-export" />
+                    {exporting ? "Exporting..." : "Export attendance"}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -206,7 +252,7 @@ const Attendance = () => {
                     <tr key={employee.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3"><span className="font-medium text-slate-900">{employee.name}</span>{employee.employeeId && <span className="block text-xs text-slate-500">{employee.employeeId}</span>}</td>
                       <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusColors[employee.status] || "bg-slate-100 text-slate-700"}`}>{statusLabels[employee.status] || employee.status}</span></td>
-                      <td className="px-4 py-3 text-slate-600">{employee.workFromHome ? "Work from home" : "Not specified"}{employee.halfDay && <span className="block text-xs">Half day: {employee.halfDay.startTime}–{employee.halfDay.endTime} ({employee.halfDay.timezone})</span>}</td>
+                      <td className="px-4 py-3 text-slate-600">{employee.workArrangement || (employee.workFromHome ? "Remote" : "Not specified")}{employee.halfDay && <span className="block text-xs">Hybrid: {employee.halfDay.startTime}–{employee.halfDay.endTime} ({employee.halfDay.timezone})</span>}</td>
                       <td className="px-4 py-3 text-slate-600">{formatTeamTime(employee.checkInTime)}</td>
                       <td className="px-4 py-3 text-slate-600">{formatTeamTime(employee.checkOutTime)}</td>
                     </tr>

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { apiService } from "../../services/api";
 
-const label = (type) => type === "half-day" ? "Half day" : "Work from home";
+const label = (type) => ({ remote: "Remote", "work-from-home": "Remote", hybrid: "Hybrid", "half-day": "Hybrid", "on-site": "On-site" }[type] || type);
+const isHybrid = (type) => type === "hybrid" || type === "half-day";
 
 export default function AttendanceWorkRequests() {
   const [dialog, setDialog] = useState(null);
@@ -58,7 +59,7 @@ export default function AttendanceWorkRequests() {
     try {
       await apiService.attendance.requestWork({
         type: dialog, date: form.date,
-        ...(dialog === "half-day" && { startTime: form.startTime, endTime: form.endTime, reason: form.reason.trim(), description: form.description.trim() }),
+        ...(dialog === "hybrid" && { startTime: form.startTime, endTime: form.endTime, reason: form.reason.trim(), description: form.description.trim() }),
       });
       setDialog(null);
       toast.success("Request sent to your manager.");
@@ -104,8 +105,10 @@ export default function AttendanceWorkRequests() {
           </button>
           {showOptions && (
             <div id="work-request-options" className="flex flex-col gap-2 mt-3">
-              <button type="button" disabled={!requests?.canRequest || saving} onClick={() => open("half-day")} className="px-4 py-2 rounded-lg border border-indigo-600 text-indigo-700 disabled:opacity-50">Half day</button>
-              <button type="button" disabled={!requests?.canRequest || saving} onClick={() => open("work-from-home")} className="px-4 py-2 rounded-lg border border-indigo-600 text-indigo-700 disabled:opacity-50">Work from home</button>
+              <button type="button" disabled={!requests?.canRequest || saving} onClick={() => open("hybrid")} className="px-4 py-2 rounded-lg border border-indigo-600 text-indigo-700 disabled:opacity-50">Hybrid</button>
+              <button type="button" disabled={!requests?.canRequest || saving || requests?.workArrangement === "Remote"} onClick={() => open("remote")} className="px-4 py-2 rounded-lg border border-indigo-600 text-indigo-700 disabled:opacity-50">Remote</button>
+              {requests?.workArrangement === "Remote" && <button type="button" disabled={!requests?.canRequest || saving} onClick={() => open("on-site")} className="px-4 py-2 rounded-lg border border-indigo-600 text-indigo-700 disabled:opacity-50">On-site</button>}
+              {requests?.workArrangement === "Remote" && <p className="text-xs text-gray-600">Your profile is already Remote, so request On-site or Hybrid for a temporary change.</p>}
               {requests && !requests.canRequest && <p className="text-sm text-gray-600">An active employee profile is required to request work arrangements.</p>}
               {!requests && !error && <p className="text-sm text-gray-600">Loading work requests...</p>}
             </div>
@@ -116,14 +119,14 @@ export default function AttendanceWorkRequests() {
       {(requests?.pending.length > 0 || requests?.own.length > 0) && (
       <section className="lg:col-span-3 bg-white rounded-xl border border-[#dbe0e6] shadow-lg p-6">
       <h3 className="font-semibold text-lg">Work requests</h3>
-      <p className="text-sm text-gray-600">Requests require your manager’s approval. Check-in and check-out are still required.</p>
+      {/* <p className="text-sm text-gray-600">Requests require your manager’s approval. Check-in and check-out are still required.</p> */}
       {requests?.pending.length > 0 && (
         <div className="mt-4">
           <h4 className="font-semibold">Requests awaiting your review</h4>
           {requests.pending.map((request) => (
             <div key={request._id} className="border-t py-2">
-              <p>{request.employeeName} · {label(request.type)} · {request.date}{request.type === "half-day" && ` · ${request.startTime}–${request.endTime} (${request.timezone})`}</p>
-              {request.type === "half-day" && <div className="mt-1 text-sm text-gray-600"><p><strong>Reason:</strong> {request.reason || "Not provided"}</p><p className="whitespace-pre-wrap"><strong>Description:</strong> {request.description || "Not provided"}</p></div>}
+              <p>{request.employeeName} · {label(request.type)} · {request.date}{isHybrid(request.type) && ` · ${request.startTime}–${request.endTime} (${request.timezone})`}</p>
+              {isHybrid(request.type) && <div className="mt-1 text-sm text-gray-600"><p><strong>Reason:</strong> {request.reason || "Not provided"}</p><p className="whitespace-pre-wrap"><strong>Description:</strong> {request.description || "Not provided"}</p></div>}
               <div className="flex gap-2 mt-2">
                 <button type="button" disabled={saving} onClick={() => review(request._id, "approved")} className="px-3 py-1 bg-green-700 text-white rounded disabled:opacity-50">Approve</button>
                 <button type="button" disabled={saving} onClick={() => review(request._id, "rejected")} className="px-3 py-1 bg-red-700 text-white rounded disabled:opacity-50">Reject</button>
@@ -135,7 +138,7 @@ export default function AttendanceWorkRequests() {
       {requests?.own.length > 0 && (
         <div className="mt-4">
           <h4 className="font-semibold">Your requests</h4>
-          {requests.own.map((request) => <div key={request._id} className="border-t py-2 text-sm"><p>{label(request.type)} · {request.date}{request.type === "half-day" && ` · ${request.startTime}–${request.endTime} (${request.timezone})`} · {request.status}</p>{request.type === "half-day" && <p className="text-gray-600 whitespace-pre-wrap">Reason: {request.reason || "Not provided"} · {request.description || "No description provided"}</p>}</div>)}
+          {requests.own.map((request) => <div key={request._id} className="border-t py-2 text-sm"><p>{label(request.type)} · {request.date}{isHybrid(request.type) && ` · ${request.startTime}–${request.endTime} (${request.timezone})`} · {request.status}</p>{isHybrid(request.type) && <p className="text-gray-600 whitespace-pre-wrap">Reason: {request.reason || "Not provided"} · {request.description || "No description provided"}</p>}</div>)}
         </div>
       )}
       </section>
@@ -148,7 +151,7 @@ export default function AttendanceWorkRequests() {
               <label className="block text-sm font-medium">Date
                 <input required autoFocus type="date" value={form.date} onChange={(event) => setForm({ ...form, date: event.target.value })} className="mt-1 block w-full rounded border p-2" />
               </label>
-              {dialog === "half-day" && (
+              {dialog === "hybrid" && (
                 <>
                 <div className="grid grid-cols-2 gap-3">
                   <label className="block text-sm font-medium">Work from

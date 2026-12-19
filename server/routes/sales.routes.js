@@ -626,6 +626,9 @@ router.post('/orders/:id/record-payment', authMiddleware, async (req, res) => {
 // GET /api/sales/stats
 router.get('/stats', authMiddleware, async (req, res) => {
   try {
+    const now = new Date();
+    const currentPeriodStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const previousPeriodStart = new Date(currentPeriodStart.getTime() - 30 * 24 * 60 * 60 * 1000);
     const [totalOrders, fulfilledOrders, confirmedOrders, draftOrders, totalCustomers] =
       await Promise.all([
         SalesOrder.countDocuments(),
@@ -649,6 +652,22 @@ router.get('/stats', authMiddleware, async (req, res) => {
 
     const totalRevenue = revenueAgg[0]?.totalRevenue || 0;
     const totalPaid = revenueAgg[0]?.totalPaid || 0;
+
+    const [currentPeriodAgg, previousPeriodAgg] = await Promise.all([
+      SalesOrder.aggregate([
+        { $match: { status: { $nin: ['cancelled'] }, createdAt: { $gte: currentPeriodStart, $lte: now } } },
+        { $group: { _id: null, revenue: { $sum: '$totalAmount' } } },
+      ]),
+      SalesOrder.aggregate([
+        { $match: { status: { $nin: ['cancelled'] }, createdAt: { $gte: previousPeriodStart, $lt: currentPeriodStart } } },
+        { $group: { _id: null, revenue: { $sum: '$totalAmount' } } },
+      ]),
+    ]);
+    const currentPeriodRevenue = currentPeriodAgg[0]?.revenue || 0;
+    const previousPeriodRevenue = previousPeriodAgg[0]?.revenue || 0;
+    const revenueGrowthPercent = previousPeriodRevenue > 0
+      ? Math.round(((currentPeriodRevenue - previousPeriodRevenue) / previousPeriodRevenue) * 1000) / 10
+      : null;
 
     // Recent orders
     const recentOrders = await SalesOrder.find()
@@ -682,6 +701,9 @@ router.get('/stats', authMiddleware, async (req, res) => {
         totalRevenue: Math.round(totalRevenue * 100) / 100,
         totalPaid: Math.round(totalPaid * 100) / 100,
         unpaidAmount: Math.round(Math.max(0, totalRevenue - totalPaid) * 100) / 100,
+        currentPeriodRevenue: Math.round(currentPeriodRevenue * 100) / 100,
+        previousPeriodRevenue: Math.round(previousPeriodRevenue * 100) / 100,
+        revenueGrowthPercent,
       },
       recentOrders,
       topItems: topItemsAgg.map((item) => ({

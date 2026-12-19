@@ -66,7 +66,7 @@ function validateLocation(location) {
 }
 
 function scheduleForWorkRequest(schedule, request) {
-  if (request?.type !== 'half-day' || request.status !== 'approved') return schedule;
+  if (!['hybrid', 'half-day'].includes(request?.type) || request.status !== 'approved') return schedule;
   return { ...schedule, startTime: request.startTime, timezone: request.timezone, graceMinutes: request.graceMinutes };
 }
 
@@ -74,7 +74,7 @@ function teamStatus({ checkIn, verifiedLeave, unverifiedLeave, now, schedule, ha
   if (verifiedLeave) return 'leave';
   if (checkIn) return checkIn.status;
   if (unverifiedLeave) return 'leave-unverified';
-  if (halfDay?.status === 'approved' && halfDay.type === 'half-day') {
+  if (halfDay?.status === 'approved' && ['hybrid', 'half-day'].includes(halfDay.type)) {
     const time = localTime(now, halfDay.timezone);
     const [hours, minutes] = halfDay.startTime.split(':').map(Number);
     if (time.date === halfDay.date && time.seconds < (hours * 60 + minutes) * 60) return 'off';
@@ -106,7 +106,7 @@ function weeklyAttendance({ now, schedule, employee, records, leaves, workReques
     const unverifiedLeave = dailyLeaves.some(item => !item.authenticatedSubmission || !item.adminApproved ||
       String(item.attendanceEmployee) !== String(employee._id));
     const requests = workRequests.filter(item => item.date === date && item.status === 'approved');
-    const halfDay = requests.find(item => item.type === 'half-day');
+    const halfDay = requests.find(item => ['hybrid', 'half-day'].includes(item.type));
     const workingDay = schedule.workdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay());
     let status;
     if (record) status = record.status;
@@ -123,7 +123,7 @@ function weeklyAttendance({ now, schedule, employee, records, leaves, workReques
     return {
       date, status, inferred: status === 'absent',
       leave: verifiedLeave,
-      workFromHome: requests.some(item => item.type === 'work-from-home'),
+      workFromHome: requests.some(item => ['remote', 'work-from-home'].includes(item.type)),
       halfDay: halfDay ? { startTime: halfDay.startTime, endTime: halfDay.endTime, timezone: halfDay.timezone } : null,
       checkInTime: record?.checkInTime || null,
       checkOutTime: record?.checkOutTime || null,
