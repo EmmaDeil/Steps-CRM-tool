@@ -142,9 +142,77 @@ const HRM = () => {
     title: "",
     department: "",
     status: "draft",
-    experienceLevel: "",
+    experienceLevel: "mid",
     description: "",
+    jobSummary: "",
+    requirements: "",
+    reportsTo: "",
+    salaryMin: "",
+    salaryMax: "",
+    salaryCurrency: "NGN",
+    salaryPeriod: "annually",
+    locationId: "",
+    workArrangement: "On-site",
+    applicationDeadline: "",
+    employmentType: "full-time",
   });
+  const [jobLocations, setJobLocations] = useState([]);
+  const [jobTitleOptions, setJobTitleOptions] = useState([]);
+  const [jobTitlesLoading, setJobTitlesLoading] = useState(false);
+  const [createdJobLink, setCreatedJobLink] = useState("");
+  const [selectedRecruitment, setSelectedRecruitment] = useState(null);
+  const [jobApplications, setJobApplications] = useState([]);
+  const [applicationsLoading, setApplicationsLoading] = useState(false);
+
+  useEffect(() => {
+    apiService.get("/api/store-locations")
+      .then((response) => setJobLocations(Array.isArray(response) ? response : response?.data || []))
+      .catch(() => setJobLocations([]));
+  }, []);
+
+  useEffect(() => {
+    setJobTitlesLoading(true);
+    apiService.get("/api/job-titles")
+      .then((response) => setJobTitleOptions(Array.isArray(response?.jobTitles) ? response.jobTitles : []))
+      .catch(() => setJobTitleOptions([]))
+      .finally(() => setJobTitlesLoading(false));
+  }, []);
+
+  const loadJobApplications = async (requisition) => {
+    setSelectedRecruitment(requisition);
+    setApplicationsLoading(true);
+    try {
+      const result = await apiService.get(`/api/hr/requisitions/${requisition.id || requisition._id}/applications`);
+      setJobApplications(result?.applications || []);
+    } catch (error) {
+      toast.error(error.serverData?.message || "Failed to load applications");
+    } finally {
+      setApplicationsLoading(false);
+    }
+  };
+
+  const updateApplicationStatus = async (applicationId, status) => {
+    try {
+      const result = await apiService.patch(`/api/hr/applications/${applicationId}`, { status });
+      setJobApplications((current) => current.map((item) => item._id === applicationId ? result.application : item));
+      toast.success("Candidate progress updated");
+    } catch (error) {
+      toast.error(error.serverData?.message || "Failed to update candidate progress");
+    }
+  };
+
+  const publishRequisition = async (requisition) => {
+    try {
+      const result = await apiService.patch(`/api/hr/requisitions/${requisition.id || requisition._id}/status`, { status: "published" });
+      const url = result?.publicUrl || `${window.location.origin}/careers/${requisition.id || requisition._id}`;
+      setCreatedJobLink(url);
+      await navigator.clipboard?.writeText(url);
+      toast.success("Job published and application link copied");
+      await fetchAll();
+    } catch (error) {
+      toast.error(error.serverData?.message || "Unable to publish job");
+    }
+  };
 
   // Leave allocation form state
   const [leaveAllocationForm, setLeaveAllocationForm] = useState({
@@ -631,6 +699,22 @@ const HRM = () => {
     }
   };
 
+  const downloadApplicationCv = async (application) => {
+    try {
+      const file = await apiService.get(`/api/hr/applications/${application._id}/cv`, { responseType: "blob" });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = application.cv?.fileName || `${application.fullName || "candidate"}-cv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      toast.error(error.serverData?.message || "Failed to download candidate CV");
+    }
+  };
+
   const employeeColumns = useMemo(
     () => [
       {
@@ -1058,9 +1142,9 @@ const HRM = () => {
                       Organogram Configuration
                     </h2>
                     <p className="text-sm md:text-base text-slate-600 max-w-3xl">
-                      Set one department manager per department and optionally
-                      assign department heads. Every employee in a department
-                      reports to the selected department manager.
+                      Set one Manager, Department per department and optionally
+                      assign a Senior manager, Department. Every employee in a department
+                      reports to the selected Manager, Department.
                     </p>
                   </div>
 
@@ -1163,7 +1247,7 @@ const HRM = () => {
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <div className="space-y-1">
                               <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                                Department Manager
+                                Manager, Department
                               </label>
                               <select
                                 value={selectedDepartmentManager}
@@ -1191,7 +1275,7 @@ const HRM = () => {
                             {departmentBucket.department?._id ? (
                               <div className="space-y-1">
                                 <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                                  Department Head
+                                  Senior manager, Department
                                 </label>
                                 <select
                                   value={selectedDepartmentHead}
@@ -1378,7 +1462,7 @@ const HRM = () => {
                       Recruitment
                     </h3>
                   </div>
-                  {requisitions.slice(0, 2).map((r) => (
+                  {requisitions.map((r) => (
                     <div
                       key={r.id}
                       className="flex flex-col gap-2 border-b border-slate-100 dark:border-slate-700 pb-3 last:border-0 last:pb-0"
@@ -1391,6 +1475,7 @@ const HRM = () => {
                           {r.candidates} Candidates
                         </span>
                       </div>
+                      <span className="w-fit rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600">{r.status || "draft"}</span>
                       <div className="w-full bg-slate-100 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
                         <div
                           className="bg-purple-500 h-full rounded-full"
@@ -1402,8 +1487,14 @@ const HRM = () => {
                         <span>Interview</span>
                         <span>Offer</span>
                       </div>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button type="button" onClick={() => loadJobApplications(r)} className="text-xs font-semibold text-blue-600 hover:underline">View applications</button>
+                        {r.status === "published" ? <button type="button" onClick={() => { const link = `${window.location.origin}/careers/${r.id || r._id}`; navigator.clipboard?.writeText(link); setCreatedJobLink(link); toast.success("Application link copied"); }} className="text-xs font-semibold text-purple-600 hover:underline">Copy public link</button> : r.status === "draft" && <button type="button" onClick={() => publishRequisition(r)} className="text-xs font-semibold text-emerald-700 hover:underline">Publish job & get link</button>}
+                      </div>
                     </div>
                   ))}
+                  {createdJobLink && <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Public application link copied: <a className="break-all underline" href={createdJobLink} target="_blank" rel="noreferrer">{createdJobLink}</a></div>}
+                  {selectedRecruitment && <div className="rounded-lg border border-slate-200 p-4"><div className="flex items-center justify-between"><h4 className="font-semibold">Applications: {selectedRecruitment.title}</h4><button type="button" onClick={() => setSelectedRecruitment(null)} className="text-slate-500">×</button></div>{applicationsLoading ? <p className="mt-3 text-sm text-slate-500">Loading applications…</p> : jobApplications.length === 0 ? <p className="mt-3 text-sm text-slate-500">No applications received yet.</p> : <div className="mt-3 space-y-3">{jobApplications.map((application) => <div key={application._id} className="rounded border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold">{application.fullName}</p><p className="text-xs text-slate-500">{application.email} · {application.phone || "No phone"}</p></div><select value={application.status} onChange={(event) => updateApplicationStatus(application._id, event.target.value)} className="rounded border px-2 py-1 text-xs"><option value="new">New</option><option value="screening">Screening</option><option value="interview">Interview</option><option value="offer">Offer</option><option value="hired">Hired</option><option value="rejected">Rejected</option></select></div>{application.coverLetter && <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">{application.coverLetter}</p>}{application.resumeUrl && <a className="mt-1 inline-block text-xs text-blue-600 underline" href={application.resumeUrl} target="_blank" rel="noreferrer">Open resume</a>}{application.linkedinUrl && <a className="mt-1 inline-block text-xs text-blue-600 underline" href={application.linkedinUrl} target="_blank" rel="noreferrer">LinkedIn profile</a>}{application.cv?.fileName && <button type="button" className="ml-3 mt-1 inline-block text-xs text-blue-600 underline" onClick={() => downloadApplicationCv(application)}>Download CV ({application.cv.fileName})</button>}</div>)}</div>}</div>}
                 </div>
               </div>
 
@@ -2220,26 +2311,59 @@ const HRM = () => {
                   {/* Content */}
                   <div className="modal-content flex-1 overflow-y-auto p-6 md:p-8 space-y-6">
                     <form
+                      id="create-job-form"
                       className="space-y-6"
                       onSubmit={async (e) => {
                         e.preventDefault();
                         setJobFormLoading(true);
+                        setCreatedJobLink("");
                         try {
-                          await apiService.post("/api/hr/requisitions", {
+                          const result = await apiService.post("/api/hr/requisitions", {
                             title: jobForm.title,
                             department: jobForm.department,
                             status: jobForm.status,
                             experienceLevel: jobForm.experienceLevel,
                             description: jobForm.description,
+                            jobSummary: jobForm.jobSummary,
+                            requirements: jobForm.requirements.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
+                            reportsTo: jobForm.reportsTo,
+                            salaryRange: {
+                              min: jobForm.salaryMin,
+                              max: jobForm.salaryMax,
+                              currency: jobForm.salaryCurrency,
+                              period: jobForm.salaryPeriod,
+                            },
+                            locationId: jobForm.locationId,
+                            workArrangement: jobForm.workArrangement,
+                            applicationDeadline: jobForm.applicationDeadline || null,
+                            employmentType: jobForm.employmentType,
                           });
                           toast.success("Job posting created successfully");
+                          if (result?.data?.publicUrl || result?.publicUrl) {
+                            const publicUrl = result?.data?.publicUrl || result.publicUrl;
+                            setCreatedJobLink(publicUrl);
+                            try { await navigator.clipboard.writeText(publicUrl); toast.success("Public application link copied"); } catch { /* Clipboard permission is optional. */ }
+                          } else {
+                            toast("This job is a draft. Publish it from the Recruitment section to activate the application link.");
+                          }
                           setShowCreateJobModal(false);
                           setJobForm({
                             title: "",
                             department: "",
                             status: "draft",
-                            experienceLevel: "",
+                            experienceLevel: "mid",
                             description: "",
+                            jobSummary: "",
+                            requirements: "",
+                            reportsTo: "",
+                            salaryMin: "",
+                            salaryMax: "",
+                            salaryCurrency: "NGN",
+                            salaryPeriod: "annually",
+                            locationId: "",
+                            workArrangement: "On-site",
+                            applicationDeadline: "",
+                            employmentType: "full-time",
                           });
                           fetchAll();
                         } catch (error) {
@@ -2254,16 +2378,17 @@ const HRM = () => {
                           <p className="text-slate-700 text-sm font-medium pb-2">
                             Job Title <span className="text-red-500">*</span>
                           </p>
-                          <input
-                            type="text"
-                            placeholder="e.g. Senior Product Designer"
+                          <select
                             required
                             value={jobForm.title}
                             onChange={(e) =>
                               setJobForm({ ...jobForm, title: e.target.value })
                             }
-                            className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 placeholder:text-slate-400 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all"
-                          />
+                            className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all cursor-pointer"
+                          >
+                            <option value="">{jobTitlesLoading ? "Loading job titles..." : "Select job title"}</option>
+                            {jobTitleOptions.map((title) => <option key={title} value={title}>{title}</option>)}
+                          </select>
                         </label>
                         <label className="flex flex-col w-full">
                           <p className="text-slate-700 text-sm font-medium pb-2">
@@ -2336,6 +2461,65 @@ const HRM = () => {
                         </label>
                       </div>
 
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        <label className="flex flex-col w-full">
+                          <p className="text-slate-700 text-sm font-medium pb-2">Reports to</p>
+                          <input type="text" maxLength={160} placeholder="e.g. Head of Operations" value={jobForm.reportsTo} onChange={(e) => setJobForm({ ...jobForm, reportsTo: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4" />
+                        </label>
+                        <label className="flex flex-col w-full">
+                          <p className="text-slate-700 text-sm font-medium pb-2">Work arrangement</p>
+                          <select value={jobForm.workArrangement} onChange={(e) => setJobForm({ ...jobForm, workArrangement: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4">
+                            <option value="On-site">On-site</option><option value="Hybrid">Hybrid</option><option value="Remote">Remote</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        <label className="flex flex-col w-full">
+                          <p className="text-slate-700 text-sm font-medium pb-2">Store location</p>
+                          <select value={jobForm.locationId} onChange={(e) => setJobForm({ ...jobForm, locationId: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4">
+                            <option value="">Select location</option>{jobLocations.map((location) => <option key={location._id} value={location._id}>{location.name}{location.address ? ` — ${location.address}` : ""}</option>)}
+                          </select>
+                          {jobLocations.length === 0 && <span className="mt-1 text-xs text-slate-500">No active store locations found. Manage locations in Admin → Store Locations.</span>}
+                        </label>
+                        <label className="flex flex-col w-full">
+                          <p className="text-slate-700 text-sm font-medium pb-2">Application deadline</p>
+                          <input required={jobForm.status === "published"} type="date" min={new Date().toISOString().slice(0, 10)} value={jobForm.applicationDeadline} onChange={(e) => setJobForm({ ...jobForm, applicationDeadline: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4" />
+                          <span className="mt-1 text-xs text-slate-500">Applications close automatically at the end of this date.</span>
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        <label className="flex flex-col w-full">
+                          <p className="text-slate-700 text-sm font-medium pb-2">Employment type</p>
+                          <select value={jobForm.employmentType} onChange={(e) => setJobForm({ ...jobForm, employmentType: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4">
+                            <option value="full-time">Full-time</option><option value="part-time">Part-time</option><option value="contract">Contract</option><option value="internship">Internship</option>
+                          </select>
+                        </label>
+                        <div>
+                          <p className="text-slate-700 text-sm font-medium pb-2">Remuneration</p>
+                          <div className="grid grid-cols-2 gap-2">
+                            <input type="number" min="0" placeholder="Minimum" value={jobForm.salaryMin} onChange={(e) => setJobForm({ ...jobForm, salaryMin: e.target.value })} className="min-w-0 rounded-lg border border-slate-200 px-3 h-12" />
+                            <input type="number" min="0" placeholder="Maximum" value={jobForm.salaryMax} onChange={(e) => setJobForm({ ...jobForm, salaryMax: e.target.value })} className="min-w-0 rounded-lg border border-slate-200 px-3 h-12" />
+                          </div>
+                          <div className="mt-2 grid grid-cols-2 gap-2">
+                            <select value={jobForm.salaryCurrency} onChange={(e) => setJobForm({ ...jobForm, salaryCurrency: e.target.value })} className="rounded-lg border border-slate-200 px-3 h-10"><option value="NGN">NGN</option><option value="USD">USD</option><option value="GBP">GBP</option><option value="EUR">EUR</option></select>
+                            <select value={jobForm.salaryPeriod} onChange={(e) => setJobForm({ ...jobForm, salaryPeriod: e.target.value })} className="rounded-lg border border-slate-200 px-3 h-10"><option value="annually">Per year</option><option value="monthly">Per month</option><option value="hourly">Per hour</option></select>
+                          </div>
+                        </div>
+                      </div>
+
+                      <label className="flex flex-col w-full">
+                        <p className="text-slate-700 text-sm font-medium pb-2">Job summary <span className="text-red-500">*</span></p>
+                        <textarea required maxLength={1200} rows={3} placeholder="A concise overview of the role and its purpose." value={jobForm.jobSummary} onChange={(e) => setJobForm({ ...jobForm, jobSummary: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3" />
+                      </label>
+
+                      <label className="flex flex-col w-full">
+                        <p className="text-slate-700 text-sm font-medium pb-2">Job requirements</p>
+                        <textarea rows={4} placeholder="Enter one requirement per line" value={jobForm.requirements} onChange={(e) => setJobForm({ ...jobForm, requirements: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3" />
+                        <span className="mt-1 text-xs text-slate-500">Each line will appear as a separate requirement on the public listing.</span>
+                      </label>
+
                       <label className="flex flex-col w-full">
                         <p className="text-slate-700 text-sm font-medium pb-2">
                           Job Description{" "}
@@ -2367,12 +2551,8 @@ const HRM = () => {
                       Cancel
                     </button>
                     <button
-                      onClick={() => {
-                        const form = document.querySelector("form");
-                        form?.dispatchEvent(
-                          new Event("submit", { bubbles: true }),
-                        );
-                      }}
+                      type="submit"
+                      form="create-job-form"
                       disabled={jobFormLoading}
                       className="flex items-center justify-center px-6 py-3 rounded-lg text-sm font-medium bg-primary text-white shadow-md shadow-blue-500/20 hover:bg-blue-700 transition-all gap-2 disabled:opacity-50"
                     >

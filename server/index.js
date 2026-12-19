@@ -34,6 +34,8 @@ const ArchivedLogModel = require('./models/ArchivedLog');
 const PolicyModel = require('./models/Policy');
 const EmployeeModel = require('./models/Employee');
 const JobRequisitionModel = require('./models/JobRequisition');
+const JobApplicationModel = require('./models/JobApplication');
+const StoreLocationModel = require('./models/StoreLocation');
 const TrainingModel = require('./models/Training');
 const DepartmentModel = require('./models/Department');
 const JobTitleModel = require('./models/JobTitle');
@@ -381,6 +383,20 @@ async function start() {
     ['admin', 'security admin'].includes(
       String(user?.role || '').trim().toLowerCase(),
     );
+
+  const canManageRecruitment = (user) => {
+    if (hasAdminPrivileges(user)) return true;
+    const department = String(user?.department || '').trim().toLowerCase();
+    const jobTitle = String(user?.jobTitle || '').trim().toLowerCase();
+    return ['hr', 'human resources', 'people & culture', 'people operations'].includes(department) ||
+      /\b(hr|human resources|recruiter|talent acquisition|people operations)\b/.test(jobTitle);
+  };
+
+  const requireRecruitmentAccess = (req, res, next) => {
+    if (!req.user) return res.status(401).json({ success: false, message: 'Authentication required.' });
+    if (!canManageRecruitment(req.user)) return res.status(403).json({ success: false, message: 'HR recruitment access is required.' });
+    next();
+  };
 
   const canManageVendors = (user) =>
     hasAdminPrivileges(user) ||
@@ -6367,8 +6383,12 @@ async function start() {
   app.use('/api/hr/employees', require('./routes/employeeActivity.routes'));
 
   // Requisitions - Get all job requisitions
-  app.get('/api/hr/requisitions', async (req, res) => {
+  app.get('/api/hr/requisitions', authMiddleware, requireRecruitmentAccess, async (req, res) => {
     try {
+      await JobRequisitionModel.updateMany(
+        { status: 'published', applicationDeadline: { $lte: new Date() } },
+        { $set: { status: 'closed', closedAt: new Date() } },
+      );
       const requisitions = await JobRequisitionModel.find()
         .select('-__v')
         .sort({ createdAt: -1 })
@@ -6383,6 +6403,16 @@ async function start() {
         status: req.status,
         experienceLevel: req.experienceLevel,
         description: req.description,
+        jobSummary: req.jobSummary,
+        reportsTo: req.reportsTo,
+        salaryRange: req.salaryRange,
+        location: req.location,
+        locationId: req.locationId,
+        workArrangement: req.workArrangement,
+        applicationDeadline: req.applicationDeadline,
+        employmentType: req.employmentType,
+        requirements: req.requirements,
+        responsibilities: req.responsibilities,
         candidates: req.candidates || 0,
         progressPct: req.progressPct || 0,
         createdAt: req.createdAt,
@@ -6396,12 +6426,44 @@ async function start() {
   });
 
   // Add new requisition (job posting)
-  app.post('/api/hr/requisitions', async (req, res) => {
+  app.post('/api/hr/requisitions', authMiddleware, requireRecruitmentAccess, async (req, res) => {
     try {
-      const { title, department, status, experienceLevel, description } = req.body;
+      const { title, department, status, experienceLevel, description, jobSummary, reportsTo, salaryRange, locationId, workArrangement, applicationDeadline, employmentType, requirements, responsibilities } = req.body;
 
       if (!title || !department) {
         return res.status(400).json({ message: 'Title and department are required' });
+      }
+
+      const deadline = applicationDeadline ? new Date(applicationDeadline) : null;
+      if (applicationDeadline && !Number.isFinite(deadline.getTime())) {
+        return res.status(400).json({ message: 'Enter a valid application deadline.' });
+      }
+      if (deadline) deadline.setUTCHours(23, 59, 59, 999);
+      if ((status || 'draft') === 'published' && (!deadline || deadline <= new Date())) {
+        return res.status(400).json({ message: 'A future application deadline is required before publishing.' });
+      }
+      let selectedLocation = null;
+      if (locationId) {
+        if (!mongoose.isValidObjectId(locationId)) return res.status(400).json({ message: 'Select a valid location.' });
+        selectedLocation = await StoreLocationModel.findOne({ _id: locationId, isActive: true, isDeleted: false }).lean();
+        if (!selectedLocation) return res.status(400).json({ message: 'The selected location is unavailable.' });
+      }
+      if (workArrangement && !['On-site', 'Hybrid', 'Remote'].includes(workArrangement)) {
+        return res.status(400).json({ message: 'Select a valid work arrangement.' });
+      }
+      const parsedSalary = salaryRange || {};
+      const salaryMin = parsedSalary.min === '' || parsedSalary.min == null ? undefined : Number(parsedSalary.min);
+      const salaryMax = parsedSalary.max === '' || parsedSalary.max == null ? undefined : Number(parsedSalary.max);
+      if ((salaryMin !== undefined && (!Number.isFinite(salaryMin) || salaryMin < 0)) ||
+          (salaryMax !== undefined && (!Number.isFinite(salaryMax) || salaryMax < 0)) ||
+          (salaryMin !== undefined && salaryMax !== undefined && salaryMax < salaryMin)) {
+        return res.status(400).json({ message: 'Enter a valid compensation range.' });
+      }
+      if (parsedSalary.currency && !['NGN', 'USD', 'GBP', 'EUR'].includes(parsedSalary.currency)) {
+        return res.status(400).json({ message: 'Select a supported compensation currency.' });
+      }
+      if (parsedSalary.period && !['hourly', 'monthly', 'annually'].includes(parsedSalary.period)) {
+        return res.status(400).json({ message: 'Select a supported compensation period.' });
       }
 
       const newRequisition = new JobRequisitionModel({
@@ -6410,8 +6472,24 @@ async function start() {
         status: status || 'draft',
         experienceLevel: experienceLevel || 'mid',
         description: description || '',
+        jobSummary: jobSummary || '',
+        reportsTo: reportsTo || '',
+        salaryRange: {
+          ...(salaryMin !== undefined && { min: salaryMin }),
+          ...(salaryMax !== undefined && { max: salaryMax }),
+          currency: parsedSalary.currency || 'NGN',
+          period: parsedSalary.period || 'annually',
+        },
+        locationId: selectedLocation?._id || null,
+        location: selectedLocation ? [selectedLocation.name, selectedLocation.address].filter(Boolean).join(' — ') : '',
+        workArrangement: workArrangement || 'On-site',
+        applicationDeadline: deadline,
+        employmentType: employmentType || 'full-time',
+        requirements: Array.isArray(requirements) ? requirements : [],
+        responsibilities: Array.isArray(responsibilities) ? responsibilities : [],
         candidates: 0,
         progressPct: 0,
+        createdBy: req.user?._id,
       });
 
       await newRequisition.save();
@@ -6424,15 +6502,198 @@ async function start() {
         status: newRequisition.status,
         experienceLevel: newRequisition.experienceLevel,
         description: newRequisition.description,
+        jobSummary: newRequisition.jobSummary,
+        reportsTo: newRequisition.reportsTo,
+        salaryRange: newRequisition.salaryRange,
+        location: newRequisition.location,
+        locationId: newRequisition.locationId,
+        workArrangement: newRequisition.workArrangement,
+        applicationDeadline: newRequisition.applicationDeadline,
+        employmentType: newRequisition.employmentType,
+        requirements: newRequisition.requirements,
+        responsibilities: newRequisition.responsibilities,
         candidates: newRequisition.candidates,
         progressPct: newRequisition.progressPct,
         createdAt: newRequisition.createdAt,
+        publicUrl: newRequisition.status === 'published'
+          ? `${process.env.FRONTEND_URL}/careers/${newRequisition._id}`
+          : null,
       };
 
       res.status(201).json({ success: true, data: response });
     } catch (err) {
       console.error('Error creating requisition:', err);
       res.status(500).json({ success: false, message: 'Failed to create requisition', error: err.message });
+    }
+  });
+
+  app.patch('/api/hr/requisitions/:id/status', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const allowedStatuses = ['draft', 'published', 'closed', 'filled'];
+      if (!allowedStatuses.includes(req.body?.status)) {
+        return res.status(400).json({ message: 'Select a valid job status.' });
+      }
+      const current = await JobRequisitionModel.findById(req.params.id).lean();
+      if (!current) return res.status(404).json({ message: 'Job requisition not found.' });
+      if (req.body.status === 'published' && (!current.applicationDeadline || new Date(current.applicationDeadline) <= new Date())) {
+        return res.status(400).json({ message: 'Set a future application deadline before publishing this job.' });
+      }
+      const requisition = await JobRequisitionModel.findByIdAndUpdate(
+        req.params.id,
+        { $set: { status: req.body.status, ...(req.body.status === 'closed' ? { closedAt: new Date() } : { closedAt: null }) } },
+        { new: true, runValidators: true },
+      ).lean();
+      if (!requisition) return res.status(404).json({ message: 'Job requisition not found.' });
+      res.json({
+        requisition,
+        publicUrl: requisition.status === 'published'
+          ? `${process.env.FRONTEND_URL}/careers/${requisition._id}`
+          : null,
+      });
+    } catch (error) {
+      console.error('Error updating requisition status:', error);
+      res.status(500).json({ message: 'Failed to update job status.' });
+    }
+  });
+
+  // Public job details: deliberately outside authenticated application routes.
+  app.get('/api/public/jobs/:id', async (req, res) => {
+    try {
+      const job = await JobRequisitionModel.findById(req.params.id).select('-__v -createdBy -hiringManager').lean();
+      if (!job || job.status !== 'published') return res.status(404).json({ message: 'This job is not available.' });
+      if (job.applicationDeadline && new Date(job.applicationDeadline) <= new Date()) {
+        await JobRequisitionModel.updateOne({ _id: job._id, status: 'published' }, { $set: { status: 'closed', closedAt: new Date() } });
+        return res.status(410).json({ message: 'Applications for this job have closed.' });
+      }
+      res.json({ job });
+    } catch (error) {
+      res.status(404).json({ message: 'This job is not available.' });
+    }
+  });
+
+  app.post('/api/public/jobs/:id/applications', async (req, res) => {
+    try {
+      const job = await JobRequisitionModel.findById(req.params.id).lean();
+      if (!job || job.status !== 'published') return res.status(404).json({ message: 'This job is not available.' });
+      if (job.applicationDeadline && new Date(job.applicationDeadline) <= new Date()) {
+        await JobRequisitionModel.updateOne({ _id: job._id, status: 'published' }, { $set: { status: 'closed', closedAt: new Date() } });
+        return res.status(410).json({ message: 'The application deadline has passed. Applications are closed.' });
+      }
+      const { fullName, email, phone, coverLetter, linkedinUrl, cv } = req.body || {};
+      if (!fullName?.trim() || !/^\S+@\S+\.\S+$/.test(String(email || '').trim())) {
+        return res.status(400).json({ message: 'Full name and a valid email are required.' });
+      }
+      let normalizedLinkedinUrl = '';
+      if (linkedinUrl) {
+        try {
+          const parsedLinkedinUrl = new URL(linkedinUrl);
+          if (parsedLinkedinUrl.protocol !== 'https:' || !/(^|\.)linkedin\.com$/i.test(parsedLinkedinUrl.hostname)) throw new Error('Invalid LinkedIn URL');
+          normalizedLinkedinUrl = parsedLinkedinUrl.toString();
+        } catch {
+          return res.status(400).json({ message: 'Enter a valid LinkedIn profile URL.' });
+        }
+      }
+
+      let savedCv;
+      if (cv) {
+        const allowedTypes = {
+          'application/pdf': 'pdf',
+          'application/msword': 'doc',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+        };
+        const fileName = String(cv.fileName || '').replace(/[\\/\r\n]/g, '').slice(0, 255);
+        const extension = fileName.split('.').pop()?.toLowerCase();
+        const contentType = String(cv.contentType || '').toLowerCase();
+        const encodedData = String(cv.data || '').replace(/^data:[^;]+;base64,/, '');
+        const fileBuffer = Buffer.from(encodedData, 'base64');
+        const validSignature = extension === 'pdf'
+          ? fileBuffer.subarray(0, 5).toString() === '%PDF-'
+          : extension === 'docx'
+            ? fileBuffer[0] === 0x50 && fileBuffer[1] === 0x4b
+            : extension === 'doc'
+              ? fileBuffer.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))
+              : false;
+        if (!allowedTypes[contentType] || allowedTypes[contentType] !== extension || !validSignature ||
+            fileBuffer.length === 0 || fileBuffer.length > 5 * 1024 * 1024) {
+          return res.status(400).json({ message: 'Upload a valid PDF, DOC, or DOCX CV no larger than 5 MB.' });
+        }
+        savedCv = { fileName: fileName || `cv.${extension}`, contentType, fileSize: fileBuffer.length, data: fileBuffer.toString('base64') };
+      }
+
+      const application = await JobApplicationModel.create({
+        requisition: job._id,
+        fullName,
+        email,
+        phone,
+        coverLetter,
+        linkedinUrl: normalizedLinkedinUrl,
+        ...(savedCv && { cv: savedCv }),
+        statusHistory: [{ status: 'new' }],
+      });
+      await JobRequisitionModel.findByIdAndUpdate(job._id, { $inc: { candidates: 1 } });
+      const hrUsers = await UserModel.find({
+        status: 'Active',
+        $or: [
+          { role: { $in: ['Admin', 'HR', 'HR Manager'] } },
+          { department: { $regex: '^(HR|Human Resources|People & Culture|People Operations)$', $options: 'i' } },
+          { jobTitle: { $regex: '(HR|Human Resources|Recruiter|Talent Acquisition|People Operations)', $options: 'i' } },
+        ],
+      }).select('email').lean();
+      const recipients = hrUsers.map(user => user.email).filter(Boolean);
+      if (!recipients.length && process.env.HR_RECRUITMENT_EMAIL) recipients.push(process.env.HR_RECRUITMENT_EMAIL);
+      if (recipients.length && transporter) {
+        transporter.sendMail({
+          from: process.env.EMAIL_USER,
+          to: recipients.join(','),
+          subject: `New application received: ${job.title}`,
+          html: `<p>A new application was received for <strong>${job.title}</strong>.</p><p><strong>Candidate:</strong> ${fullName}<br><strong>Email:</strong> ${email}<br><strong>Phone:</strong> ${phone || 'Not provided'}<br><strong>LinkedIn:</strong> ${normalizedLinkedinUrl || 'Not provided'}<br><strong>CV:</strong> ${savedCv ? 'Uploaded and available in HRM' : 'Not provided'}</p><p>Open HRM to review the application and CV, and update the candidate's progress.</p>`,
+        }).catch(error => console.error('Recruitment notification email failed:', error));
+      }
+      res.status(201).json({ success: true, message: 'Application submitted successfully.' });
+    } catch (error) {
+      console.error('Error submitting job application:', error);
+      res.status(500).json({ message: 'Unable to submit application.' });
+    }
+  });
+
+  app.get('/api/hr/requisitions/:id/applications', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const applications = await JobApplicationModel.find({ requisition: req.params.id }).select('-cv.data').sort({ createdAt: -1 }).lean();
+      res.json({ applications });
+    } catch (error) {
+      res.status(500).json({ message: 'Failed to load applications.' });
+    }
+  });
+
+  app.get('/api/hr/applications/:id/cv', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const application = await JobApplicationModel.findById(req.params.id).select('cv').lean();
+      if (!application?.cv?.data) return res.status(404).json({ message: 'CV not found.' });
+      const safeName = String(application.cv.fileName || 'candidate-cv').replace(/[\\/\r\n";]/g, '_');
+      res.set('Content-Type', application.cv.contentType || 'application/octet-stream');
+      res.set('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.send(Buffer.from(application.cv.data, 'base64'));
+    } catch (error) {
+      res.status(500).json({ message: 'Failed to download CV.' });
+    }
+  });
+
+  app.patch('/api/hr/applications/:id', authMiddleware, requireRecruitmentAccess, async (req, res) => {
+    try {
+      const allowed = ['new', 'screening', 'interview', 'offer', 'hired', 'rejected'];
+      if (!allowed.includes(req.body?.status)) return res.status(400).json({ message: 'Invalid application status.' });
+      const application = await JobApplicationModel.findByIdAndUpdate(req.params.id, { $set: { status: req.body.status }, $push: { statusHistory: { status: req.body.status, changedBy: req.user._id } } }, { new: true, runValidators: true }).lean();
+      if (!application) return res.status(404).json({ message: 'Application not found.' });
+      const applications = await JobApplicationModel.find({ requisition: application.requisition }).select('status').lean();
+      const progressWeights = { new: 10, screening: 30, interview: 60, offer: 80, hired: 100, rejected: 0 };
+      const progressPct = applications.length
+        ? Math.round(applications.reduce((total, item) => total + (progressWeights[item.status] || 0), 0) / applications.length)
+        : 0;
+      await JobRequisitionModel.findByIdAndUpdate(application.requisition, { candidates: applications.length, progressPct });
+      res.json({ application });
+    } catch (error) {
+      res.status(500).json({ message: 'Failed to update application.' });
     }
   });
 
@@ -8926,6 +9187,19 @@ async function start() {
   };
 
   if (!isServerlessRuntime) {
+    const closeExpiredJobRequisitions = async () => {
+      try {
+        const result = await JobRequisitionModel.updateMany(
+          { status: 'published', applicationDeadline: { $lte: new Date() } },
+          { $set: { status: 'closed', closedAt: new Date() } },
+        );
+        if (result.modifiedCount) console.log(`⏱️ Closed ${result.modifiedCount} expired job posting(s)`);
+      } catch (error) {
+        console.error('Error closing expired job postings:', error);
+      }
+    };
+    closeExpiredJobRequisitions();
+    setInterval(closeExpiredJobRequisitions, 60 * 1000);
     scheduleInventoryExpiryAlertJob();
     runInventoryExpiryAlertJob().catch((err) => console.error('Error running initial inventory expiry alert job:', err));
     schedulePreventiveMaintenanceJob();

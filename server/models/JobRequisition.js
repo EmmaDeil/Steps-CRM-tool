@@ -24,6 +24,8 @@ const jobRequisitionSchema = new mongoose.Schema({
     type: String,
     trim: true,
   },
+  jobSummary: { type: String, trim: true, maxlength: 1200 },
+  reportsTo: { type: String, trim: true, maxlength: 160 },
   requirements: {
     type: [String],
     default: [],
@@ -45,6 +47,7 @@ const jobRequisitionSchema = new mongoose.Schema({
   salaryRange: {
     min: Number,
     max: Number,
+    period: { type: String, enum: ['hourly', 'monthly', 'annually'], default: 'annually' },
     currency: {
       type: String,
       default: 'USD',
@@ -53,6 +56,9 @@ const jobRequisitionSchema = new mongoose.Schema({
   location: {
     type: String,
   },
+  locationId: { type: mongoose.Schema.Types.ObjectId, ref: 'StoreLocation', default: null },
+  workArrangement: { type: String, enum: ['On-site', 'Hybrid', 'Remote'], default: 'On-site' },
+  applicationDeadline: { type: Date, default: null, index: true },
   employmentType: {
     type: String,
     enum: ['full-time', 'part-time', 'contract', 'internship'],

@@ -49,6 +49,8 @@ const EmployeeProfile = ({
   const [leaveAllocation, setLeaveAllocation] = useState(null);
   const [managerOptions, setManagerOptions] = useState([]);
   const [locationOptions, setLocationOptions] = useState([]);
+  const [jobTitleOptions, setJobTitleOptions] = useState([]);
+  const [jobTitlesLoading, setJobTitlesLoading] = useState(false);
   const [orgEmployees, setOrgEmployees] = useState([]);
   const [uploadingDocument, setUploadingDocument] = useState(false);
   const [deletingDocumentIndex, setDeletingDocumentIndex] = useState(null);
@@ -69,6 +71,29 @@ const EmployeeProfile = ({
   // Determine if viewing own profile
   const isOwnProfile = !employeeData || employee?._id === currentUser?._id;
   const isSelfProfileFromAvatar = isOwnProfile && fromProfile;
+
+  useEffect(() => {
+    let active = true;
+    setJobTitlesLoading(true);
+    apiService.get("/api/job-titles")
+      .then((response) => {
+        if (active) setJobTitleOptions(Array.isArray(response?.jobTitles) ? response.jobTitles : []);
+      })
+      .catch(() => {
+        if (active) setJobTitleOptions([]);
+      })
+      .finally(() => {
+        if (active) setJobTitlesLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const jobTitleOptionsWithCurrent = useMemo(() => {
+    const currentTitle = editingEmployee?.jobTitle?.trim();
+    return currentTitle && !jobTitleOptions.includes(currentTitle)
+      ? [currentTitle, ...jobTitleOptions]
+      : jobTitleOptions;
+  }, [editingEmployee?.jobTitle, jobTitleOptions]);
 
   const tabs = [
     { id: "overview", label: "Overview" },
@@ -763,8 +788,7 @@ const EmployeeProfile = ({
                         </div>
                       )}
                       {isHR && (
-                        <input
-                          type="text"
+                        <select
                           value={editingEmployee?.jobTitle || ""}
                           onChange={(e) =>
                             setEditingEmployee({
@@ -772,8 +796,11 @@ const EmployeeProfile = ({
                               jobTitle: e.target.value,
                             })
                           }
-                          className="text-gray-500 dark:text-gray-400 text-base px-2 py-1 border border-gray-300 dark:border-gray-600 rounded"
-                        />
+                          className="text-gray-500 dark:text-gray-400 text-base px-2 py-1 border border-gray-300 dark:border-gray-600 rounded dark:bg-gray-700 dark:text-white"
+                        >
+                          <option value="">{jobTitlesLoading ? "Loading job titles..." : "Select job title"}</option>
+                          {jobTitleOptionsWithCurrent.map((title) => <option key={title} value={title}>{title}</option>)}
+                        </select>
                       )}
                     </>
                   ) : (
@@ -2039,8 +2066,7 @@ const EmployeeProfile = ({
                         Job Title
                       </p>
                       {isEditing && isHR ? (
-                        <input
-                          type="text"
+                        <select
                           name="jobTitle"
                           value={editingEmployee?.jobTitle || ""}
                           onChange={(e) =>
@@ -2050,7 +2076,10 @@ const EmployeeProfile = ({
                             })
                           }
                           className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
-                        />
+                        >
+                          <option value="">{jobTitlesLoading ? "Loading job titles..." : "Select job title"}</option>
+                          {jobTitleOptionsWithCurrent.map((title) => <option key={title} value={title}>{title}</option>)}
+                        </select>
                       ) : (
                         <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
                           {employee?.jobTitle || "Not set"}

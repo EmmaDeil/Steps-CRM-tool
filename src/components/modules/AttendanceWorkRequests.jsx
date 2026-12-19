@@ -119,7 +119,7 @@ export default function AttendanceWorkRequests() {
       {(requests?.pending.length > 0 || requests?.own.length > 0) && (
       <section className="lg:col-span-3 bg-white rounded-xl border border-[#dbe0e6] shadow-lg p-6">
       <h3 className="font-semibold text-lg">Work requests</h3>
-      <p className="text-sm text-gray-600">Requests require your manager’s approval. Check-in and check-out are still required.</p>
+      {/* <p className="text-sm text-gray-600">Requests require your manager’s approval. Check-in and check-out are still required.</p> */}
       {requests?.pending.length > 0 && (
         <div className="mt-4">
           <h4 className="font-semibold">Requests awaiting your review</h4>

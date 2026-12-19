@@ -691,12 +691,12 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
                 onChange={(e) => setFormData({ ...formData, vendor: e.target.value })}
                 className="block w-full px-3 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               >
-                <option value="">Select vendor (optional)</option>
+                <option value="">Select vendor</option>
                 {vendors.map((vendor) => (
                   <option key={vendor._id} value={vendor._id}>{vendor.companyName} · {vendor.vendorId}</option>
                 ))}
               </select>
-              <p className="mt-1 text-xs text-gray-500">Linked to the vendor profile and saved as the warranty provider.</p>
+              {/* <p className="mt-1 text-xs text-gray-500">Linked to the vendor profile and saved as the warranty provider.</p> */}
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Warranty Expiry</label>
@@ -745,12 +745,12 @@ const CreateAssetModal = ({ onClose, onSuccess }) => {
           </div>
 
           <div className="border-t border-gray-200 pt-6">
-            <h4 className="text-lg font-semibold text-gray-900 mb-4">Asset Documents</h4>
+            <h4 className="text-lg font-semibold text-gray-900 mb-4">Documents</h4>
             <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-center transition hover:border-blue-400 hover:bg-blue-50">
               <span className="mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-blue-100 text-blue-700">
                 <i className="fa-solid fa-cloud-arrow-up text-lg"></i>
               </span>
-              <span className="text-sm font-semibold text-gray-700">Upload asset documents</span>
+              <span className="text-sm font-semibold text-gray-700">Upload documents</span>
               <span className="mt-1 text-xs text-gray-500">PDF, DOC, DOCX, JPG or PNG · Up to 5 MB each · Maximum 5 files</span>
               <input
                 type="file"
