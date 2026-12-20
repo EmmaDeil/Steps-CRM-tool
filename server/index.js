@@ -3463,7 +3463,7 @@ async function start() {
   });
 
   // Create new user
-  app.post('/api/users', async (req, res) => {
+  app.post('/api/users', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { fullName, email, role, permissions, invitedBy } = req.body;
 
@@ -3538,7 +3538,7 @@ async function start() {
   });
 
   // Update user
-  app.patch('/api/users/:id', async (req, res) => {
+  app.patch('/api/users/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { fullName, email, role, status, permissions } = req.body;
 
@@ -3618,7 +3618,7 @@ async function start() {
   });
 
   // Request password reset
-  app.post('/api/users/:id/reset-password', async (req, res) => {
+  app.post('/api/users/:id/reset-password', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const user = await UserModel.findById(req.params.id);
 
@@ -3648,7 +3648,7 @@ async function start() {
   });
 
   // Update user status (activate/deactivate)
-  app.patch('/api/users/:id/status', async (req, res) => {
+  app.patch('/api/users/:id/status', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
       const { status } = req.body;
 
@@ -7677,8 +7677,16 @@ async function start() {
   // USER PROFILE ENDPOINTS
   // =====================================================
 
-  // Get user profile by clerk ID
-  app.get('/api/user/profile/:id', async (req, res) => {
+  const requireOwnProfile = (req, res, next) => {
+    const id = req.params.id || req.body?.id;
+    if (!id || String(id) !== String(req.user._id)) {
+      return res.status(403).json({ success: false, error: 'You can only access your own profile' });
+    }
+    next();
+  };
+
+  // Get the authenticated user's profile.
+  app.get('/api/user/profile/:id', authMiddleware, requireOwnProfile, async (req, res) => {
     try {
       const { id } = req.params;
       const user = await api.getUserById(id);
@@ -7695,7 +7703,7 @@ async function start() {
   });
 
   // Create or update user profile
-  app.post('/api/user/profile', async (req, res) => {
+  app.post('/api/user/profile', authMiddleware, requireOwnProfile, async (req, res) => {
     try {
       const { id, email, fullName, phoneNumber, department, jobTitle, bio } = req.body;
 
@@ -7724,7 +7732,7 @@ async function start() {
   });
 
   // Update user profile
-  app.put('/api/user/profile/:id', async (req, res) => {
+  app.put('/api/user/profile/:id', authMiddleware, requireOwnProfile, async (req, res) => {
     try {
       const { id } = req.params;
       const { phoneNumber, department, jobTitle, bio, fullName, email } = req.body;
@@ -7749,7 +7757,7 @@ async function start() {
   });
 
   // Upload profile picture
-  app.post('/api/user/profile/:id/upload-picture', async (req, res) => {
+  app.post('/api/user/profile/:id/upload-picture', authMiddleware, requireOwnProfile, async (req, res) => {
     try {
       const { id } = req.params;
       const { pictureUrl } = req.body;

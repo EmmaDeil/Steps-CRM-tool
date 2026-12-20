@@ -39,6 +39,8 @@ const userSchema = new mongoose.Schema({
     enum: ['Active', 'Inactive', 'Pending'],
     default: 'Pending',
   },
+  // Independent of roles and module permissions; managed only by the admin endpoint.
+  attendanceRegularizationReviewer: { type: Boolean, default: false },
   permissions: {
     modules: [{
       moduleId: Number,

@@ -116,6 +116,7 @@ const Admin = () => {
   const [isDeletingUser, setIsDeletingUser] = useState(false);
   const [statusUpdatingByUser, setStatusUpdatingByUser] = useState({});
   const [passwordResettingByUser, setPasswordResettingByUser] = useState({});
+  const [reviewerUpdatingByUser, setReviewerUpdatingByUser] = useState({});
   const [showConfigureRolesModal, setShowConfigureRolesModal] = useState(false);
   const [showPasswordField, setShowPasswordField] = useState(false);
   const [selectedRoleTab, setSelectedRoleTab] = useState("Admin");
@@ -518,6 +519,22 @@ const Admin = () => {
         selectedModules: user.permissions?.modules || [],
       });
       setShowEditUserModal(true);
+    }
+  };
+
+  const handleReviewerAssignment = async (user) => {
+    const enabled = user.attendanceRegularizationReviewer !== true;
+    setReviewerUpdatingByUser((previous) => ({ ...previous, [user._id]: true }));
+    try {
+      const result = await apiService.put(`/api/admin/users/${user._id}/attendance-regularization-reviewer`, { enabled });
+      setUsers((previous) => previous.map((item) => item._id === user._id
+        ? { ...item, attendanceRegularizationReviewer: result.enabled } : item));
+      toast.success(result.enabled ? "Attendance reviewer access granted." : "Attendance reviewer access revoked.");
+    } catch (error) {
+      toast.error(error.serverData?.message || "Could not update attendance reviewer access. Refresh and retry.");
+      fetchUsers();
+    } finally {
+      setReviewerUpdatingByUser((previous) => ({ ...previous, [user._id]: false }));
     }
   };
 
@@ -1122,6 +1139,7 @@ const Admin = () => {
                   Manage system users, assign roles, and configure granular
                   permissions.
                 </p>
+                <p className="mt-1 text-sm text-gray-600">Attendance reviewer access only permits final review of manager-approved attendance corrections; it does not grant other HR permissions. Admins retain review access through their role.</p>
               </div>
               <button
                 onClick={() => setShowConfigureRolesModal(true)}
@@ -1233,9 +1251,19 @@ const Admin = () => {
                       </td>
                       <td className="px-6 py-4">
                         {getStatusBadge(user.status)}
+                        {user.attendanceRegularizationReviewer === true && <p className="mt-1 text-xs font-medium text-blue-700">Attendance reviewer assigned</p>}
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex flex-wrap justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleReviewerAssignment(user)}
+                            disabled={!!reviewerUpdatingByUser[user._id]}
+                            aria-label={`${user.attendanceRegularizationReviewer ? "Revoke" : "Grant"} attendance reviewer assignment for ${user.fullName || user.email}`}
+                            className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors disabled:opacity-60"
+                          >
+                            {reviewerUpdatingByUser[user._id] ? "Updating..." : user.attendanceRegularizationReviewer ? "Revoke attendance reviewer" : "Grant attendance reviewer"}
+                          </button>
                           <button
                             onClick={() => handleEditUser(user._id)}
                             className="px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors flex items-center gap-1.5"

@@ -8,6 +8,14 @@ const schema = new mongoose.Schema({
   status: { type: String, enum: ['present', 'late'], required: true },
   checkInTime: { type: Date, required: true },
   checkOutTime: { type: Date, default: null },
+  checkoutAssessment: {
+    type: new mongoose.Schema({
+      early: { type: Boolean, required: true },
+      scheduledEndTime: { type: String, required: true },
+      timezone: { type: String, required: true },
+    }, { _id: false }),
+    default: null,
+  },
   open: { type: Boolean, default: true },
   // Offline actions use a device-claimed time; the server receipt time is kept so admins can review them.
   offline: { type: Boolean, default: false },

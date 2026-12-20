@@ -207,6 +207,7 @@ export const AppProvider = ({ children }) => {
     userRole,
     setUserRole,
     notifications,
+    refreshNotifications: fetchNotifications,
     addNotification,
     markAsRead,
     clearNotifications,

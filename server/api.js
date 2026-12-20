@@ -267,40 +267,26 @@ async function updateTravelBooking(id, bookingData) {
 
 // User Profile functions
 async function getUserById(id) {
-  return UserModel.findOne({ id }).lean();
+  return UserModel.findById(id).lean();
 }
 
 async function createOrUpdateUserProfile(data) {
-  const { Id, email, fullName } = data;
-  
-  // Check if user exists
-  let user = await UserModel.findOne({ id: Id });
-  
-  if (user) {
-    // Update existing user
-    Object.assign(user, data, { updatedAt: new Date() });
-    return user.save();
-  } else {
-    // Create new user
-    return UserModel.create({
-      id: Id,
-      email,
-      fullName,
-      ...data,
-    });
-  }
+  const { id, email, fullName, phoneNumber, department, jobTitle, bio } = data;
+  return updateUserProfile(id, { email, fullName, phoneNumber, department, jobTitle, bio });
 }
 
 async function updateUserProfile(id, data) {
-  const user = await UserModel.findOne({ id });
+  const user = await UserModel.findById(id);
   if (!user) throw new Error('User not found');
-  
-  Object.assign(user, data, { updatedAt: new Date() });
+
+  for (const field of ['email', 'fullName', 'phoneNumber', 'department', 'jobTitle', 'bio']) {
+    if (data[field] !== undefined) user[field] = data[field];
+  }
   return user.save();
 }
 
 async function updateUserProfilePicture(id, pictureUrl) {
-  const user = await UserModel.findOne({ id });
+  const user = await UserModel.findById(id);
   if (!user) throw new Error('User not found');
   
   user.profilePicture = pictureUrl;

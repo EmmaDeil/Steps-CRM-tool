@@ -30,6 +30,7 @@ const systemSettingsSchema = new mongoose.Schema({
   reverseGeocoderPath: { type: String, default: '' },
   attendanceSchedule: {
     startTime: { type: String, default: '09:00' },
+    endTime: { type: String, default: '' },
     timezone: { type: String, default: 'Africa/Lagos' },
     graceMinutes: { type: Number, default: 20 },
     workdays: { type: [Number], default: [1, 2, 3, 4, 5] },

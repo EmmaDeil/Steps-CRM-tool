@@ -58,6 +58,7 @@ const DEFAULT_SETTINGS = {
   logoUrl: "",
   attendanceSchedule: {
     startTime: "09:00",
+    endTime: "",
     timezone: "Africa/Lagos",
     graceMinutes: 20,
     workdays: [1, 2, 3, 4, 5],
@@ -310,6 +311,11 @@ const SystemSettings = () => {
     }
     const { graceMinutes, workdays } = settings.attendanceSchedule;
     const grace = Number(graceMinutes);
+    const { startTime, endTime } = settings.attendanceSchedule;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) return "Enter a valid work start time.";
+    if (endTime && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime) || endTime <= startTime)) {
+      return "Work end time must be after the start time on the same day.";
+    }
     if (graceMinutes === "" || !Number.isInteger(grace) || grace < 0 || grace > 1439) {
       return "Grace period must be a whole number between 0 and 1439 minutes.";
     }
@@ -522,15 +528,24 @@ const SystemSettings = () => {
           <Section
             icon="fa-id-badge"
             title="Attendance Schedule"
-            description="Staff who check in after the start time plus grace period are marked late."
+            description="Check-ins after the grace period are marked late. The optional end time flags early check-outs without blocking them."
           >
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
               <Field label="Work start time" htmlFor="startTime">
                 <input
                   id="startTime"
                   type="time"
                   value={attendanceSchedule.startTime}
                   onChange={(e) => updateSchedule("startTime", e.target.value)}
+                  className={inputClass}
+                />
+              </Field>
+              <Field label="Work end time" htmlFor="endTime" hint="Optional; same-day schedules only. Uses the schedule timezone.">
+                <input
+                  id="endTime"
+                  type="time"
+                  value={attendanceSchedule.endTime || ""}
+                  onChange={(e) => updateSchedule("endTime", e.target.value)}
                   className={inputClass}
                 />
               </Field>

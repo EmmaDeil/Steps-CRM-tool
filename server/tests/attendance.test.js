@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, teamStatus, scheduleForWorkRequest, workingDaysBetween, weekDates, weeklyAttendance } = require('../utils/attendance');
+const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, teamStatus, scheduleForWorkRequest, assessCheckout, workingDaysBetween, weekDates, weeklyAttendance } = require('../utils/attendance');
 
 test('attendance day and late threshold use the configured timezone', () => {
   assert.equal(localTime(new Date('2026-12-17T23:30:00Z'), 'Africa/Lagos').date, '2026-12-18');
@@ -45,6 +45,28 @@ test('schedule rejects invalid timezones, workdays, and thresholds crossing midn
   assert.match(validateSchedule({ ...DEFAULT_SCHEDULE, workdays: [] }), /working day/);
   assert.match(validateSchedule({ ...DEFAULT_SCHEDULE, workdays: [1, 1] }), /working day/);
   assert.match(validateSchedule({ ...DEFAULT_SCHEDULE, startTime: '23:50', graceMinutes: 20 }), /midnight/);
+});
+
+test('work end is optional and must be a same-day time after start', () => {
+  assert.equal(validateSchedule({ ...DEFAULT_SCHEDULE, endTime: '' }), null);
+  assert.equal(validateSchedule({ ...DEFAULT_SCHEDULE, endTime: '17:00' }), null);
+  assert.match(validateSchedule({ ...DEFAULT_SCHEDULE, endTime: '25:00' }), /End time/);
+  assert.match(validateSchedule({ ...DEFAULT_SCHEDULE, endTime: '09:00' }), /after start/);
+  assert.match(validateSchedule({ ...DEFAULT_SCHEDULE, endTime: '08:00' }), /after start/);
+});
+
+test('checkout uses the configured timezone and end time without blocking checkout', () => {
+  const schedule = { ...DEFAULT_SCHEDULE, endTime: '17:00' };
+  const assess = time => assessCheckout(new Date(time), '2026-12-18', schedule, null);
+  assert.deepEqual(assess('2026-12-18T15:59:59Z'), { early: true, scheduledEndTime: '17:00', timezone: 'Africa/Lagos' });
+  assert.equal(assess('2026-12-18T16:00:00Z').early, false);
+  assert.equal(assess('2026-12-19T00:00:00Z').early, false);
+  assert.equal(assessCheckout(new Date('2026-12-19T12:00:00Z'), '2026-12-19', schedule), null);
+  assert.equal(assessCheckout(new Date('2026-12-18T12:00:00Z'), '2026-12-18', DEFAULT_SCHEDULE), null);
+  const hybrid = { type: 'hybrid', status: 'approved', startTime: '09:00', endTime: '14:00', timezone: 'Africa/Lagos', graceMinutes: 20 };
+  assert.equal(assessCheckout(new Date('2026-12-18T13:00:00Z'), '2026-12-18', schedule, hybrid).early, false);
+  assert.equal(assessCheckout(new Date('2026-12-18T12:59:59Z'), '2026-12-18', schedule, hybrid).early, true);
+  assert.equal(assessCheckout(new Date('2026-12-18T13:00:00Z'), '2026-12-18', schedule, { ...hybrid, status: 'pending' }).early, true);
 });
 
 test('location may be unavailable, but provided coordinates must be valid', () => {
