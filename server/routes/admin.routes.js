@@ -14,6 +14,47 @@ const { authMiddleware, requireRole } = require('../middleware/auth');
 router.use(authMiddleware);
 router.use(requireRole('Admin'));
 
+// A dedicated capability: generic user and role updates must never grant it.
+router.put('/users/:id/attendance-regularization-reviewer', async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id) || !req.body ||
+        Object.keys(req.body).length !== 1 || typeof req.body.enabled !== 'boolean') {
+        return res.status(400).json({ message: 'Provide a valid user ID and a boolean enabled value.' });
+    }
+    let session;
+    try {
+        session = await mongoose.startSession();
+        let updated;
+        await session.withTransaction(async () => {
+            const previous = await User.findById(req.params.id).session(session).lean();
+            if (!previous) {
+                const error = new Error('User not found.');
+                error.status = 404;
+                throw error;
+            }
+            if ((previous.attendanceRegularizationReviewer === true) === req.body.enabled) {
+                updated = previous;
+                return;
+            }
+            updated = await User.findByIdAndUpdate(req.params.id,
+                { $set: { attendanceRegularizationReviewer: req.body.enabled } },
+                { new: true, session, runValidators: true }).lean();
+            await AuditLog.create([{
+                actor: { userId: String(req.user._id), userName: req.user.fullName || req.user.email, userEmail: req.user.email, role: req.user.role },
+                action: 'User Updated', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
+                description: `${req.body.enabled ? 'Granted' : 'Revoked'} attendance regularization reviewer access for ${previous.fullName || previous.email}`,
+                metadata: { targetUserId: String(previous._id), capability: 'attendanceRegularizationReviewer', enabled: req.body.enabled },
+            }], { session });
+        });
+        res.json({ userId: String(updated._id), enabled: updated.attendanceRegularizationReviewer === true });
+    } catch (error) {
+        if (error.status) return res.status(error.status).json({ message: error.message });
+        console.error('Error updating attendance reviewer access:', error);
+        res.status(500).json({ message: 'Failed to update attendance reviewer access.' });
+    } finally {
+        if (session) await session.endSession();
+    }
+});
+
 const writeJobTitleAudit = (req, action, description, metadata = {}, session) => {
     const auditEntry = {
         actor: {

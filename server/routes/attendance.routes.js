@@ -1,6 +1,6 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const { authMiddleware, requireRole } = require('../middleware/auth');
+const { authMiddleware } = require('../middleware/auth');
 const Employee = require('../models/Employee');
 const User = require('../models/User');
 const LeaveRequest = require('../models/LeaveRequest');
@@ -9,7 +9,8 @@ const Regularization = require('../models/AttendanceRegularization');
 const WorkRequest = require('../models/AttendanceWorkRequest');
 const AuditLog = require('../models/AuditLog');
 const Settings = require('../models/SystemSettings');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, weekDates, weeklyAttendance } = require('../utils/attendance');
+const Notification = require('../models/Notification');
+const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, assessCheckout, weekDates, weeklyAttendance } = require('../utils/attendance');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -53,6 +54,24 @@ function respondError(res, error) {
   if (error.code === 11000) return res.status(409).json({ message: 'Already checked in today or an earlier check-in is still open.' });
   console.error('Attendance error:', error);
   return res.status(error.status || 500).json({ message: error.status ? error.message : 'Attendance operation failed.' });
+}
+
+// Best effort after commit: a failed notification must never undo attendance.
+async function notifyAttendance(userId, record, event) {
+  if (!userId) return; // A missing recipient must never become a broadcast.
+  try {
+    const checkIn = event === 'check-in';
+    const timestamp = new Date(checkIn ? record.checkInTime : record.checkOutTime).toISOString();
+    await Notification.create({
+      title: checkIn ? 'Welcome' : 'Goodbye',
+      message: `Your ${event} was recorded at ${timestamp}.`,
+      type: 'success', category: 'attendance', source: 'attendance',
+      sourceKey: `attendance:${record._id}:${event}`,
+      targetUser: userId,
+    });
+  } catch (error) {
+    console.error('Attendance notification creation failed:', error.message);
+  }
 }
 
 const normalizeWorkRequestType = (type) => ({
@@ -161,7 +180,7 @@ router.get('/', async (req, res) => {
               ? 'On-site'
               : (item.workArrangement === 'Onsite' ? 'On-site' : item.workArrangement);
         const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: currentSchedule, halfDay: hybridRequest });
-        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, department: item.department, workArrangement: effectiveArrangement || null, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, workFromHome: Boolean(requests.remote || requests['work-from-home']), halfDay: hybridRequest ? { startTime: hybridRequest.startTime, endTime: hybridRequest.endTime, timezone: hybridRequest.timezone } : null };
+        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, department: item.department, workArrangement: effectiveArrangement || null, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, checkoutAssessment: checkin?.checkoutAssessment || null, workFromHome: Boolean(requests.remote || requests['work-from-home']), halfDay: hybridRequest ? { startTime: hybridRequest.startTime, endTime: hybridRequest.endTime, timezone: hybridRequest.timezone } : null };
       });
     }
     res.json(response);
@@ -261,7 +280,7 @@ router.post('/work-requests', async (req, res) => {
     if (isHybridRequest(requestType)) {
       const validTime = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
       if (!validTime(startTime) || !validTime(endTime) || startTime >= endTime ||
-          validateSchedule({ ...currentSchedule, startTime })) {
+          validateSchedule({ ...currentSchedule, startTime, endTime })) {
         return res.status(400).json({ message: 'Select valid working hours on the same day, allowing for the grace period.' });
       }
       if (typeof reason !== 'string' || reason.trim().length < 3 || reason.trim().length > 200 ||
@@ -364,53 +383,149 @@ router.post('/work-requests/:id/review', async (req, res) => {
   }
 });
 
+const arrangementTypes = ['On-site', 'Hybrid', 'Remote'];
+
+function regularizationError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function validRegularizationDate(date) {
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+}
+
+// Only an unambiguous active account for the currently assigned employee is eligible.
+async function regularizationManager(employee, session) {
+  if (!employee || !mongoose.isValidObjectId(employee.managerId) || String(employee._id) === String(employee.managerId)) return null;
+  const managerQuery = Employee.findOne({ _id: employee.managerId, status: { $in: ['Active', 'On Leave'] } });
+  if (session) managerQuery.session(session);
+  const manager = await managerQuery.lean();
+  if (!manager?.email || !manager.email.trim()) return null;
+  const email = manager.email.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const filter = { email: { $regex: `^${email}$`, $options: 'i' } };
+  const employeesQuery = Employee.find(filter).limit(2);
+  const usersQuery = User.find({ ...filter, status: 'Active' }).limit(2);
+  if (session) { employeesQuery.session(session); usersQuery.session(session); }
+  const [employees, users] = await Promise.all([employeesQuery.lean(), usersQuery.lean()]);
+  if (employees.length !== 1 || String(employees[0]._id) !== String(manager._id) || users.length !== 1) return null;
+  return { employee: manager._id, user: users[0]._id };
+}
+
+function regularizationStage(request, manager) {
+  if (request.status !== 'pending') return null;
+  // Missing legacy fields and approvals from a former manager both require manager review.
+  return manager && request.managerApprovedAt &&
+    String(request.managerApprovedEmployee) === String(manager.employee) &&
+    String(request.managerApprovedBy) === String(manager.user) &&
+    String(request.managerApprovedBy) !== String(request.user) ? 'hr' : 'manager';
+}
+
+function canReviewRegularization(request, manager, user, stage) {
+  if (String(request.user) === String(user._id)) return false;
+  if (stage === 'manager') return Boolean(manager && String(manager.user) === String(user._id));
+  return stage === 'hr' && isRegularizationReviewer(user) && String(request.managerApprovedBy) !== String(user._id);
+}
+
+function isRegularizationReviewer(user) {
+  return ['HR', 'Admin'].includes(user.role) || user.attendanceRegularizationReviewer === true;
+}
+
+async function regularizationArrangement(employee, date, currentSchedule) {
+  const requests = await WorkRequest.find({ employee: employee._id, date, status: 'approved' }).lean();
+  const mapping = { remote: 'Remote', 'work-from-home': 'Remote', hybrid: 'Hybrid', 'half-day': 'Hybrid', 'on-site': 'On-site' };
+  const values = [...new Set(requests.map(item => mapping[item.type]).filter(Boolean))];
+  const profile = employee.workArrangement === 'Onsite' ? 'On-site' : employee.workArrangement;
+  const currentProfileArrangement = arrangementTypes.includes(profile) ? profile : null;
+  const historical = date < localTime(new Date(), currentSchedule.timezone).date;
+  const conflict = values.length > 1 || requests.some(item => !mapping[item.type]);
+  return {
+    date, timezone: currentSchedule.timezone,
+    value: conflict ? null : (values[0] || currentProfileArrangement),
+    source: conflict ? 'conflicting-work-requests' : (values.length ? 'approved-work-request' : (currentProfileArrangement ? 'current-employee-profile' : 'unknown')),
+    uncertain: conflict || (!values.length && (historical || !currentProfileArrangement)),
+    historicalProfileUnavailable: historical,
+    currentProfileArrangement,
+    workRequestIds: requests.map(item => item._id),
+  };
+}
+
+router.get('/regularizations/arrangement', async (req, res) => {
+  try {
+    if (!validRegularizationDate(req.query.date)) return res.status(400).json({ message: 'Provide a valid date in YYYY-MM-DD format.' });
+    const employee = await employeeFor(req.user, null, true);
+    const currentSchedule = await schedule();
+    res.json({ arrangement: await regularizationArrangement(employee, req.query.date, currentSchedule) });
+  } catch (error) { respondError(res, error); }
+});
+
 router.get('/regularizations', async (req, res) => {
   try {
-    const isAdmin = req.user.role === 'Admin';
-    const filter = isAdmin ? { status: 'pending' } : { user: req.user._id };
-    const requests = await Regularization.find(filter).sort({ createdAt: isAdmin ? 1 : -1 }).limit(100).lean();
-    if (!isAdmin || requests.length === 0) return res.json({ requests });
-    const records = await CheckIn.find({ $or: requests.map(item => ({ employee: item.employee, date: item.date })) })
-      .select('employee date checkInTime checkOutTime status updatedAt').lean();
+    let actorEmployee = null;
+    try { actorEmployee = await employeeFor(req.user, null, true); } catch (error) {
+      if (![403, 409].includes(error.status)) throw error;
+    }
+    const reports = actorEmployee ? await Employee.find({ managerId: String(actorEmployee._id) }).select('_id').lean() : [];
+    const filters = [{ user: req.user._id }];
+    if (reports.length) filters.push({ status: 'pending', employee: { $in: reports.map(item => item._id) } });
+    if (isRegularizationReviewer(req.user)) filters.push({ status: 'pending' });
+    const candidates = await Regularization.find({ $or: filters }).sort({ createdAt: -1 }).lean();
+    const managerCache = new Map();
+    const visible = [];
+    for (const item of candidates) {
+      const key = String(item.employee);
+      if (!managerCache.has(key)) {
+        const employee = await Employee.findOne({ _id: item.employee }).lean();
+        managerCache.set(key, await regularizationManager(employee));
+      }
+      const manager = managerCache.get(key);
+      const reviewStage = regularizationStage(item, manager);
+      const canReview = canReviewRegularization(item, manager, req.user, reviewStage);
+      if (String(item.user) === String(req.user._id) || canReview) {
+        visible.push({ ...item, reviewStage, canReview, managerAvailable: Boolean(manager) });
+      }
+    }
+    const records = visible.length ? await CheckIn.find({ $or: visible.map(item => ({ employee: item.employee, date: item.date })) })
+      .select('employee date checkInTime checkOutTime status updatedAt').lean() : [];
     const byDay = new Map(records.map(record => [`${record.employee}:${record.date}`, record]));
-    res.json({ requests: requests.map(item => ({ ...item, currentRecord: byDay.get(`${item.employee}:${item.date}`) || null })) });
-  } catch (error) {
-    respondError(res, error);
-  }
+    res.json({ requests: visible.map(item => ({ ...item, currentRecord: byDay.get(`${item.employee}:${item.date}`) || null })) });
+  } catch (error) { respondError(res, error); }
 });
 
 router.post('/regularizations', async (req, res) => {
   try {
-    const { checkInTime, checkOutTime, reason } = req.body || {};
+    const { checkInTime, checkOutTime, reason, requestedArrangement } = req.body || {};
     const start = new Date(checkInTime);
     const end = new Date(checkOutTime);
     if (typeof checkInTime !== 'string' || typeof checkOutTime !== 'string' ||
         !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) ||
         start >= end || end > new Date() || typeof reason !== 'string' ||
-        reason.trim().length < 3 || reason.trim().length > 1000) {
-      return res.status(400).json({ message: 'Provide valid past check-in and check-out times and a reason (3–1000 characters).' });
+        reason.trim().length < 3 || reason.trim().length > 1000 ||
+        (requestedArrangement !== undefined && !arrangementTypes.includes(requestedArrangement))) {
+      return res.status(400).json({ message: 'Provide valid past check-in and check-out times, a reason (3–1000 characters), and a valid requested arrangement.' });
     }
     const employee = await employeeFor(req.user, null, true);
     const currentSchedule = await schedule();
+    const date = localTime(start, currentSchedule.timezone).date;
+    if (date !== localTime(end, currentSchedule.timezone).date) {
+      return res.status(400).json({ message: 'Check-in and check-out must be on the same date in the attendance schedule timezone.' });
+    }
+    const authoritativeArrangement = await regularizationArrangement(employee, date, currentSchedule);
     const request = await Regularization.create({
       employee: employee._id, user: req.user._id,
       employeeName: `${employee.firstName} ${employee.lastName}`,
-      date: localTime(start, currentSchedule.timezone).date,
-      schedule: currentSchedule, checkInTime: start, checkOutTime: end, reason: reason.trim(),
+      date, schedule: currentSchedule, checkInTime: start, checkOutTime: end, reason: reason.trim(),
+      requestedArrangement, authoritativeArrangement,
     });
     res.status(201).json({ request });
-  } catch (error) {
-    respondError(res, error);
-  }
+  } catch (error) { respondError(res, error); }
 });
 
-router.post('/regularizations/:id/review', requireRole('Admin'), async (req, res) => {
+router.post('/regularizations/:id/review', async (req, res) => {
   const { decision, note, expectedRecord } = req.body || {};
   if (!mongoose.isValidObjectId(req.params.id) || !['approved', 'rejected'].includes(decision) ||
-      (note !== undefined && (typeof note !== 'string' || note.length > 1000)) ||
-      (decision === 'approved' && expectedRecord !== null &&
-        (!expectedRecord || !mongoose.isValidObjectId(expectedRecord.id) ||
-          (expectedRecord.updatedAt !== null && (typeof expectedRecord.updatedAt !== 'string' || !Number.isFinite(Date.parse(expectedRecord.updatedAt))))))) {
+      (note !== undefined && (typeof note !== 'string' || note.length > 1000))) {
     return res.status(400).json({ message: 'Invalid review.' });
   }
   let session;
@@ -418,25 +533,37 @@ router.post('/regularizations/:id/review', requireRole('Admin'), async (req, res
     session = await mongoose.startSession();
     let request;
     await session.withTransaction(async () => {
-      request = await Regularization.findOneAndUpdate(
-        { _id: req.params.id, status: 'pending' },
-        { $set: { status: decision, reviewedBy: req.user._id, reviewedAt: new Date(), reviewNote: (note || '').trim() } },
-        { new: true, session }
-      );
-      if (!request) {
-        const error = new Error('Request not found or already reviewed.');
-        error.status = 409;
-        throw error;
+      const pending = await Regularization.findOne({ _id: req.params.id, status: 'pending' }).session(session);
+      if (!pending) throw regularizationError(409, 'Request not found or already reviewed.');
+      const employee = await Employee.findOne({ _id: pending.employee }).session(session).lean();
+      const manager = await regularizationManager(employee, session);
+      const stage = regularizationStage(pending, manager);
+      if (!canReviewRegularization(pending, manager, req.user, stage)) {
+        throw regularizationError(403, 'You cannot review this request at its current stage.');
       }
+      if (stage === 'hr' && decision === 'approved' && expectedRecord !== null &&
+          (!expectedRecord || !mongoose.isValidObjectId(expectedRecord.id) ||
+            (expectedRecord.updatedAt !== null && (typeof expectedRecord.updatedAt !== 'string' || !Number.isFinite(Date.parse(expectedRecord.updatedAt)))))) {
+        throw regularizationError(400, 'A valid expectedRecord is required for final approval.');
+      }
+      // Serialize against manager reassignment and all attendance writers.
+      const employeeUpdate = await Employee.updateOne(
+        { _id: pending.employee, managerId: String(manager.employee) },
+        { $inc: { attendanceVersion: 1 } }, { session }
+      );
+      if (!employeeUpdate.matchedCount) throw regularizationError(409, 'The employee or current manager changed. Refresh and retry.');
+      const update = stage === 'manager' && decision === 'approved'
+        ? { managerApprovedBy: req.user._id, managerApprovedEmployee: manager.employee, managerApprovedAt: new Date(), managerReviewNote: (note || '').trim() }
+        : { status: decision, reviewedBy: req.user._id, reviewedAt: new Date(), reviewNote: (note || '').trim() };
+      const filter = { _id: pending._id, status: 'pending',
+        managerApprovedBy: pending.managerApprovedBy || null,
+        managerApprovedEmployee: pending.managerApprovedEmployee || null,
+        managerApprovedAt: pending.managerApprovedAt || null };
+      request = await Regularization.findOneAndUpdate(filter, { $set: update }, { new: true, session });
+      if (!request) throw regularizationError(409, 'Request has already been reviewed.');
       let before = null;
       let after = null;
-      if (decision === 'approved') {
-        const employeeUpdate = await Employee.updateOne({ _id: request.employee }, { $inc: { attendanceVersion: 1 } }, { session });
-        if (!employeeUpdate.matchedCount) {
-          const error = new Error('The employee no longer exists.');
-          error.status = 409;
-          throw error;
-        }
+      if (stage === 'hr' && decision === 'approved') {
         const currentSchedule = request.schedule;
         let record = await CheckIn.findOne({ employee: request.employee, date: request.date }).session(session);
         const updatedAt = record?.updatedAt ? record.updatedAt.toISOString() : null;
@@ -457,6 +584,7 @@ router.post('/regularizations/:id/review', requireRole('Admin'), async (req, res
         record.checkOutTime = request.checkOutTime;
         const halfDay = await WorkRequest.findOne({ employee: request.employee, date: request.date, type: { $in: ['hybrid', 'half-day'] }, status: 'approved' }).session(session).lean();
         record.status = isLate(request.checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present';
+        record.checkoutAssessment = assessCheckout(request.checkOutTime, request.date, currentSchedule, halfDay);
         record.open = false;
         await record.save({ session });
         after = { checkInTime: record.checkInTime, checkOutTime: record.checkOutTime, status: record.status, open: record.open };
@@ -464,8 +592,8 @@ router.post('/regularizations/:id/review', requireRole('Admin'), async (req, res
       await AuditLog.create([{
         actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
         action: 'Attendance Regularization', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
-        description: `${decision === 'approved' ? 'Approved' : 'Rejected'} attendance correction for ${request.employeeName}`,
-        metadata: { requestId: String(request._id), employeeId: String(request.employee), reason: request.reason, note: request.reviewNote, before, after },
+        description: `${decision === 'approved' ? 'Approved' : 'Rejected'} ${stage} attendance correction review for ${request.employeeName}`,
+        metadata: { requestId: String(request._id), employeeId: String(request.employee), stage, reason: request.reason, note: (note || '').trim(), before, after },
       }], { session });
     });
     res.json({ request });
@@ -528,6 +656,7 @@ router.post('/', async (req, res) => {
         attendanceLocation: location,
       }], { session });
     });
+    await notifyAttendance(req.user._id, record, 'check-in');
     res.status(201).json({ message: 'Checked in successfully', record });
   } catch (error) {
     respondError(res, error);
@@ -563,8 +692,13 @@ router.post('/checkout', async (req, res) => {
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
       let checkOutTime = now;
       const offline = req.body?.clientTimestamp !== undefined;
+      const open = await CheckIn.findOne({ employee: employee._id, open: true }).session(session).lean();
+      if (!open) {
+        const error = new Error('No open check-in was found.');
+        error.status = 409;
+        throw error;
+      }
       if (offline) {
-        const open = await CheckIn.findOne({ employee: employee._id, open: true }).session(session).lean();
         try {
           checkOutTime = validateClientTime(req.body.clientTimestamp, now, open?.checkInTime);
         } catch (validationError) {
@@ -572,9 +706,15 @@ router.post('/checkout', async (req, res) => {
           throw validationError;
         }
       }
+      const currentSchedule = await schedule();
+      const halfDay = await WorkRequest.findOne({ employee: employee._id, date: open.date, type: { $in: ['hybrid', 'half-day'] }, status: 'approved' }).session(session).lean();
+      const effectiveSchedule = scheduleForWorkRequest(currentSchedule, halfDay);
+      // Do not compare calendar dates across different schedule timezones.
+      const checkoutAssessment = open.timezone === effectiveSchedule.timezone
+        ? assessCheckout(checkOutTime, open.date, currentSchedule, halfDay) : null;
       record = await CheckIn.findOneAndUpdate(
-        { employee: employee._id, open: true },
-        { $set: { open: false, checkOutTime, ...(offline && { checkOutOffline: true, checkOutRecordedAt: now }), ...(requestId && { checkOutRequestId: requestId }) } },
+        { _id: open._id, employee: employee._id, open: true },
+        { $set: { open: false, checkOutTime, checkoutAssessment, ...(offline && { checkOutOffline: true, checkOutRecordedAt: now }), ...(requestId && { checkOutRequestId: requestId }) } },
         { new: true, session }
       );
       if (!record) {
@@ -592,6 +732,7 @@ router.post('/checkout', async (req, res) => {
         },
       }], { session });
     });
+    await notifyAttendance(req.user._id, record, 'check-out');
     res.json({ message: 'Checked out successfully', record });
   } catch (error) {
     respondError(res, error);

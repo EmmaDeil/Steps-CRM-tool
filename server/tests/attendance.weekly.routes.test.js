@@ -22,12 +22,13 @@ test('attendance response provides the authenticated employee a complete current
     next();
   });
   t.mock.method(Settings, 'findOne', () => ({ lean: async () => null }));
-  t.mock.method(Employee, 'find', () => {
-    const query = { limit: () => query, then: (resolve, reject) => Promise.resolve([employee]).then(resolve, reject) };
+  t.mock.method(Employee, 'find', (filter) => {
+    const employees = filter.email ? [employee] : [];
+    const query = { limit: () => query, lean: async () => employees, then: (resolve, reject) => Promise.resolve(employees).then(resolve, reject) };
     return query;
   });
   t.mock.method(CheckIn, 'find', (filter) => {
-    assert.equal(String(filter.employee), String(employee._id));
+    if (filter.employee) assert.equal(String(filter.employee), String(employee._id));
     const query = { sort: () => query, limit: () => query, lean: async () => [
       { date: today, status: 'present', checkInTime: new Date(), checkOutTime: null },
     ] };
@@ -35,12 +36,12 @@ test('attendance response provides the authenticated employee a complete current
   });
   t.mock.method(CheckIn, 'findOne', () => ({ lean: async () => null }));
   t.mock.method(LeaveRequest, 'find', (filter) => {
-    assert.equal(String(filter.$or[0].attendanceEmployee), String(employee._id));
+    if (filter.$or) assert.equal(String(filter.$or[0].attendanceEmployee), String(employee._id));
     return { lean: async () => [] };
   });
   t.mock.method(WorkRequest, 'find', (filter) => {
-    assert.equal(String(filter.employee), String(employee._id));
-    return { lean: async () => [{ date: today, status: 'approved', type: 'work-from-home' }] };
+    if (filter.employee) assert.equal(String(filter.employee), String(employee._id));
+    return { lean: async () => [{ employee: employee._id, date: today, status: 'approved', type: 'work-from-home' }] };
   });
   const app = express();
   app.use('/attendance', require('../routes/attendance.routes'));

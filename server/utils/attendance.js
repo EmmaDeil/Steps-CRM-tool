@@ -9,6 +9,12 @@ function validateSchedule(schedule) {
   if (!schedule || !/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.startTime || '')) {
     return 'Start time must be in HH:MM format';
   }
+  if (schedule.endTime != null && schedule.endTime !== '') {
+    if (typeof schedule.endTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.endTime)) {
+      return 'End time must be in HH:MM format';
+    }
+    if (schedule.endTime <= schedule.startTime) return 'End time must be after start time on the same day';
+  }
   if (typeof schedule.timezone !== 'string' || !schedule.timezone.trim()) return 'Invalid attendance timezone';
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: schedule.timezone }).format();
@@ -67,7 +73,23 @@ function validateLocation(location) {
 
 function scheduleForWorkRequest(schedule, request) {
   if (!['hybrid', 'half-day'].includes(request?.type) || request.status !== 'approved') return schedule;
-  return { ...schedule, startTime: request.startTime, timezone: request.timezone, graceMinutes: request.graceMinutes };
+  return { ...schedule, startTime: request.startTime, endTime: request.endTime || schedule.endTime, timezone: request.timezone, graceMinutes: request.graceMinutes };
+}
+
+// Checkout classification is advisory and reflects the schedule at checkout,
+// or the snapshot saved with a regularization request; it never closes a shift.
+function assessCheckout(checkOutTime, date, schedule, request) {
+  const effective = scheduleForWorkRequest(schedule, request);
+  if (!effective?.endTime || !/^([01]\d|2[0-3]):[0-5]\d$/.test(effective.endTime)) return null;
+  const checkout = localTime(checkOutTime, effective.timezone);
+  const workday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  if (!effective.workdays.includes(workday) && !(['hybrid', 'half-day'].includes(request?.type) && request.status === 'approved')) return null;
+  const [hours, minutes] = effective.endTime.split(':').map(Number);
+  return {
+    early: checkout.date < date || (checkout.date === date && checkout.seconds < (hours * 60 + minutes) * 60),
+    scheduledEndTime: effective.endTime,
+    timezone: effective.timezone,
+  };
 }
 
 function teamStatus({ checkIn, verifiedLeave, unverifiedLeave, now, schedule, halfDay }) {
@@ -127,6 +149,7 @@ function weeklyAttendance({ now, schedule, employee, records, leaves, workReques
       halfDay: halfDay ? { startTime: halfDay.startTime, endTime: halfDay.endTime, timezone: halfDay.timezone } : null,
       checkInTime: record?.checkInTime || null,
       checkOutTime: record?.checkOutTime || null,
+      checkoutAssessment: record?.checkoutAssessment || null,
     };
   });
 }
@@ -159,4 +182,4 @@ function validateRequestId(value) {
   return value;
 }
 
-module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, workingDaysBetween, weekDates, weeklyAttendance };
+module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, assessCheckout, workingDaysBetween, weekDates, weeklyAttendance };
