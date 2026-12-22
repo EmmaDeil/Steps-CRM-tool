@@ -784,18 +784,25 @@ cd ..
 
 ```env
 VITE_API_BASE_URL=http://localhost:4000
+VITE_API_URL=http://localhost:4000
 ```
 
 3. Create server/.env:
 
 ```env
 MONGODB_URI=mongodb://localhost:27017/ping
-JWT_SECRET=change_me
-JWT_REFRESH_SECRET=change_me_refresh
+JWT_SECRET=<unique-random-secret>
+JWT_REFRESH_SECRET=<different-unique-random-secret>
 PORT=4000
+FRONTEND_URL=http://localhost:5173
+EMAIL_HOST=<smtp-host>
+EMAIL_PORT=587
+EMAIL_USER=<smtp-username>
+EMAIL_PASSWORD=<smtp-password>
 INVENTORY_EXPIRY_ALERT_DAYS=30
-INVENTORY_ALERT_EMAILS=ops@company.com,warehouse@company.com
 ```
+
+Use a running local MongoDB instance or replace `MONGODB_URI` with your own connection string. Generate each JWT secret independently with `node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"`. Supply real SMTP credentials for email features; do not use placeholder values. `INVENTORY_ALERT_EMAILS` is an optional comma-separated list of recipients. Frontend `VITE_` variables are exposed to the browser: never put credentials or JWT secrets in the root `.env`. Both `.env` files are ignored by Git.
 
 4. Start backend:
 
@@ -813,6 +820,8 @@ npm run dev
 Frontend URL: http://localhost:5173 (fixed port; Vite fails instead of picking another, and the backend CORS allows only this origin outside production plus `FRONTEND_URL`).
 
 Backend startup requires `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, and non-empty `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASSWORD` in `server/.env`. If you see `Cannot find module`, run `npm install` inside `server`.
+
+The sign-in screen reveals the password field once the email format is valid and the sign-in button once the entered password reaches the current password-policy minimum. Passwords created under an older, shorter policy may need to be reset before users can sign in. The policy minimum is not an exact password length; sign-in still checks the full password on the server.
 
 ## Attendance and Connectivity
 

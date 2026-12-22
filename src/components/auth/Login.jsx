@@ -1,8 +1,12 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../context/useAuth";
 import toast from "react-hot-toast";
 import { getDeviceLocation } from "../../utils/deviceLocation";
+import api from "../../services/api";
+import { onRestored } from "../../services/connectivity";
+import { Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
+import { canSubmitLogin, isValidLoginEmail } from "./loginRules";
 
 const Login = ({ onSwitchMode, isEmbedded = false }) => {
   const navigate = useNavigate();
@@ -17,6 +21,29 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [loginFailed, setLoginFailed] = useState(false);
   const [shareLocation, setShareLocation] = useState(true);
+  const [minimumPasswordLength, setMinimumPasswordLength] = useState(null);
+  const [policyError, setPolicyError] = useState(false);
+
+  const loadPasswordPolicy = useCallback(async () => {
+    setPolicyError(false);
+    try {
+      const policy = await api.get("/api/auth/password-policy");
+      if (!Number.isInteger(policy?.minLength) || policy.minLength < 1) {
+        throw new Error("Invalid password policy");
+      }
+      setMinimumPasswordLength(policy.minLength);
+    } catch (error) {
+      console.error("Could not load password policy:", error);
+      setMinimumPasswordLength(null);
+      setPolicyError(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isEmbedded) return undefined;
+    loadPasswordPolicy();
+    return onRestored(loadPasswordPolicy);
+  }, [isEmbedded, loadPasswordPolicy]);
 
   // MFA state
   const [mfaStep, setMfaStep] = useState(false);
@@ -40,9 +67,11 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
     const email = (formData.email || "").toString().trim();
     const password = (formData.password || "").toString();
     if (!email || !password) return false;
-    if (!/^\S+@\S+\.\S+$/.test(email)) return false;
-    return true;
+    if (!isValidLoginEmail(email)) return false;
+    return !isEmbedded || canSubmitLogin(email, password, minimumPasswordLength);
   };
+
+  const isEmailValid = isValidLoginEmail(formData.email);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -52,9 +81,13 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
     const email = (formData.email || "").toString().trim();
     const password = (formData.password || "").toString();
     if (!email) newErrors.email = "Email is required";
-    else if (!/^\S+@\S+\.\S+$/.test(email))
+    else if (!isValidLoginEmail(email))
       newErrors.email = "Enter a valid email";
     if (!password) newErrors.password = "Password is required";
+    else if (isEmbedded && minimumPasswordLength === null)
+      newErrors.password = "Password requirements could not be loaded.";
+    else if (isEmbedded && password.length < minimumPasswordLength)
+      newErrors.password = `Enter at least ${minimumPasswordLength} characters.`;
     setErrors(newErrors);
     if (Object.keys(newErrors).length > 0) return;
 
@@ -170,11 +203,10 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
   if (isEmbedded) {
     return (
       <div className="w-full">
-        <div className="mb-6 auth-fade-up">
-          <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Welcome Back</h2>
-          <p className="text-xs text-slate-500 mt-1">
-            Sign in to access your enterprise dashboard
-          </p>
+        <div className="mb-8 auth-fade-up">
+          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">Your workspace</p>
+          <h2 className="text-3xl font-semibold tracking-tight text-slate-900">Welcome back</h2>
+          <p className="mt-2 text-sm text-slate-500">Sign in to continue to Ping.</p>
         </div>
 
         {mfaStep ? (
@@ -217,31 +249,33 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
             </button>
           </form>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4 auth-stagger">
+          <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Email Address
+              <label htmlFor="login-email" className="mb-2 block text-sm font-medium text-slate-700">
+                Email address
               </label>
               <div className="relative">
                 <input
+                  id="login-email"
                   name="email"
                   type="email"
                   required
+                  autoComplete="username"
                   value={formData.email}
                   onChange={handleChange}
                   placeholder="name@company.com"
-                  className="w-full pl-10 pr-3 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-all"
+                  className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-11 pr-4 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
                 />
-                <i className="fa-solid fa-envelope absolute left-3.5 top-3.5 text-xs text-slate-400"></i>
+                <Mail aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               </div>
               {errors.email && (
                 <p className="text-[11px] text-red-500 mt-1">{errors.email}</p>
               )}
             </div>
 
-            <div>
+            {isEmailValid && <div>
               <div className="flex justify-between items-center mb-1">
-                <label className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="login-password" className="block text-sm font-medium text-slate-700">
                   Password
                 </label>
                 {!loginFailed && (
@@ -256,29 +290,42 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
               </div>
               <div className="relative">
                 <input
+                  id="login-password"
                   name="password"
                   type={showPassword ? "text" : "password"}
                   required
+                  autoComplete="current-password"
                   value={formData.password}
                   onChange={handleChange}
                   placeholder="••••••••"
-                  className="w-full pl-10 pr-10 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-all"
+                  className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-11 pr-12 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
                 />
-                <i className="fa-solid fa-lock absolute left-3.5 top-3.5 text-xs text-slate-400"></i>
+                <LockKeyhole aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-3 text-xs text-slate-400 hover:text-slate-600"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  <i className={`fa-solid ${showPassword ? "fa-eye-slash" : "fa-eye"}`}></i>
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              {minimumPasswordLength !== null && formData.password.length > 0 && formData.password.length < minimumPasswordLength && (
+                <p className="mt-2 text-xs text-slate-500">Enter at least {minimumPasswordLength} characters to continue.</p>
+              )}
               {errors.password && (
                 <p className="text-[11px] text-red-500 mt-1">{errors.password}</p>
               )}
-            </div>
+            </div>}
 
-            <div className="flex items-center justify-between text-xs pt-1">
+            {isEmailValid && policyError && (
+              <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                Couldn't load password requirements.{" "}
+                <button type="button" onClick={loadPasswordPolicy} className="font-semibold underline">Try again</button>
+              </div>
+            )}
+
+            {isEmailValid && <div className="flex items-center justify-between text-xs pt-1">
               <label className="flex items-center gap-2 cursor-pointer text-slate-600 hover:text-slate-800">
                 <input
                   type="checkbox"
@@ -289,19 +336,19 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
                 />
                 <span>Remember this session</span>
               </label>
-            </div>
+            </div>}
 
-            <label className="flex items-start gap-2 text-xs text-slate-600">
+            {isEmailValid && <label className="flex items-start gap-2 text-xs text-slate-600">
               <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
               Share approximate device location for the admin audit log (optional).
-            </label>
-            <button
+            </label>}
+            {isEmailValid && isLoginComplete() && <button
               type="submit"
-              disabled={isLoading || !isLoginComplete()}
-              className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+              disabled={isLoading}
+              className="mt-2 w-full rounded-xl bg-indigo-600 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {isLoading ? "Signing in..." : "Sign In to Dashboard"}
-            </button>
+              {isLoading ? "Signing in..." : "Sign in"}
+            </button>}
 
             {loginFailed ? (
               <div className="text-center pt-3 text-xs auth-fade-up">

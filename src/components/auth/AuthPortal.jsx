@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import Login from "./Login";
 import Signup from "./Signup";
 import ForgotPassword from "./ForgotPassword";
-import { ShieldCheck, CheckCircle, Building2 } from "lucide-react";
+import { Building2, Layers3, ArrowUpRight } from "lucide-react";
 
 const MODES = ["login", "signup", "forgot-password"];
 
@@ -56,65 +56,31 @@ const AuthPortal = () => {
       <div className="absolute -top-8 -left-8 w-[26rem] h-[26rem] bg-indigo-300/40 rounded-full blur-3xl pointer-events-none auth-float"></div>
       <div className="absolute -bottom-12 -right-8 w-[26rem] h-[26rem] bg-blue-300/40 rounded-full blur-3xl pointer-events-none auth-float-delayed"></div>
 
-      {/* Left Side: SaaS Showcase Hero Panel — full viewport height, hidden below lg */}
-      <div className="hidden lg:flex lg:w-[42%] xl:w-[38%] shrink-0 h-full bg-gradient-to-br from-indigo-600 via-blue-600 to-indigo-800 auth-gradient-shift p-10 xl:p-14 flex-col justify-between relative overflow-hidden text-white z-10">
-        <div className="absolute -right-16 -bottom-16 w-64 h-64 bg-white/10 rounded-full blur-2xl pointer-events-none auth-float"></div>
-        <div className="absolute -left-24 top-1/4 w-64 h-64 bg-indigo-400/20 rounded-full blur-3xl pointer-events-none auth-float-delayed"></div>
+      <div className="relative z-10 hidden h-full shrink-0 flex-col justify-between overflow-hidden bg-slate-950 p-10 text-white lg:flex lg:w-[42%] xl:w-[40%] xl:p-14">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-32 top-1/4 h-96 w-96 rounded-full bg-indigo-600/30 blur-3xl"></div>
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-40 -left-20 h-80 w-80 rounded-full bg-blue-500/20 blur-3xl"></div>
 
-        {/* Brand Header */}
-        <div>
-          <div className="flex items-center gap-3 mb-8">
-            <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 p-0.5 shadow-lg flex items-center justify-center">
-              <div className="w-full h-full bg-white rounded-[14px] flex items-center justify-center">
-                <Building2 className="w-6 h-6 text-indigo-600" />
-              </div>
-            </div>
-            <div>
-              <h1 className="text-xl font-black tracking-tight text-white flex items-center gap-2">
-                Ping
-              </h1>
-              <p className="text-xs text-indigo-100">Enterprise Operating Platform</p>
-            </div>
+        <div className="relative flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-indigo-700">
+            <Building2 className="h-6 w-6" />
           </div>
+          <span className="text-xl font-bold tracking-tight">Ping</span>
+        </div>
 
-          {/* Headline */}
-          <div className="space-y-4 mb-8">
-            <h2 className="text-2xl xl:text-3xl font-bold text-white leading-tight">
-              Streamline operations across your <span className="text-indigo-200 underline decoration-indigo-300/40">entire enterprise</span>
-            </h2>
-            <p className="text-sm text-indigo-100 leading-relaxed">
-              Integrated Procurement, Sales Workflows, Multi-level Approvals, Financial Accounting, and Automated Stock Control in one platform.
-            </p>
+        <div className="relative max-w-md">
+          <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/15 bg-white/10">
+            <Layers3 className="h-6 w-6 text-indigo-200" />
           </div>
-
-          {/* Feature Highlights List */}
-          <div className="space-y-3.5 my-6 auth-stagger">
-            {[
-              { title: "Material Request & Payment Gate", desc: "5-stage procurement workflow with GRN inventory sync" },
-              { title: "Multi-level Approval Engine", desc: "Configurable approval chains and role routing" },
-              { title: "Real-Time Ping", desc: "Never miss updates with instant notifications and live data sync" },
-            ].map((feat, idx) => (
-              <div
-                key={idx}
-                className="flex items-start gap-3 p-3 rounded-xl bg-white/10 border border-white/15 backdrop-blur-sm hover:bg-white/15 hover:translate-x-1 transition-all duration-300"
-              >
-                <CheckCircle className="w-5 h-5 text-indigo-200 shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="text-xs font-bold text-white">{feat.title}</h4>
-                  <p className="text-[11px] text-indigo-100">{feat.desc}</p>
-                </div>
-              </div>
-            ))}
+          <p className="mb-4 text-xs font-semibold uppercase tracking-[0.2em] text-indigo-300">One connected workspace</p>
+          <h2 className="text-4xl font-semibold leading-tight tracking-tight xl:text-5xl">Work better,<br />together.</h2>
+          <p className="mt-5 max-w-xs text-sm leading-6 text-slate-300">Your people, operations and decisions in one place.</p>
+          <div aria-hidden="true" className="mt-10 flex items-center gap-3 text-xs font-medium text-indigo-200">
+            <span className="h-px w-12 bg-indigo-400"></span>
+            Made for the way you work <ArrowUpRight className="h-4 w-4" />
           </div>
         </div>
 
-        {/* Footer Metrics */}
-        <div className="pt-6 border-t border-white/20 flex items-center justify-between text-xs text-indigo-100">
-          <span className="flex items-center gap-1.5 font-medium text-white">
-            <ShieldCheck className="w-4 h-4 text-emerald-300" /> Enterprise RBAC Security
-          </span>
-          <span className="text-indigo-200">v2.6 Pro</span>
-        </div>
+        <p className="relative text-xs text-slate-400">A clearer way to move work forward.</p>
       </div>
 
       {/* Right Side: Form Area — fills remaining width/height, scrolls internally if content overflows */}
@@ -130,7 +96,7 @@ const AuthPortal = () => {
                 <h1 className="text-base font-black tracking-tight text-slate-900">
                   Ping
                 </h1>
-                <p className="text-[11px] text-slate-500">Enterprise Operating Platform</p>
+                <p className="text-[11px] text-slate-500">Your workspace</p>
               </div>
             </div>
 
