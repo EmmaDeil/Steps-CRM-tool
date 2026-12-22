@@ -823,14 +823,16 @@ Backend startup requires `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRO
 
 The sign-in screen reveals the password field once the email format is valid and the sign-in button once the entered password reaches the current password-policy minimum. Passwords created under an older, shorter policy may need to be reset before users can sign in. The policy minimum is not an exact password length; sign-in still checks the full password on the server.
 
+On sign-in, the browser may ask permission to share device location for the audit log. Users can deny permission and continue signing in. The same location result is used for any subsequent MFA verification.
+
 ## Attendance and Connectivity
 
 Connectivity handling (frontend):
 
 - A shared banner appears throughout the app when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry connection".
 - Failed GET requests retry twice (0.8s, 2s) on network errors and 502/503/504, except attendance loading, which times out after 12 seconds and offers a manual retry. POST/PUT/DELETE are never retried automatically.
-- When the connection returns, Signup and Attendance reload their data.
-- Signup shows a "Try again" notice if departments, job titles, or the password policy cannot be loaded.
+- When the connection returns, Login, Signup and Attendance reload their data.
+- If the connection is available but Login or Signup cannot load required form data, the affected form offers a separate retry.
 
 Attendance and old browser actions:
 

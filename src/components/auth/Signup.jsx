@@ -4,10 +4,12 @@ import { useAuth } from "../../context/useAuth";
 import toast from "react-hot-toast";
 import api from "../../services/api";
 import { onRestored } from "../../services/connectivity";
+import { useConnectivity } from "../../hooks/useConnectivity";
 
 const Signup = ({ onSwitchMode, isEmbedded = false }) => {
   const navigate = useNavigate();
   const { signup } = useAuth();
+  const connectivity = useConnectivity();
   const [formData, setFormData] = useState({
     firstName: "",
     lastName: "",
@@ -93,7 +95,7 @@ const Signup = ({ onSwitchMode, isEmbedded = false }) => {
     return onRestored(loadFormData);
   }, [loadFormData]);
 
-  const loadFailedNotice = loadFailed && (
+  const loadFailedNotice = loadFailed && connectivity === "online" && (
     <div role="alert" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
       Couldn't load departments, job titles or password rules from the server.{" "}
       <button type="button" onClick={loadFormData} className="font-semibold underline">

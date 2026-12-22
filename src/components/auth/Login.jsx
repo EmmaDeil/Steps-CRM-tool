@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { getDeviceLocation } from "../../utils/deviceLocation";
 import api from "../../services/api";
 import { onRestored } from "../../services/connectivity";
+import { useConnectivity } from "../../hooks/useConnectivity";
 import { Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 import { canSubmitLogin, isValidLoginEmail } from "./loginRules";
 
@@ -20,9 +21,10 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loginFailed, setLoginFailed] = useState(false);
-  const [shareLocation, setShareLocation] = useState(true);
   const [minimumPasswordLength, setMinimumPasswordLength] = useState(null);
   const [policyError, setPolicyError] = useState(false);
+  const connectivity = useConnectivity();
+  const loginLocationRef = useRef(null);
 
   const loadPasswordPolicy = useCallback(async () => {
     setPolicyError(false);
@@ -84,17 +86,16 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
     else if (!isValidLoginEmail(email))
       newErrors.email = "Enter a valid email";
     if (!password) newErrors.password = "Password is required";
-    else if (isEmbedded && minimumPasswordLength === null)
-      newErrors.password = "Password requirements could not be loaded.";
-    else if (isEmbedded && password.length < minimumPasswordLength)
+    else if (isEmbedded && minimumPasswordLength !== null && password.length < minimumPasswordLength)
       newErrors.password = `Enter at least ${minimumPasswordLength} characters.`;
     setErrors(newErrors);
-    if (Object.keys(newErrors).length > 0) return;
+    if (Object.keys(newErrors).length > 0 || (isEmbedded && minimumPasswordLength === null)) return;
 
     setIsLoading(true);
 
     try {
-      const location = shareLocation ? await getDeviceLocation() : { status: "unavailable" };
+      const location = await getDeviceLocation();
+      loginLocationRef.current = location;
       const result = await login(
         formData.email,
         formData.password,
@@ -170,12 +171,11 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
     }
     setIsLoading(true);
     try {
-      const location = shareLocation ? await getDeviceLocation() : { status: "unavailable" };
       const result = await verifyMfa(
         mfaPendingToken,
         code,
         formData.rememberMe,
-        location,
+        loginLocationRef.current,
       );
       if (result.success) {
         if (result.usedBackupCode) {
@@ -236,10 +236,6 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
               ))}
             </div>
 
-            <label className="flex items-start gap-2 text-xs text-slate-600">
-              <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
-              location sharing
-            </label>
             <button
               type="submit"
               disabled={isLoading}
@@ -318,7 +314,7 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
               )}
             </div>}
 
-            {isEmailValid && policyError && (
+            {isEmailValid && policyError && connectivity === "online" && (
               <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 Couldn't load password requirements.{" "}
                 <button type="button" onClick={loadPasswordPolicy} className="font-semibold underline">Try again</button>
@@ -338,10 +334,6 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
               </label>
             </div>}
 
-            {isEmailValid && <label className="flex items-start gap-2 text-xs text-slate-600">
-              <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
-              Share approximate device location for the admin audit log (optional).
-            </label>}
             {isEmailValid && isLoginComplete() && <button
               type="submit"
               disabled={isLoading}
@@ -689,10 +681,6 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
                     </Link>
                   </div>
 
-                  <label className="flex items-start gap-2 mt-4 text-sm text-gray-600">
-                    <input type="checkbox" checked={shareLocation} onChange={(e) => setShareLocation(e.target.checked)} />
-                    Share approximate device location for the admin audit log (optional).
-                  </label>
                   {/* Submit Button */}
                   <button
                     type="submit"
