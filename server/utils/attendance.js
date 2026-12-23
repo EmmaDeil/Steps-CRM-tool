@@ -36,6 +36,21 @@ function validateSchedule(schedule) {
   return null;
 }
 
+function validateShiftSchedule(shiftSchedule) {
+  if (shiftSchedule === null) return null;
+  if (!shiftSchedule || typeof shiftSchedule !== 'object' || Array.isArray(shiftSchedule)) {
+    return 'Shift must include a start and end time';
+  }
+  if (typeof shiftSchedule.startTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(shiftSchedule.startTime) ||
+      typeof shiftSchedule.endTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(shiftSchedule.endTime)) {
+    return 'Shift start and end times must be in HH:MM format';
+  }
+  if (shiftSchedule.endTime <= shiftSchedule.startTime) {
+    return 'Shift end time must be after its start time on the same day';
+  }
+  return null;
+}
+
 function localTime(date, timezone) {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -74,6 +89,17 @@ function validateLocation(location) {
 function scheduleForWorkRequest(schedule, request) {
   if (!['hybrid', 'half-day'].includes(request?.type) || request.status !== 'approved') return schedule;
   return { ...schedule, startTime: request.startTime, endTime: request.endTime || schedule.endTime, timezone: request.timezone, graceMinutes: request.graceMinutes };
+}
+
+function scheduleForEmployee(schedule, employee) {
+  if (!employee?.shiftSchedule) return schedule;
+  const error = validateShiftSchedule(employee.shiftSchedule);
+  if (error) throw new Error(`Invalid employee shift schedule: ${error}`);
+  return {
+    ...schedule,
+    startTime: employee.shiftSchedule.startTime,
+    endTime: employee.shiftSchedule.endTime,
+  };
 }
 
 // Checkout classification is advisory and reflects the schedule at checkout,
@@ -169,4 +195,4 @@ function validateRequestId(value) {
   return value;
 }
 
-module.exports = { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, workingDaysBetween, weekDates, weeklyAttendance };
+module.exports = { DEFAULT_SCHEDULE, validateSchedule, validateShiftSchedule, localTime, isLate, validateLocation, validateRequestId, teamStatus, scheduleForEmployee, scheduleForWorkRequest, assessCheckout, workingDaysBetween, weekDates, weeklyAttendance };

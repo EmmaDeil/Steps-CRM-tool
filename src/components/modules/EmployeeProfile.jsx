@@ -619,6 +619,12 @@ const EmployeeProfile = ({
           managerName: editingEmployee.managerName || "",
           location: editingEmployee.location || "",
           workArrangement: editingEmployee.workArrangement || "",
+          shiftSchedule: editingEmployee.shiftSchedule?.startTime || editingEmployee.shiftSchedule?.endTime
+            ? {
+                startTime: editingEmployee.shiftSchedule?.startTime || "",
+                endTime: editingEmployee.shiftSchedule?.endTime || "",
+              }
+            : null,
         });
       }
 
@@ -1303,7 +1309,6 @@ const EmployeeProfile = ({
                   </div>
                 </div>
               </div>
-
               {/* Additional Overview Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
                 {/* Compensation */}
@@ -2226,6 +2231,67 @@ const EmployeeProfile = ({
                         )}
                       </div>
                     </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
+                          Shift Start
+                        </p>
+                        {isEditing && isHR ? (
+                          <input
+                            type="time"
+                            name="shiftStartTime"
+                            value={editingEmployee?.shiftSchedule?.startTime || ""}
+                            onChange={(e) =>
+                              setEditingEmployee((prev) => ({
+                                ...prev,
+                                shiftSchedule: {
+                                  ...(prev.shiftSchedule || {}),
+                                  startTime: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
+                          />
+                        ) : (
+                          <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
+                            {employee?.effectiveShiftSchedule?.startTime || "Not set"}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <p className="text-gray-500 dark:text-gray-400 text-xs font-medium uppercase tracking-wider mb-1">
+                          Shift End
+                        </p>
+                        {isEditing && isHR ? (
+                          <input
+                            type="time"
+                            name="shiftEndTime"
+                            value={editingEmployee?.shiftSchedule?.endTime || ""}
+                            onChange={(e) =>
+                              setEditingEmployee((prev) => ({
+                                ...prev,
+                                shiftSchedule: {
+                                  ...(prev.shiftSchedule || {}),
+                                  endTime: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded text-sm dark:bg-gray-700 dark:text-white"
+                          />
+                        ) : (
+                          <p className="text-gray-900 dark:text-gray-200 text-sm font-medium">
+                            {employee?.effectiveShiftSchedule?.endTime || "Not set"}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {isEditing && isHR
+                        ? "Leave both times empty to use the organization schedule."
+                        : employee?.shiftSchedule
+                          ? "Individually assigned by Admin/HR"
+                          : "Using the organization schedule"}
+                    </p>
                   </div>
                 </div>
 

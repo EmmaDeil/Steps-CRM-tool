@@ -8,8 +8,9 @@ const CheckIn = require('../models/AttendanceCheckIn');
 const Regularization = require('../models/AttendanceRegularization');
 const WorkRequest = require('../models/AttendanceWorkRequest');
 const AuditLog = require('../models/AuditLog');
+const Notification = require('../models/Notification');
 const Settings = require('../models/SystemSettings');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, weekDates, weeklyAttendance } = require('../utils/attendance');
+const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForEmployee, scheduleForWorkRequest, weekDates, weeklyAttendance } = require('../utils/attendance');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -108,13 +109,14 @@ router.get('/', async (req, res) => {
     ]);
     const now = new Date();
     const today = localTime(now, currentSchedule.timezone);
+    const employeeSchedule = employee ? scheduleForEmployee(currentSchedule, employee) : currentSchedule;
     const [ownRecords, openRecord] = employee ? await Promise.all([
       CheckIn.find({ employee: employee._id }).sort({ checkInTime: -1 }).limit(30).lean(),
       CheckIn.findOne({ employee: employee._id, open: true }).lean(),
     ]) : [[], null];
     const response = {
       date: today.date,
-      schedule: currentSchedule,
+      schedule: employeeSchedule,
       employee: employee ? { id: employee._id, employeeId: employee.employeeId, name: `${employee.firstName} ${employee.lastName}`, canCheckIn: employee.status === 'Active' } : null,
       records: ownRecords,
       openRecord,
@@ -132,7 +134,7 @@ router.get('/', async (req, res) => {
         }).lean(),
         WorkRequest.find({ employee: employee._id, status: 'approved', date: { $gte: dates[0], $lte: dates[6] } }).lean(),
       ]);
-      response.week = weeklyAttendance({ now, schedule: currentSchedule, employee, records, leaves, workRequests });
+      response.week = weeklyAttendance({ now, schedule: employeeSchedule, employee, records, leaves, workRequests });
     } else {
       response.week = [];
     }
@@ -163,6 +165,7 @@ router.get('/', async (req, res) => {
         const onLeave = leaveEmployees.has(String(item._id));
         const unverified = item.status === 'On Leave' || (item.employeeId && unverifiedLeaveIds.has(item.employeeId));
         const hybridRequest = requests.hybrid || requests['half-day'];
+        const employeeSchedule = scheduleForEmployee(currentSchedule, item);
         const effectiveArrangement = requests.remote || requests['work-from-home']
           ? 'Remote'
           : hybridRequest
@@ -170,8 +173,8 @@ router.get('/', async (req, res) => {
             : requests['on-site']
               ? 'On-site'
               : (item.workArrangement === 'Onsite' ? 'On-site' : item.workArrangement);
-        const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: currentSchedule, halfDay: hybridRequest });
-        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, department: item.department, workArrangement: effectiveArrangement || null, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, checkoutAssessment: checkin?.checkoutAssessment || null, workFromHome: Boolean(requests.remote || requests['work-from-home']), halfDay: hybridRequest ? { startTime: hybridRequest.startTime, endTime: hybridRequest.endTime, timezone: hybridRequest.timezone } : null };
+        const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: employeeSchedule, halfDay: hybridRequest });
+        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, department: item.department, workArrangement: effectiveArrangement || null, shiftSchedule: { startTime: employeeSchedule.startTime, endTime: employeeSchedule.endTime }, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, checkoutAssessment: checkin?.checkoutAssessment || null, workFromHome: Boolean(requests.remote || requests['work-from-home']), halfDay: hybridRequest ? { startTime: hybridRequest.startTime, endTime: hybridRequest.endTime, timezone: hybridRequest.timezone } : null };
       });
     }
     res.json(response);
@@ -506,7 +509,7 @@ router.post('/regularizations', async (req, res) => {
     const request = await Regularization.create({
       employee: employee._id, user: req.user._id,
       employeeName: `${employee.firstName} ${employee.lastName}`,
-      date, schedule: currentSchedule, checkInTime: start, checkOutTime: end, reason: reason.trim(),
+      date, schedule: scheduleForEmployee(currentSchedule, employee), checkInTime: start, checkOutTime: end, reason: reason.trim(),
       requestedArrangement, authoritativeArrangement,
     });
     res.status(201).json({ request });
@@ -621,12 +624,13 @@ router.post('/', async (req, res) => {
       const employee = await employeeFor(req.user, session);
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
       const currentSchedule = await schedule();
+      const employeeSchedule = scheduleForEmployee(currentSchedule, employee);
       const checkInTime = now;
       const date = localTime(checkInTime, currentSchedule.timezone).date;
       const halfDay = await WorkRequest.findOne({ employee: employee._id, date, type: { $in: ['hybrid', 'half-day'] }, status: 'approved' }).session(session).lean();
       const result = await CheckIn.create([{
         employee: employee._id, user: req.user._id, date, timezone: currentSchedule.timezone,
-        status: isLate(checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present', checkInTime,
+        status: isLate(checkInTime, scheduleForWorkRequest(employeeSchedule, halfDay)) ? 'late' : 'present', checkInTime,
         ...(requestId && { clientRequestId: requestId }),
       }], { session });
       record = result[0];

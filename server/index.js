@@ -49,7 +49,7 @@ const AssetModel = require('./models/Asset');
 const { generateTicketForSchedule } = require('./routes/maintenancePreventive.routes');
 const { validatePassword } = require('./utils/passwordValidator');
 const { auditRequestContext, getClientIP } = require('./utils/auditContext');
-const { validateLocation } = require('./utils/attendance');
+const { DEFAULT_SCHEDULE, validateLocation, validateShiftSchedule, scheduleForEmployee } = require('./utils/attendance');
 const { removeUserAuditDetails, removeAttendanceLocation } = require('./utils/auditPrivacy');
 const auditProfilePicture = require('./utils/auditProfilePicture');
 const { updateEmployeeAndAccount, resolveEmployeeForUser, normalizeWorkArrangement } = require('./utils/employeeAccount');
@@ -5872,6 +5872,8 @@ async function start() {
 
       let employee = await EmployeeModel.findById(id).select('-__v').lean();
       let fallbackUser = null;
+      const settings = await SystemSettingsModel.findOne().select('attendanceSchedule').lean();
+      const organizationSchedule = settings?.attendanceSchedule || DEFAULT_SCHEDULE;
 
       if (!employee) {
         fallbackUser = await UserModel.findById(id).select('employeeRef email firstName lastName fullName role department jobTitle status profilePicture phoneNumber').lean();
@@ -5913,6 +5915,8 @@ async function start() {
           employeeId: null,
           managerId: null,
           documents: [],
+          shiftSchedule: null,
+          effectiveShiftSchedule: scheduleForEmployee(organizationSchedule, null),
           _synthetic: true,
         };
         return res.json({ success: true, data: synthetic });
@@ -5951,6 +5955,8 @@ async function start() {
         documents: employee.documents || [],
         location: employee.location || '',
         workArrangement: employee.workArrangement || '',
+        shiftSchedule: employee.shiftSchedule || null,
+        effectiveShiftSchedule: scheduleForEmployee(organizationSchedule, employee),
         employmentType: employee.employmentType || '',
       };
 
@@ -6094,6 +6100,7 @@ async function start() {
         documents,
         location,
         workArrangement,
+        shiftSchedule,
       } = req.body;
       const ObjectId = require('mongoose').Types.ObjectId;
 
@@ -6133,6 +6140,10 @@ async function start() {
       }
 
       const isHR = ['Admin', 'HR'].includes(req.user.role);
+      if (isHR && Object.prototype.hasOwnProperty.call(req.body || {}, 'shiftSchedule')) {
+        const shiftScheduleError = validateShiftSchedule(shiftSchedule);
+        if (shiftScheduleError) return res.status(400).json({ success: false, message: shiftScheduleError });
+      }
       if (!isHR) {
         const allowed = new Set(['email', 'phone', 'dateOfBirth', 'address', 'emergencyContact', 'avatar', 'department', 'documents', 'updatedBy']);
         if (Object.keys(req.body).some(field => !allowed.has(field))) {
@@ -6164,7 +6175,7 @@ async function start() {
       }
 
       if (!oldEmployee && linkedUser) {
-        const requiresEmployee = ['cug', 'dateOfBirth', 'address', 'emergencyContact', 'documents', 'startDate', 'employmentType', 'managerId', 'managerName', 'location', 'workArrangement', 'salary', 'paySchedule', 'bonus', 'allowances', 'role', 'status'];
+        const requiresEmployee = ['cug', 'dateOfBirth', 'address', 'emergencyContact', 'documents', 'startDate', 'employmentType', 'managerId', 'managerName', 'location', 'workArrangement', 'shiftSchedule', 'salary', 'paySchedule', 'bonus', 'allowances', 'role', 'status'];
         const hasValue = value => Array.isArray(value) ? value.length > 0 : value && typeof value === 'object' ? Object.values(value).some(Boolean) : Boolean(value);
         if (requiresEmployee.some(field => hasValue(req.body[field]))) {
           return res.status(409).json({ success: false, message: 'An employee record is required to save these details. Contact HR.' });
@@ -6398,6 +6409,17 @@ async function start() {
         updateData.workArrangement = normalizedArrangement || undefined;
         changes.push({ field: 'workArrangement', oldValue: oldEmployee.workArrangement, newValue: normalizedArrangement || undefined });
       }
+      if (shiftSchedule !== undefined) {
+        const normalizedShiftSchedule = shiftSchedule
+          ? { startTime: shiftSchedule.startTime, endTime: shiftSchedule.endTime }
+          : null;
+        const previousShiftSchedule = oldEmployee.shiftSchedule || null;
+        if (normalizedShiftSchedule?.startTime !== previousShiftSchedule?.startTime ||
+            normalizedShiftSchedule?.endTime !== previousShiftSchedule?.endTime) {
+          updateData.shiftSchedule = normalizedShiftSchedule;
+          changes.push({ field: 'shiftSchedule', oldValue: previousShiftSchedule, newValue: normalizedShiftSchedule });
+        }
+      }
       if (documents !== undefined) {
         const normalizedDocuments = Array.isArray(documents)
           ? documents
@@ -6471,6 +6493,8 @@ async function start() {
       }
 
       // Format response
+      const settings = await SystemSettingsModel.findOne().select('attendanceSchedule').lean();
+      const organizationSchedule = settings?.attendanceSchedule || DEFAULT_SCHEDULE;
       const response = {
         id: employee._id.toString(),
         _id: employee._id,
@@ -6499,6 +6523,8 @@ async function start() {
         documents: employee.documents || [],
         location: employee.location || '',
         workArrangement: employee.workArrangement || '',
+        shiftSchedule: employee.shiftSchedule || null,
+        effectiveShiftSchedule: scheduleForEmployee(organizationSchedule, employee),
         employmentType: employee.employmentType || '',
       };
 

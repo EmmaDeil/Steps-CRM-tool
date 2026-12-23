@@ -203,7 +203,7 @@ const seedData = {
   securitySettings: {
     passwordPolicy: {
       enabled: true,
-      minLength: 12,
+      minLength: 9,
       uppercaseRequired: true,
       lowercaseRequired: true,
       numberRequired: true,

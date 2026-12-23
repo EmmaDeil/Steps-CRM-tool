@@ -16,7 +16,7 @@ async function validatePassword(password) {
     return { valid: true };
   }
 
-  const minLen = policy.minLength || 8;
+  const minLen = policy.minLength || 9;
   if (password.length < minLen) {
     return { valid: false, error: `Password must be at least ${minLen} characters` };
   }

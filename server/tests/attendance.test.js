@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, teamStatus, scheduleForWorkRequest, assessCheckout, workingDaysBetween, weekDates, weeklyAttendance } = require('../utils/attendance');
+const { DEFAULT_SCHEDULE, validateSchedule, validateShiftSchedule, localTime, isLate, validateLocation, teamStatus, scheduleForEmployee, scheduleForWorkRequest, assessCheckout, workingDaysBetween, weekDates, weeklyAttendance } = require('../utils/attendance');
 
 test('attendance day and late threshold use the configured timezone', () => {
   assert.equal(localTime(new Date('2026-12-17T23:30:00Z'), 'Africa/Lagos').date, '2026-12-18');
@@ -9,6 +9,31 @@ test('attendance day and late threshold use the configured timezone', () => {
   assert.equal(isLate(new Date('2026-12-18T08:20:01Z'), DEFAULT_SCHEDULE), true);
   assert.equal(isLate(new Date('2026-12-19T12:00:00Z'), DEFAULT_SCHEDULE), false);
   assert.equal(localTime(new Date('2026-12-18T08:00:00Z'), 'Africa/Lagos').weekday, 5);
+});
+
+test('employee shifts override organization start and end times while retaining shared settings', () => {
+  const organizationSchedule = { ...DEFAULT_SCHEDULE, endTime: '17:00' };
+  const assigned = scheduleForEmployee(organizationSchedule, {
+    shiftSchedule: { startTime: '08:00', endTime: '16:00' },
+  });
+  assert.equal(assigned.startTime, '08:00');
+  assert.equal(assigned.endTime, '16:00');
+  assert.equal(assigned.timezone, organizationSchedule.timezone);
+  assert.equal(assigned.graceMinutes, organizationSchedule.graceMinutes);
+  assert.equal(assigned.workdays, organizationSchedule.workdays);
+  assert.equal(scheduleForEmployee(organizationSchedule, {}), organizationSchedule);
+  assert.equal(isLate(new Date('2026-12-18T07:20:00Z'), assigned), false);
+  assert.equal(isLate(new Date('2026-12-18T07:20:00.001Z'), assigned), true);
+});
+
+test('employee shift overrides require a valid same-day start and end', () => {
+  assert.equal(validateShiftSchedule(null), null);
+  assert.equal(validateShiftSchedule({ startTime: '08:00', endTime: '16:00' }), null);
+  assert.match(validateShiftSchedule({ startTime: '8:00', endTime: '16:00' }), /HH:MM/);
+  assert.match(validateShiftSchedule({ startTime: '16:00', endTime: '08:00' }), /after its start/);
+  assert.throws(() => scheduleForEmployee(DEFAULT_SCHEDULE, {
+    shiftSchedule: { startTime: '08:00', endTime: '08:00' },
+  }), /Invalid employee shift schedule/);
 });
 
 test('leave usage counts weekdays inclusively', () => {

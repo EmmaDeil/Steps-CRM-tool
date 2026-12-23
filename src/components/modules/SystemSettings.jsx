@@ -183,65 +183,29 @@ const SystemSettings = () => {
   const { user } = useAuth();
   const { refresh, setPersonal } = useOrgSettings();
 
-  const [integrations, setIntegrations] = useState({
-    slackEnabled: false,
-    emailSmtp: "smtp.mailtrap.io",
-    attendanceApiKey: "",
-  });
-  const [attendanceSchedule, setAttendanceSchedule] = useState({
-    startTime: "09:00", timezone: "Africa/Lagos", graceMinutes: 20, workdays: [1, 2, 3, 4, 5],
-  });
-
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
-  const [userStandardSettings, setUserStandardSettings] = useState({
-    theme: "system",
-    language: "en",
-    timezone: "UTC",
-    dateFormat: "MM/DD/YYYY",
-    currency: "NGN",
-    emailNotifications: true,
-    inAppNotifications: true,
-    weeklyDigest: false,
-  });
-
-  const [isSaving, setIsSaving] = useState(false);
-  const [isSavingUserSettings, setIsSavingUserSettings] = useState(false);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [savedSettings, setSavedSettings] = useState(DEFAULT_SETTINGS);
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isSavingPreferences, setIsSavingPreferences] = useState(false);
 
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const response = await apiService.get("/api/admin/system-settings");
-        if (response) {
-          setGeneralSettings({
-            companyName: response.companyName || "Acme Corp",
-            contactEmail: response.contactEmail || "admin@acmecorp.com",
-            timezone: response.timezone || "UTC",
-            dateFormat: response.dateFormat || "MM/DD/YYYY",
-            currency: response.currency || "NGN",
-          });
-          setThemeSettings({
-            primaryColor: response.primaryColor || "#137fec",
-            logoUrl: response.logoUrl || "",
-          });
-          setIntegrations({
-            slackEnabled: response.slackEnabled || false,
-            emailSmtp: response.emailSmtp || "smtp.mailtrap.io",
-            attendanceApiKey: response.attendanceApiKey || "",
-          });
-          if (response.attendanceSchedule) setAttendanceSchedule(response.attendanceSchedule);
-          setMaintenanceMode(Boolean(response.maintenanceMode));
-        }
-      } catch (error) {
-        console.error("Error fetching system settings:", error);
-        toast.error("Failed to load settings");
-      } finally {
-        setIsLoading(false);
-      }
-    };
+  const loadSettings = useCallback(async () => {
+    setLoadError(false);
+    try {
+      const response = await apiService.get("/api/admin/system-settings");
+      const loaded = fromServer(response || {});
+      setSettings(loaded);
+      setSavedSettings(loaded);
+    } catch (error) {
+      console.error("Error fetching system settings:", error);
+      setLoadError(true);
+      toast.error("Failed to load system settings");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     loadSettings();
@@ -332,11 +296,11 @@ const SystemSettings = () => {
     setIsSaving(true);
     try {
       const payload = {
-        ...generalSettings,
-        ...themeSettings,
-        ...integrations,
-        attendanceSchedule,
-        maintenanceMode,
+        ...settings,
+        attendanceSchedule: {
+          ...settings.attendanceSchedule,
+          graceMinutes: Number(settings.attendanceSchedule.graceMinutes),
+        },
       };
       await apiService.patch("/api/admin/system-settings", payload);
       setSavedSettings(payload);
@@ -568,44 +532,37 @@ const SystemSettings = () => {
                 />
               </Field>
             </div>
-          </section>
-
-          <section>
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Attendance schedule</h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-50 p-6 rounded-xl border border-gray-100">
-              <label>Start time
-                <input type="time" value={attendanceSchedule.startTime} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, startTime: e.target.value })} className="block w-full rounded border-gray-300" />
-              </label>
-              <label>Timezone (IANA)
-                <input type="text" value={attendanceSchedule.timezone} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, timezone: e.target.value })} className="block w-full rounded border-gray-300" />
-              </label>
-              <label>Grace period (minutes)
-                <input type="number" min="0" max="1439" value={attendanceSchedule.graceMinutes} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, graceMinutes: Number(e.target.value) })} className="block w-full rounded border-gray-300" />
-              </label>
-              <fieldset className="md:col-span-3">
-                <legend>Working days</legend>
-                <div className="flex flex-wrap gap-3 mt-2">
-                  {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day, index) => (
-                    <label key={day} className="flex items-center gap-1">
-                      <input type="checkbox" checked={attendanceSchedule.workdays.includes(index)} onChange={(e) => setAttendanceSchedule({ ...attendanceSchedule, workdays: e.target.checked ? [...attendanceSchedule.workdays, index] : attendanceSchedule.workdays.filter(value => value !== index) })} /> {day}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            </div>
-          </section>
+            <fieldset className="mt-6">
+              <legend className="block text-sm font-medium text-gray-700 mb-2">
+                Working days
+              </legend>
+              <div className="flex flex-wrap gap-2">
+                {WEEKDAYS.map((day, index) => {
+                  const selected = attendanceSchedule.workdays.includes(index);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleWorkday(index)}
+                      className={`h-9 w-14 rounded-lg border text-sm font-medium transition-colors ${selected ? "bg-[#137fec] border-[#137fec] text-white" : "bg-white border-gray-300 text-gray-600 hover:bg-gray-50"}`}
+                    >
+                      {day}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          </Section>
 
           {/* Theme & Branding Section */}
-          <section>
-            <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-              <i className="fa-solid fa-paint-roller text-gray-400"></i>
-              Theme & Branding
-            </h3>
+          <Section
+            icon="fa-paint-roller"
+            title="Theme & Branding"
+            description="Customize the colors and logo shown throughout the application."
+          >
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-gray-50 p-6 rounded-xl border border-gray-100">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Primary Color
-                </label>
+              <Field label="Primary Color" htmlFor="primaryColorHex">
                 <div className="flex gap-3">
                   <input
                     type="color"
