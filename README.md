@@ -767,7 +767,7 @@ Runtime flow:
 
 Prerequisites:
 
-- Node.js 18+
+- Node.js 20.19 or later within version 20, or Node.js 22.12 or later (required by the installed Vite version)
 - npm
 - MongoDB (local or Atlas)
 
@@ -829,9 +829,9 @@ On sign-in, the browser may ask permission to share device location for the audi
 
 Connectivity handling (frontend):
 
-- A shared banner appears throughout the app when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry connection".
+- A shared banner appears throughout the app when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry now".
 - Failed GET requests retry twice (0.8s, 2s) on network errors and 502/503/504, except attendance loading, which times out after 12 seconds and offers a manual retry. POST/PUT/DELETE are never retried automatically.
-- When the connection returns, Login, Signup and Attendance reload their data.
+- When the connection returns, session verification, organization settings, Login, Signup, Attendance and visitor pass verification retry their requests.
 - If the connection is available but Login or Signup cannot load required form data, the affected form offers a separate retry.
 
 Attendance and old browser actions:
@@ -869,6 +869,15 @@ Server:
 
 - npm run start
 - node seed.js
+
+Run the frontend and server test suites from the repository root:
+
+```bash
+node --test src/**/*.test.js src/components/auth/*.test.js
+node --test server/tests/*.test.js
+```
+
+On shells that do not expand globs, run individual test files with `node --test <path-to-test-file>`.
 
 ## API Surface (Selected)
 
