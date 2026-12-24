@@ -3,9 +3,11 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
+import { useConnectivity } from "../hooks/useConnectivity";
 
 const PrivateRoute = ({ children }) => {
   const { isAuthenticated, loading, authUnavailable, checkAuth } = useAuth();
+  const connectivity = useConnectivity();
 
   // Wait for auth to finish loading
   if (loading) {
@@ -27,10 +29,15 @@ const PrivateRoute = ({ children }) => {
   }
 
   if (!isAuthenticated && authUnavailable) {
+    if (connectivity !== "online") return null;
     return (
       <div className="p-6" role="alert">
-        <p>Cannot verify your session while the server is unavailable.</p>
-        <button type="button" onClick={checkAuth} className="mt-2 text-blue-600 underline">
+        <p>Unable to verify your session.</p>
+        <button
+          type="button"
+          onClick={checkAuth}
+          className="mt-2 text-blue-600 underline"
+        >
           Retry
         </button>
       </div>

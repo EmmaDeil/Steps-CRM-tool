@@ -86,9 +86,6 @@ api.interceptors.response.use(
     } else if (error.code === 'ECONNABORTED') {
       // The connectivity banner already explains outages
       if (isOnline()) toast.error('Request timeout. Please check your connection.', { id: 'request-timeout' });
-    } else if (!error.response) {
-      // Network error: surfaced by the connectivity banner instead of per-request toasts
-      console.error('Network error:', error.message);
     }
 
     // Attach server error body to the thrown error for downstream handlers

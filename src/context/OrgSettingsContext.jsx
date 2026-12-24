@@ -1,4 +1,11 @@
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import apiService from "../services/api";
 import { onRestored } from "../services/connectivity";
@@ -38,13 +45,16 @@ export const OrgSettingsProvider = ({ children }) => {
 
   const refresh = useCallback(async () => {
     try {
-      const response = await apiService.get("/api/settings/public", { noRetry: true });
+      const response = await apiService.get("/api/settings/public", {
+        noRetry: true,
+      });
       if (!mounted.current || !response?.data) return;
       setOrg({ ...DEFAULT_ORG, ...response.data });
       setAppCurrency(response.data.currency);
       if (!response.data.maintenanceMode) setMaintenanceBlocked(false);
     } catch (error) {
-      console.warn("Could not refresh organization settings:", error.message);
+      if (error.response)
+        console.warn("Could not refresh organization settings:", error.message);
     } finally {
       if (mounted.current) setLoaded(true);
     }
@@ -84,11 +94,23 @@ export const OrgSettingsProvider = ({ children }) => {
   }, [isAuthenticated, userId]);
 
   const value = useMemo(
-    () => ({ org, personal, setPersonal, setOrg, refresh, maintenanceBlocked, loaded }),
+    () => ({
+      org,
+      personal,
+      setPersonal,
+      setOrg,
+      refresh,
+      maintenanceBlocked,
+      loaded,
+    }),
     [org, personal, refresh, maintenanceBlocked, loaded],
   );
 
-  return <OrgSettingsContext.Provider value={value}>{children}</OrgSettingsContext.Provider>;
+  return (
+    <OrgSettingsContext.Provider value={value}>
+      {children}
+    </OrgSettingsContext.Provider>
+  );
 };
 
 OrgSettingsProvider.propTypes = { children: PropTypes.node };
