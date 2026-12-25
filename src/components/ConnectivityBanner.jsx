@@ -13,8 +13,7 @@ const ConnectivityBanner = () => {
     <div
       role="status"
       aria-live="polite"
-      style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 10000 }}
-      className="bg-slate-950 text-white text-sm px-4 py-2 text-center shadow"
+      className="sticky top-0 z-[10000] bg-slate-950 text-white text-sm px-4 py-2 text-center shadow"
     >
       {MESSAGES[status]}{" "}
       <button
