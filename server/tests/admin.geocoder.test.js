@@ -10,7 +10,7 @@ const AuditLog = require('../models/AuditLog');
 
 test('only admins can save a safe same-origin reverse-geocoder path', async (t) => {
   let role = 'Admin';
-  const settings = { reverseGeocoderPath: '', save: async () => {} };
+  const settings = { reverseGeocoderPath: '', set(update) { Object.assign(this, update); }, save: async () => {} };
   t.mock.method(auth, 'authMiddleware', (req, res, next) => {
     req.user = { _id: new mongoose.Types.ObjectId(), email: 'admin@example.test', role };
     next();
@@ -35,6 +35,15 @@ test('only admins can save a safe same-origin reverse-geocoder path', async (t) 
   });
   assert.equal((await patch('/geocoder/reverse')).status, 200);
   assert.equal(settings.reverseGeocoderPath, '/geocoder/reverse');
+  const updateSettings = body => fetch(url, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await updateSettings({ companyName: '  Example Corp  ', currency: 'USD' })).status, 200);
+  assert.equal(settings.companyName, 'Example Corp');
+  assert.equal(settings.currency, 'USD');
+  assert.equal((await updateSettings({ currency: 'invalid' })).status, 400);
+  assert.equal(settings.currency, 'USD');
   for (const invalid of ['//example.test/reverse', '/geocoder/../reverse', '/reverse?key=x', 3]) {
     assert.equal((await patch(invalid)).status, 400);
     assert.equal(settings.reverseGeocoderPath, '/geocoder/reverse');

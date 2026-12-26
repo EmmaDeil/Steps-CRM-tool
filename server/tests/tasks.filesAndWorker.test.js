@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 
 const { validateUploadedFile } = require('../middleware/fileUpload');
 const { LocalStorageAdapter } = require('../services/storage/localStorageAdapter');
+const { createStorageAdapter } = require('../services/storage');
 const Organization = require('../models/Organization');
 const Task = require('../models/Task');
 const Notification = require('../models/Notification');
@@ -70,6 +71,28 @@ test('local storage adapter stores objects safely and blocks path traversal', as
 
   await adapter.deleteObject('org1/attachment/sample.txt');
   assert.equal(await adapter.exists('org1/attachment/sample.txt'), false);
+});
+
+test('production storage rejects missing persistent directories and unknown providers', (t) => {
+  const previous = {
+    NODE_ENV: process.env.NODE_ENV,
+    STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
+    UPLOAD_STORAGE_DIR: process.env.UPLOAD_STORAGE_DIR,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.NODE_ENV = 'production';
+  delete process.env.STORAGE_PROVIDER;
+  delete process.env.UPLOAD_STORAGE_DIR;
+  assert.throws(() => createStorageAdapter(), /UPLOAD_STORAGE_DIR/);
+  process.env.UPLOAD_STORAGE_DIR = path.join(os.tmpdir(), 'persistent-storage');
+  assert.equal(createStorageAdapter().provider, 'local');
+  process.env.STORAGE_PROVIDER = 'unknown';
+  assert.throws(() => createStorageAdapter(), /Unsupported STORAGE_PROVIDER/);
 });
 
 test('task reminder worker is idempotent across repeated runs and skips completed tasks', async (t) => {

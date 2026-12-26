@@ -8,8 +8,8 @@ function getMailContext() {
   try {
     const legacyEmailService = require('../../utils/emailService');
     transporter = legacyEmailService.transporter || null;
-  } catch (_err) {
-    // Email environment variables are optional during tests or local dev.
+  } catch (err) {
+    if (process.env.NODE_ENV === 'production') throw err;
     transporter = null;
   }
   return { from, frontendUrl, transporter };
@@ -27,10 +27,11 @@ async function sendTransactionalEmail({ to, subject, html, text, checkPreference
 
   const { from, transporter } = getMailContext();
 
-  if (process.env.NODE_ENV !== 'production' || !transporter) {
-    console.log(`[TaskEmail] (${process.env.NODE_ENV === 'production' ? 'no-smtp' : 'dev'}) to=${to} subject="${subject}"`);
+  if (process.env.NODE_ENV !== 'production') {
+    console.log(`[TaskEmail] (dev) to=${to} subject="${subject}"`);
     return { sent: true, mode: 'logged' };
   }
+  if (!transporter) throw new Error('SMTP transporter is not configured');
 
   try {
     await transporter.sendMail({ from, to, subject, html, text });

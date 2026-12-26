@@ -66,7 +66,6 @@ export default function Sales() {
 
   // Data states
   const [orders, setOrders] = useState([]);
-  const [ordersTotal, setOrdersTotal] = useState(0);
   const [customers, setCustomers] = useState([]);
   const [stats, setStats] = useState(null);
   const [inventoryItems, setInventoryItems] = useState([]);
@@ -133,7 +132,6 @@ export default function Sales() {
         limit: 50,
       });
       setOrders(res.orders || []);
-      setOrdersTotal(res.total || 0);
     } catch (err) {
       toast.error("Failed to load sales orders");
       console.error(err);
@@ -485,7 +483,7 @@ export default function Sales() {
       toast.success("Customer removed");
       fetchCustomers();
       fetchStats();
-    } catch (err) {
+    } catch {
       toast.error("Failed to delete customer");
     }
   };

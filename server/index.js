@@ -57,6 +57,7 @@ const { startHeartbeat, getDowntimeSummary } = require('./utils/serverUptime');
 const { ensureUserOrganization, resolveEffectiveOrgRole, serializeOrg } = require('./middleware/tenantScope');
 const { sendPasswordResetLinkEmail } = require('./services/email/taskEmailService');
 const { startTaskReminderWorker } = require('./workers/taskReminderWorker');
+const { configureSocketServer } = require('./services/socketServer');
 
 // Static lists used to seed the DB when empty
 const DEFAULT_ROLES = [
@@ -2800,7 +2801,7 @@ async function start() {
       } = req.body;
 
       const mailOptions = {
-        from: process.env.EMAIL_USER,
+        from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
         to,
         subject: `Advance Request Approval Required - ${employeeId}`,
         html: `
@@ -4042,7 +4043,8 @@ async function start() {
 
       // Real-time broadcast via WebSocket
       const io = app.get('io');
-      if (io) {
+      const logOrganization = io ? await ensureUserOrganization(req.user) : null;
+      if (io && logOrganization?.isDefault) {
         io.to('security-logs').emit('new-audit-log', log);
       }
 
@@ -5966,7 +5968,7 @@ async function start() {
       const escapeHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
       const recipientName = firstName || fullName || 'there';
       const mailOptions = {
-        from: process.env.EMAIL_USER,
+        from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
         to: email,
         subject: 'Congratulations on your new role!',
         html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1f2937"><h2 style="color:#047857">Congratulations, ${escapeHtml(recipientName)}!</h2><p>Your job title has been updated to <strong>${escapeHtml(newTitle)}</strong>.</p><p>We appreciate your contribution and wish you continued success in your role.</p><p style="margin-top:24px"><a href="${escapeHtml(process.env.FRONTEND_URL || '')}/home" style="background:#047857;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px">Open employee portal</a></p></div>`,
@@ -6797,7 +6799,7 @@ async function start() {
       if (!recipients.length && process.env.HR_RECRUITMENT_EMAIL) recipients.push(process.env.HR_RECRUITMENT_EMAIL);
       if (recipients.length && transporter) {
         transporter.sendMail({
-          from: process.env.EMAIL_USER,
+          from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
           to: recipients.join(','),
           subject: `New application received: ${job.title}`,
           html: `<p>A new application was received for <strong>${job.title}</strong>.</p><p><strong>Candidate:</strong> ${fullName}<br><strong>Email:</strong> ${email}<br><strong>Phone:</strong> ${phone || 'Not provided'}<br><strong>LinkedIn:</strong> ${normalizedLinkedinUrl || 'Not provided'}<br><strong>CV:</strong> ${savedCv ? 'Uploaded and available in HRM' : 'Not provided'}</p><p>Open HRM to review the application and CV, and update the candidate's progress.</p>`,
@@ -8970,24 +8972,7 @@ async function start() {
     }
   });
 
-  // Socket.IO connection handling
-  io.on('connection', (socket) => {
-    console.log('Client connected:', socket.id);
-
-    socket.on('disconnect', () => {
-      console.log('Client disconnected:', socket.id);
-    });
-
-    socket.on('subscribe-security-logs', () => {
-      socket.join('security-logs');
-      console.log('Client subscribed to security logs:', socket.id);
-    });
-
-    socket.on('unsubscribe-security-logs', () => {
-      socket.leave('security-logs');
-      console.log('Client unsubscribed from security logs:', socket.id);
-    });
-  });
+  configureSocketServer(io, allowedOrigins);
 
   // Make io available to routes
   app.set('io', io);
@@ -9352,7 +9337,7 @@ async function start() {
 
           if (process.env.NODE_ENV === 'production') {
             await transporter.sendMail({
-              from: process.env.EMAIL_USER,
+              from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
               to: recipients.join(', '),
               subject: title,
               html,

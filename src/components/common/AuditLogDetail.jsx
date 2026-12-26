@@ -1,5 +1,8 @@
 import React, { useState } from "react";
 import AuditAvatar from "./AuditAvatar";
+import { useDateFormatter } from "../../hooks/useDateFormatter";
+import { apiService } from "../../services/api";
+import { reverseGeocode } from "../../utils/reverseGeocode";
 
 const fieldLabel = (key) => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^./, char => char.toUpperCase());
 

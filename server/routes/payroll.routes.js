@@ -195,6 +195,7 @@ router.get('/runs/:id', checkSecurityRole(PAYROLL_ADMIN_ROLES), async (req, res)
     if (!run) return res.status(404).json({ success: false, message: 'Not found' });
     res.json(run);
   } catch (err) {
+    console.error('Error fetching payroll run:', err);
     res.status(500).json({ success: false, message: 'Server Error' });
   }
 });

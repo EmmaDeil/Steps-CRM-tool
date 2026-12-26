@@ -261,7 +261,7 @@ router.put('/job-titles/:id', async (req, res) => {
                     const escapeHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
                     const { transporter } = require('../utils/emailService');
                     await transporter.sendMail({
-                        from: process.env.EMAIL_USER,
+                        from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
                         to: recipient.email,
                         subject: 'Congratulations on your new role!',
                         html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1f2937"><h2 style="color:#047857">Congratulations, ${escapeHtml(recipient.firstName || recipient.fullName || 'there')}!</h2><p>Your job title has been updated to <strong>${escapeHtml(title)}</strong>.</p><p>We appreciate your contribution and wish you continued success in your role.</p><p><a href="${escapeHtml(process.env.FRONTEND_URL || '')}/home">Open employee portal</a></p></div>`,
@@ -645,6 +645,15 @@ const buildSystemSettingsUpdate = (body = {}) => {
         if (value && (value.length > 2048 || !isHttpUrl(value))) return { error: 'Enter a valid http(s) logo URL.' };
         update.logoUrl = value;
     }
+    if (has('reverseGeocoderPath')) {
+        const value = body.reverseGeocoderPath;
+        if (typeof value !== 'string' || (value &&
+            (!/^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+\/?$/.test(value) ||
+             value.split('/').some(part => part === '.' || part === '..')))) {
+            return { error: 'Enter a valid same-origin reverse-geocoder path.' };
+        }
+        update.reverseGeocoderPath = value;
+    }
     if (has('maintenanceMode')) {
         if (typeof body.maintenanceMode !== 'boolean') return { error: 'Maintenance mode must be on or off.' };
         update.maintenanceMode = body.maintenanceMode;
@@ -659,10 +668,8 @@ const buildSystemSettingsUpdate = (body = {}) => {
 
 router.patch('/system-settings', async (req, res) => {
     try {
-        if (Object.prototype.hasOwnProperty.call(req.body, 'attendanceSchedule')) {
-            const error = validateSchedule(req.body.attendanceSchedule);
-            if (error) return res.status(400).json({ message: error });
-        }
+        const { update, error } = buildSystemSettingsUpdate(req.body);
+        if (error) return res.status(400).json({ message: error });
         let settings = await SystemSettings.findOne();
         if (!settings) {
             settings = new SystemSettings(update);

@@ -5,12 +5,8 @@ import { formatCurrency } from "../../services/currency";
 import { useCurrency } from "../../context/useCurrency";
 import { useDateFormatter } from "../../hooks/useDateFormatter";
 import { apiService } from "../../services/api";
-import { useNavigate } from "react-router-dom";
-import { useAppContext } from "../../context/useAppContext";
 
 const AccountsPayableDetail = ({ invoice, onBack, onPaymentSuccess }) => {
-  const navigate = useNavigate();
-  const { modules } = useAppContext();
   const { currency } = useCurrency();
   const { formatDate, formatDateTime } = useDateFormatter();
   const [payPercentage, setPayPercentage] = useState(100);
@@ -229,54 +225,6 @@ const AccountsPayableDetail = ({ invoice, onBack, onPaymentSuccess }) => {
     return `${mrId} -> ${poId}`;
   }, [sourceRows]);
 
-  const openModuleByName = (targetName) => {
-    const normalize = (value) =>
-      String(value || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
-
-    const aliasMap = {
-      materialrequests: ["materialrequests", "materialrequest"],
-      purchaseorders: ["purchaseorders", "purchaseorder"],
-    };
-
-    const normalizedTarget = normalize(targetName);
-    const candidates = aliasMap[normalizedTarget] || [normalizedTarget];
-
-    const target = (modules || []).find((moduleItem) => {
-      const byName = normalize(moduleItem?.name);
-      const byComponent = normalize(moduleItem?.componentName);
-      return candidates.includes(byName) || candidates.includes(byComponent);
-    });
-
-    const moduleId = target?.id || target?._id;
-    if (!moduleId) {
-      toast.error(`${targetName} module not found`);
-      return null;
-    }
-    return moduleId;
-  };
-
-  const openMaterialRequestSource = (requestId) => {
-    if (!requestId) return;
-    const moduleId = openModuleByName("Material Requests");
-    if (!moduleId) return;
-    sessionStorage.setItem("materialRequestsOpenRequestId", String(requestId));
-    navigate(`/home/${moduleId}`);
-  };
-
-  const openPurchaseOrderSource = (poId, poNumber) => {
-    const moduleId = openModuleByName("Purchase Orders");
-    if (!moduleId) return;
-    if (poId) {
-      sessionStorage.setItem("purchaseOrdersOpenPoId", String(poId));
-    }
-    if (poNumber) {
-      sessionStorage.setItem("purchaseOrdersOpenPoNumber", String(poNumber));
-      sessionStorage.setItem("purchaseOrdersSearch", String(poNumber));
-    }
-    navigate(`/home/${moduleId}`);
-  };
   const maxPayablePercentage =
     totalAmount > 0
       ? Number(((Math.max(0, currentBalance) / totalAmount) * 100).toFixed(2))

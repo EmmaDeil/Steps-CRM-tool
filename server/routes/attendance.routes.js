@@ -10,7 +10,7 @@ const WorkRequest = require('../models/AttendanceWorkRequest');
 const AuditLog = require('../models/AuditLog');
 const Notification = require('../models/Notification');
 const Settings = require('../models/SystemSettings');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForEmployee, scheduleForWorkRequest, weekDates, weeklyAttendance } = require('../utils/attendance');
+const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateRequestId, teamStatus, scheduleForEmployee, scheduleForWorkRequest, assessCheckout, weekDates, weeklyAttendance } = require('../utils/attendance');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -675,20 +675,9 @@ router.post('/checkout', async (req, res) => {
     await session.withTransaction(async () => {
       const employee = await employeeFor(req.user, session, true);
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
-      let checkOutTime = now;
-      const offline = req.body?.clientTimestamp !== undefined;
-      if (offline) {
-        const open = await CheckIn.findOne({ employee: employee._id, open: true }).session(session).lean();
-        try {
-          checkOutTime = validateClientTime(req.body.clientTimestamp, now, open?.checkInTime);
-        } catch (validationError) {
-          validationError.status = 400;
-          throw validationError;
-        }
-      }
       record = await CheckIn.findOneAndUpdate(
         { employee: employee._id, open: true },
-        { $set: { open: false, checkOutTime, ...(offline && { checkOutOffline: true, checkOutRecordedAt: now }), ...(requestId && { checkOutRequestId: requestId }) } },
+        { $set: { open: false, checkOutTime: now, ...(requestId && { checkOutRequestId: requestId }) } },
         { new: true, session }
       );
       if (!record) {

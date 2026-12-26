@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import { apiService } from "../../services/api";
+import { API_BASE_URL } from "../../services/apiConfig";
 import { toast } from "react-hot-toast";
 import { formatCurrency } from "../../services/currency";
 import InvoiceDetail from "./InvoiceDetail";
@@ -384,7 +385,7 @@ const Invoicing = ({ onBackToFinance }) => {
 
   // ── Handlers ──────────────────────────────────────────────────────────────
   const handlePrintInvoice = (invoiceId) => {
-    const url = `${import.meta.env.VITE_API_URL || "http://localhost:4000"}/api/invoices/${invoiceId}/print`;
+    const url = `${API_BASE_URL}/api/invoices/${invoiceId}/print`;
     window.open(url, "_blank");
   };
 

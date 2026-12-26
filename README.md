@@ -799,6 +799,7 @@ EMAIL_HOST=<smtp-host>
 EMAIL_PORT=587
 EMAIL_USER=<smtp-username>
 EMAIL_PASSWORD=<smtp-password>
+EMAIL_FROM=<verified-sender-address>
 INVENTORY_EXPIRY_ALERT_DAYS=30
 ```
 
@@ -1402,27 +1403,50 @@ Verify:
 
 ## Deployment
 
-The repository deploys the Vite frontend and Express API together on Vercel. The `/api/*` routes are served by `server/index.js`; all other routes use the React application.
+**Do not use a shared deployment for multiple companies yet.** The Tasks workspace
+has organization scoping, but many legacy models and routes do not. Complete a
+tenant-isolation migration and independent security review before using real
+customer data. The intended architecture is one database and subdomain per
+company, with existing legacy data retained by the default company. This
+architecture and durable MongoDB-backed job coordination are not yet implemented.
+Task invitations remain disabled.
 
-1. Import the repository in Vercel with the repository root as the project root. Vercel uses `vercel.json` to install the root and `server` dependencies, then runs `npm run build`.
-2. Add the following production environment variables in Vercel Project Settings -> Environment Variables:
+For staging, run the API as a persistent Node.js web service (for example Render)
+and host the Vite frontend as a static site. The Vercel serverless configuration
+does not run the in-process scheduled jobs and is not a complete deployment.
 
-   ```text
-   MONGODB_URI
-   JWT_SECRET
-   JWT_REFRESH_SECRET
-   FRONTEND_URL=https://your-production-domain
-   EMAIL_HOST
-   EMAIL_PORT
-   EMAIL_USER
-   EMAIL_PASSWORD
-   ```
-
-   Add `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE_NUMBER` when SMS verification is enabled. Set each value for Production, Preview, and Development as appropriate.
-3. In MongoDB Atlas, allow Vercel's database access. Use a database user with only the required permissions. Atlas IP rules must permit the Vercel function's outbound network; for development, use a restricted stable IP or VPN where possible.
-4. Deploy from Vercel or run `vercel --prod` after installing and authenticating the Vercel CLI.
-
-Do not upload `.env` files or `server/atlas-credentials.env` to Vercel. Keep secrets in Vercel Environment Variables and rotate any credential that has been committed or shared.
+1. Revoke and rotate the MongoDB credentials committed in `server/atlas-credentials.env`.
+   Remove that file, uploaded objects under `server/storage`, and runtime logs
+   `srv.err` and `srv.out` from Git tracking; review repository history and
+   hosting access. `.gitignore` alone does not remove previously tracked files.
+2. Create separate MongoDB Atlas databases and credentials for staging and
+   production. Restrict network access and test database and file restores.
+3. Configure a paid Render web service with root directory `server`, build
+   command `npm ci`, start command `npm start`, and a pinned Node 24 version.
+   Render supplies `PORT`. Set `NODE_ENV=production`, `MONGODB_URI`,
+   `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, `EMAIL_HOST`, `EMAIL_PORT`,
+   `EMAIL_USER`, `EMAIL_PASSWORD`, and `EMAIL_FROM` in the service's secret
+   environment. `FRONTEND_URL` is the exact frontend origin.
+4. Configure durable uploads: attach a persistent disk and set
+   `UPLOAD_STORAGE_DIR` to its mount path, or use `STORAGE_PROVIDER=s3` with
+   `S3_BUCKET`, `S3_REGION`, optional `S3_ENDPOINT`, and standard AWS SDK
+   credentials. Production local storage without an explicit directory fails
+   readiness. Verify persistence across deployments and back up the objects.
+5. For Resend SMTP, verify a sender domain and set `EMAIL_HOST=smtp.resend.com`,
+   `EMAIL_PORT=587`, `EMAIL_USER=resend`, `EMAIL_PASSWORD` to the Resend API key,
+   and `EMAIL_FROM` to a verified sender address. Configure SPF and DKIM.
+   For SMS, also configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and
+   `TWILIO_PHONE_NUMBER`.
+6. Configure a Render static site at the repository root with build command
+   `npm ci && npm run build`, publish directory `dist`, and a rewrite from `/*`
+   to `/index.html`. Set `VITE_API_BASE_URL` to the HTTPS API origin before
+   building. Never put secrets in `VITE_` variables. Use related HTTPS subdomains
+   and verify authentication cookies in supported browsers.
+7. Start with one API instance. The in-process jobs are not coordinated across
+   instances and can miss runs during downtime. Before scaling or relying on
+   guaranteed delivery, move them to a durable, single-execution scheduler.
+   Test login, email, uploads, downloads, realtime, scheduled jobs, and all
+   business workflows in staging before production.
 
 ## Contributing
 
@@ -1593,45 +1617,10 @@ All API calls automatically handle errors:
 - 500+: Server error → Toast notification
 - No response (offline/server down): connectivity banner, automatic recovery, and GET retries
 
-## 🚀 Deployment
+## Deployment reference
 
-### Build for Production
-
-```bash
-npm run build
-```
-
-Output: `dist/` directory
-
-### Deploy to Vercel
-
-1. **Install Vercel CLI**
-```bash
-npm i -g vercel
-```
-
-2. **Deploy**
-```bash
-vercel --prod
-```
-
-3. **Environment Variables**
-Set in Vercel dashboard:
-- `VITE_CLERK_PUBLISHABLE_KEY`
-- `VITE_API_BASE_URL`
-
-### Deploy to Netlify
-
-1. **Build command:** `npm run build`
-2. **Publish directory:** `dist`
-3. **Environment variables:** Same as above
-
-### Deploy to Custom Server
-
-1. Build the app: `npm run build`
-2. Serve `dist/` folder with any static server
-3. Configure environment variables
-4. Set up reverse proxy (nginx/Apache)
+See the current [Deployment](#deployment) section above. A static frontend alone
+does not provide the API, durable storage, or scheduled jobs.
 
 ## 📊 Performance
 

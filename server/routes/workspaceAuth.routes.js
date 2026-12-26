@@ -139,7 +139,7 @@ router.post(
       email: user.email,
       name: user.fullName || firstName,
       organizationName: organization.name,
-    }).catch(() => {});
+    }).catch((error) => console.error('Welcome email failed:', error.message));
 
     const serializedUser = {
       ...serializeWorkspaceUser(user),

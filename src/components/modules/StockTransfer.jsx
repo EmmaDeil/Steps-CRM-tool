@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { apiService } from "../../services/api";
+import { API_BASE_URL } from "../../services/apiConfig";
 import { toast } from "react-hot-toast";
 
 // ── Status helpers ───────────────────────────────────────────────────────────
@@ -173,7 +174,7 @@ const StockTransfer = () => {
       toast.success(`Transfer approved! Waybill: ${res.waybillNumber}`);
       if (res.waybillUrl) {
         // open waybill in new tab — server sends full printable HTML
-        window.open(res.waybillUrl.replace("/api", ""), "_blank");
+        window.open(`${API_BASE_URL}${res.waybillUrl}`, "_blank");
       }
       fetchTransfers(page, filterStatus, search);
       setShowDetail(false);
@@ -198,8 +199,7 @@ const StockTransfer = () => {
 
   const openWaybill = (transfer) => {
     // server returns /api/stock-transfers/:id/waybill — construct full URL
-    const base = (import.meta?.env?.VITE_API_URL || "http://localhost:5000");
-    window.open(`${base}/api/stock-transfers/${transfer._id}/waybill`, "_blank");
+    window.open(`${API_BASE_URL}/api/stock-transfers/${transfer._id}/waybill`, "_blank");
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
