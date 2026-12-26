@@ -52,15 +52,8 @@ const Attendance = () => {
   const [pending, setPending] = useState([]);
   const [legacyError, setLegacyError] = useState("");
   const [exporting, setExporting] = useState(false);
-  const [greeting, setGreeting] = useState(null);
   const loadVersion = useRef(0);
   const activeLoads = useRef(0);
-
-  useEffect(() => {
-    if (!greeting) return undefined;
-    const timer = window.setTimeout(() => setGreeting(null), 5000);
-    return () => window.clearTimeout(timer);
-  }, [greeting]);
 
   const load = useCallback(async (background = false) => {
     if (background && activeLoads.current) return;
@@ -131,15 +124,41 @@ const Attendance = () => {
         if (location.status === "unavailable")
           toast("Checked in without location.");
       }
-      setGreeting({
-        checkout,
-        name:
-          user?.firstName || data?.employee?.name || user?.fullName || "there",
-      });
-      refreshNotifications();
-      toast.success(
-        checkout ? "Checked out successfully." : "Checked in successfully.",
+      const name =
+        user?.firstName || data?.employee?.name || user?.fullName || "there";
+      toast.custom(
+        (notification) => (
+          <div
+            role="status"
+            className={`flex w-full max-w-md items-start justify-between gap-4 rounded-lg border p-4 shadow-lg ${checkout ? "border-indigo-200 bg-indigo-50 text-indigo-900" : "border-emerald-200 bg-emerald-50 text-emerald-900"}`}
+          >
+            <div>
+              <p className="text-base font-semibold">
+                {checkout ? "Goodbye" : "Welcome"}, {name}!
+              </p>
+              <p className="mt-1 text-sm">
+                {checkout
+                  ? "Your check-out has been recorded. Have a pleasant rest of your day."
+                  : "Your check-in has been recorded. Have a productive day."}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss greeting"
+              onClick={() => toast.dismiss(notification.id)}
+              className="shrink-0 rounded-lg p-2 hover:bg-white/60"
+            >
+              <i className="fa-solid fa-xmark" aria-hidden="true" />
+            </button>
+          </div>
+        ),
+        {
+          id: "attendance-greeting",
+          duration: 5000,
+          position: "bottom-center",
+        },
       );
+      refreshNotifications();
       if (checkoutResult?.record?.checkoutAssessment?.early) {
         const assessment = checkoutResult.record.checkoutAssessment;
         toast(
@@ -257,31 +276,6 @@ const Attendance = () => {
         ]}
       />
       <div className="p-4 space-y-5">
-        {greeting && (
-          <div
-            role="status"
-            className={`flex items-center justify-between gap-4 rounded-xl border p-5 shadow-sm ${greeting.checkout ? "border-indigo-200 bg-indigo-50 text-indigo-900" : "border-emerald-200 bg-emerald-50 text-emerald-900"}`}
-          >
-            <div>
-              <p className="text-lg font-semibold">
-                {greeting.checkout ? "Goodbye" : "Welcome"}, {greeting.name}!
-              </p>
-              <p className="mt-1 text-sm">
-                {greeting.checkout
-                  ? "Your check-out has been recorded. Have a pleasant rest of your day."
-                  : "Your check-in has been recorded. Have a productive day."}
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-label="Dismiss greeting"
-              onClick={() => setGreeting(null)}
-              className="rounded-lg p-2 hover:bg-white/60"
-            >
-              <i className="fa-solid fa-xmark" aria-hidden="true" />
-            </button>
-          </div>
-        )}
         <div className="bg-white rounded-lg shadow p-4">
           <h2 className="text-xl font-semibold">Your attendance</h2>
           <p>
