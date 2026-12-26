@@ -7,6 +7,7 @@ const { authMiddleware } = require('../middleware/auth');
 const {
   requireOrganization,
   scopeQuery,
+  scopeWorkspaceUsers,
   assertSameOrganization,
   toIdString,
 } = require('../middleware/tenantScope');
@@ -55,7 +56,7 @@ async function resolveProjectInOrg(req, projectId, fallbackProjectName = '') {
 
 async function ensureUserInOrg(req, userId) {
   if (!userId) return null;
-  const user = await User.findOne(scopeQuery(req, { _id: userId }))
+  const user = await User.findOne(scopeWorkspaceUsers(req, { _id: userId }))
     .select('firstName lastName fullName email')
     .lean();
   if (!user) {

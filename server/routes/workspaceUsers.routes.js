@@ -7,7 +7,7 @@ const { authMiddleware } = require('../middleware/auth');
 const {
   requireOrganization,
   requireOrgRole,
-  scopeQuery,
+  scopeWorkspaceUsers,
   assertSameOrganization,
   toIdString,
   serializeWorkspaceUser,
@@ -23,7 +23,7 @@ router.use(authMiddleware, requireOrganization);
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const users = await User.find(scopeQuery(req))
+    const users = await User.find(scopeWorkspaceUsers(req))
       .select('-password -mfaSecret -mfaBackupCodes -otpCode -resetPasswordToken')
       .sort({ firstName: 1, lastName: 1 })
       .lean();

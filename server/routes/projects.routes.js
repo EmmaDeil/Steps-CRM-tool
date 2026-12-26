@@ -7,6 +7,7 @@ const {
   requireOrganization,
   requireOrgRole,
   scopeQuery,
+  scopeWorkspaceUsers,
   assertSameOrganization,
   toIdString,
 } = require('../middleware/tenantScope');
@@ -179,7 +180,7 @@ router.post(
       throw new AppError('Not authorized to manage collaborators', 403, 'FORBIDDEN');
     }
 
-    const targetUser = await User.findOne(scopeQuery(req, { _id: req.body.userId })).select('_id').lean();
+    const targetUser = await User.findOne(scopeWorkspaceUsers(req, { _id: req.body.userId })).select('_id').lean();
     if (!targetUser) {
       throw new AppError('User not found in this organization', 404, 'USER_NOT_FOUND');
     }

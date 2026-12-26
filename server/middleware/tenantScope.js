@@ -159,6 +159,13 @@ const scopeQuery = (req, filter = {}) => ({
   organizationId: req.organizationId,
 });
 
+const scopeWorkspaceUsers = (req, filter = {}) => ({
+  ...filter,
+  organizationId: req.organization?.isDefault
+    ? { $in: [req.organizationId, null] }
+    : req.organizationId,
+});
+
 const assertSameOrganization = (req, resource, resourceLabel = 'Resource') => {
   if (!resource) {
     throw new AppError(`${resourceLabel} not found`, 404, 'NOT_FOUND');
@@ -228,6 +235,7 @@ module.exports = {
   requireOrganization,
   requireOrgRole,
   scopeQuery,
+  scopeWorkspaceUsers,
   assertSameOrganization,
   isValidObjectId,
   serializeOrg,

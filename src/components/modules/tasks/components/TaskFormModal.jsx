@@ -151,7 +151,6 @@ export default function TaskFormModal({
                   <option key={option.id} value={option.id} disabled={option.disabled}>{option.name}</option>
                 ))}
               </select>
-              <p className="mt-1 text-xs text-slate-500">Employees must have a linked account in this workspace.</p>
             </div>
           </div>
 

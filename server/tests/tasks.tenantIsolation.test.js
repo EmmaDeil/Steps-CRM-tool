@@ -33,14 +33,18 @@ function makeQuery(result) {
 test('tasks, projects, and notifications enforce strict organizationId isolation and RBAC', async (t) => {
   const orgA = { _id: new mongoose.Types.ObjectId(), name: 'Org A', domain: 'org-a', plan: 'pro', isActive: true, settings: { allowInvites: true, defaultTaskStatus: 'todo', reminderLeadHours: 24 } };
   const orgB = { _id: new mongoose.Types.ObjectId(), name: 'Org B', domain: 'org-b', plan: 'free', isActive: true, settings: { allowInvites: true, defaultTaskStatus: 'todo', reminderLeadHours: 24 } };
+  const defaultOrg = { _id: new mongoose.Types.ObjectId(), name: 'Main App', isDefault: true, isActive: true };
 
   const userA = { _id: new mongoose.Types.ObjectId(), firstName: 'Alice', lastName: 'Admin', fullName: 'Alice Admin', email: 'alice@orga.test', role: 'user', organizationId: orgA._id, organizationRole: 'admin', status: 'Active' };
   const memberA = { _id: new mongoose.Types.ObjectId(), firstName: 'Mike', lastName: 'Member', fullName: 'Mike Member', email: 'mike@orga.test', role: 'user', organizationId: orgA._id, organizationRole: 'member', status: 'Active' };
   const userB = { _id: new mongoose.Types.ObjectId(), firstName: 'Bob', lastName: 'Boss', fullName: 'Bob Boss', email: 'bob@orgb.test', role: 'user', organizationId: orgB._id, organizationRole: 'admin', status: 'Active' };
   const memberA2 = { _id: new mongoose.Types.ObjectId(), firstName: 'Nina', lastName: 'Member', email: 'nina@orga.test', role: 'user', organizationId: orgA._id, status: 'Active' };
+  const defaultAdmin = { _id: new mongoose.Types.ObjectId(), firstName: 'Admin', lastName: 'Main', role: 'Admin', organizationId: defaultOrg._id, status: 'Active' };
+  const legacyUser = { _id: new mongoose.Types.ObjectId(), firstName: 'Legacy', lastName: 'Employee', role: 'user', organizationId: null, status: 'Active' };
   const employeeA = { _id: new mongoose.Types.ObjectId(), firstName: 'Employee', lastName: 'Mike', status: 'Active', userRef: memberA._id };
   const employeeA2 = { _id: new mongoose.Types.ObjectId(), firstName: 'Employee', lastName: 'Nina', status: 'Active', userRef: null };
   const employeeB = { _id: new mongoose.Types.ObjectId(), firstName: 'Private', lastName: 'Employee', status: 'Active', userRef: userB._id };
+  const legacyEmployee = { _id: new mongoose.Types.ObjectId(), firstName: 'Legacy', lastName: 'Employee', status: 'Active', userRef: legacyUser._id };
   memberA2.employeeRef = employeeA2._id;
   userA.employeeRef = employeeB._id;
 
@@ -49,10 +53,13 @@ test('tasks, projects, and notifications enforce strict organizationId isolation
     [String(memberA._id), memberA],
     [String(memberA2._id), memberA2],
     [String(userB._id), userB],
+    [String(defaultAdmin._id), defaultAdmin],
+    [String(legacyUser._id), legacyUser],
   ]);
   const orgsById = new Map([
     [String(orgA._id), orgA],
     [String(orgB._id), orgB],
+    [String(defaultOrg._id), defaultOrg],
   ]);
 
   const projectB = {
@@ -128,10 +135,17 @@ test('tasks, projects, and notifications enforce strict organizationId isolation
   });
 
   t.mock.method(Organization, 'findById', (id) => orgsById.get(String(id)) || null);
+  const matchesUserScope = (user, filter) => {
+    const orgFilter = filter.organizationId;
+    const allowed = orgFilter?.$in || [orgFilter];
+    return allowed.some((id) =>
+      id == null ? user.organizationId == null : String(user.organizationId) === String(id),
+    );
+  };
   t.mock.method(User, 'findOne', (filter) => {
     const match = [...usersById.values()].find(
       (u) => (!filter._id || String(u._id) === String(filter._id)) &&
-        (!filter.organizationId || String(u.organizationId) === String(filter.organizationId)),
+        (!filter.organizationId || matchesUserScope(u, filter)),
     );
     return makeQuery(match || null);
   });
@@ -140,12 +154,12 @@ test('tasks, projects, and notifications enforce strict organizationId isolation
     return u ? { ...u, save: async function save() { usersById.set(String(this._id), this); return this; }, select: () => makeQuery(u) } : null;
   });
   t.mock.method(User, 'find', (filter) =>
-    makeQuery([...usersById.values()].filter((u) => String(u.organizationId) === String(filter.organizationId))),
+    makeQuery([...usersById.values()].filter((u) => matchesUserScope(u, filter))),
   );
   t.mock.method(Employee, 'find', (filter) => {
     const userIds = filter.$or[0].userRef.$in.map(String);
     const employeeIds = filter.$or[1]._id.$in.map(String);
-    return makeQuery([employeeA, employeeA2, employeeB].filter((employee) =>
+    return makeQuery([employeeA, employeeA2, employeeB, legacyEmployee].filter((employee) =>
       userIds.includes(String(employee.userRef)) || employeeIds.includes(String(employee._id)),
     ));
   });
@@ -195,6 +209,11 @@ test('tasks, projects, and notifications enforce strict organizationId isolation
     return String(targetOrg) === String(orgB._id) ? 1 : 0;
   });
   t.mock.method(Notification, 'findById', async (id) => (String(id) === String(notifB._id) ? notifB : null));
+  const createdNotifications = [];
+  t.mock.method(Notification, 'create', async (doc) => {
+    createdNotifications.push(doc);
+    return doc;
+  });
   t.mock.method(FileModel, 'find', (filter) =>
     makeQuery(String(filter.organizationId) === String(orgB._id) ? [fileB] : []),
   );
@@ -259,6 +278,7 @@ test('tasks, projects, and notifications enforce strict organizationId isolation
   assert.equal(workspaceUsersA.find((u) => u.id === String(memberA2._id)).employee.lastName, 'Nina');
   assert.equal(workspaceUsersA.find((u) => u.id === String(userA._id)).employee, null);
   assert.equal(workspaceUsersA.some((u) => u.id === String(userB._id)), false);
+  assert.equal(workspaceUsersA.some((u) => u.id === String(legacyUser._id)), false);
   assert.equal((await req('PUT', `/api/notifications/${notifB._id}/read`, userA._id)).status, 404);
   assert.equal((await req('PUT', `/api/notifications/${notifB._id}/action`, userA._id, { action: 'complete' })).status, 404);
   const filesA = await (await req('GET', '/api/files', userA._id)).json();
@@ -276,4 +296,21 @@ test('tasks, projects, and notifications enforce strict organizationId isolation
   const taskBRes = await req('GET', `/api/tasks/${taskB._id}`, userB._id);
   assert.equal(taskBRes.status, 200);
   assert.equal((await taskBRes.json()).data.title, 'Org B Private Task');
+
+  // Default app accounts can be assigned before their first Tasks visit.
+  const defaultUsers = (await (await req('GET', '/api/workspace-users', defaultAdmin._id)).json()).data;
+  assert.equal(defaultUsers.find((u) => u.id === String(legacyUser._id)).employee.firstName, 'Legacy');
+  assert.equal(defaultUsers.some((u) => u.id === String(userB._id)), false);
+  assert.equal((await req('POST', '/api/tasks', defaultAdmin._id, {
+    title: 'Assign legacy employee', assignee: String(legacyUser._id),
+  })).status, 201);
+  assert.equal(String(tasks[tasks.length - 1].assignee), String(legacyUser._id));
+  assert.equal(String(createdNotifications[0].targetUser), String(legacyUser._id));
+  assert.equal(legacyUser.organizationId, null);
+  assert.equal((await req('POST', '/api/tasks', userA._id, {
+    title: 'Cannot assign legacy employee', assignee: String(legacyUser._id),
+  })).status, 404);
+  assert.equal((await req('POST', '/api/tasks', defaultAdmin._id, {
+    title: 'Cannot assign other organization', assignee: String(userB._id),
+  })).status, 404);
 });
