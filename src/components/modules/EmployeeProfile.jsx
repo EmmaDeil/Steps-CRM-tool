@@ -2863,8 +2863,8 @@ const EmployeeProfile = ({
                               res.error || "Failed to start MFA setup",
                             );
                           }
-                        } catch (_err) {
-                          toast.error("Failed to start MFA setup");
+                        } catch (err) {
+                          toast.error(err.serverData?.error || "Failed to start MFA setup");
                         } finally {
                           setMfaLoading(false);
                         }
@@ -2950,6 +2950,7 @@ const EmployeeProfile = ({
                               if (res.success) {
                                 setMfaBackupCodes(res.data.backupCodes);
                                 toast.success("MFA enabled!");
+                                if (res.auditWarning) toast.error(res.auditWarning, { duration: 10000 });
                               } else {
                                 toast.error(res.error || "Invalid code");
                               }

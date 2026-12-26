@@ -447,6 +447,7 @@ async function start() {
 
   app.use('/api/auth', require('./routes/passwordPolicy.routes'));
   app.use('/api/auth', require('./routes/workspaceAuth.routes'));
+  app.use('/api/auth', require('./routes/mfaSetup.routes'));
 
   // Signup
   app.post('/api/auth/signup', authLimiter, async (req, res) => {
@@ -3444,7 +3445,7 @@ async function start() {
   // Update user
   app.patch('/api/users/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
-      const { fullName, email, role, organizationRole, status, permissions } = req.body;
+      const { fullName, email, role, jobTitle, organizationRole, status, permissions } = req.body;
 
       const updateData = {};
       if (fullName !== undefined) {
@@ -3455,6 +3456,7 @@ async function start() {
       }
       if (email !== undefined) updateData.email = email;
       if (role !== undefined) updateData.role = role;
+      if (jobTitle !== undefined) updateData.jobTitle = jobTitle || null;
       if (organizationRole !== undefined) {
         if (organizationRole === '' || organizationRole === null) {
           updateData.organizationRole = null;
@@ -3487,7 +3489,7 @@ async function start() {
           }
           if (email) empSync.email = email.toLowerCase();
           if (user.department) empSync.department = user.department;
-          if (user.jobTitle) empSync.jobTitle = user.jobTitle;
+          if (jobTitle !== undefined) empSync.jobTitle = user.jobTitle || null;
           if (Object.keys(empSync).length > 0) {
             empSync.updatedAt = new Date();
             await EmployeeModel.findByIdAndUpdate(user.employeeRef, empSync);
@@ -4524,102 +4526,6 @@ async function start() {
     } catch (error) {
       console.error('MFA verify error:', error);
       res.status(500).json({ success: false, error: 'MFA verification failed' });
-    }
-  });
-
-  // Generate MFA setup (secret + QR code) — requires auth
-  app.post('/api/auth/mfa-setup', authMiddleware, async (req, res) => {
-    try {
-      const { authenticator } = require('otplib');
-      const QRCode = require('qrcode');
-
-      const user = await UserModel.findById(req.user._id).select('+mfaSecret');
-
-      // Generate a new secret
-      const secret = authenticator.generateSecret();
-
-      // Create otpauth URI for authenticator apps
-      const appName = 'Ping';
-      const otpauthUrl = authenticator.keyuri(user.email, appName, secret);
-
-      // Generate QR code as data URL
-      const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl);
-
-      // Store the secret temporarily (will be confirmed in mfa-confirm)
-      user.mfaSecret = secret;
-      await user.save();
-
-      res.json({
-        success: true,
-        data: {
-          secret,
-          qrCode: qrCodeDataUrl,
-          otpauthUrl,
-        },
-      });
-    } catch (error) {
-      console.error('MFA setup error:', error);
-      res.status(500).json({ success: false, error: 'Failed to generate MFA setup' });
-    }
-  });
-
-  // Confirm MFA setup — verify user can produce valid codes
-  app.post('/api/auth/mfa-confirm', authMiddleware, async (req, res) => {
-    try {
-      const { authenticator } = require('otplib');
-      const { code } = req.body;
-
-      if (!code) {
-        return res.status(400).json({ success: false, error: 'Verification code is required' });
-      }
-
-      const user = await UserModel.findById(req.user._id).select('+mfaSecret');
-      if (!user.mfaSecret) {
-        return res.status(400).json({ success: false, error: 'MFA setup not initiated. Call /api/auth/mfa-setup first.' });
-      }
-
-      // Verify the code matches the secret
-      const isValid = authenticator.check(code, user.mfaSecret);
-      if (!isValid) {
-        return res.status(400).json({ success: false, error: 'Invalid verification code. Please try again.' });
-      }
-
-      // Generate backup codes
-      const backupCodes = [];
-      for (let i = 0; i < 8; i++) {
-        backupCodes.push(crypto.randomBytes(4).toString('hex'));
-      }
-
-      // Enable MFA
-      user.mfaEnabled = true;
-      user.mfaBackupCodes = backupCodes;
-      user.mfaVerifiedAt = new Date();
-      await user.save();
-
-      // Audit log
-      await AuditLogModel.create({
-        actor: {
-          userId: req.user._id.toString(),
-          userName: req.user.fullName || req.user.email,
-          userEmail: req.user.email,
-          initials: (req.user.fullName || req.user.email).substring(0, 2).toUpperCase(),
-        },
-        action: 'MFA Enabled',
-        actionColor: 'green',
-        ipAddress: getClientIP(req),
-        userAgent: req.headers['user-agent'],
-        description: `MFA enabled by ${req.user.email}`,
-        status: 'Success',
-      });
-
-      res.json({
-        success: true,
-        message: 'MFA enabled successfully',
-        data: { backupCodes },
-      });
-    } catch (error) {
-      console.error('MFA confirm error:', error);
-      res.status(500).json({ success: false, error: 'Failed to confirm MFA setup' });
     }
   });
 
