@@ -78,7 +78,8 @@ const Admin = () => {
   const { formatDateTime } = useDateFormatter();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeView = searchParams.get("view") || "dashboard";
+  const requestedView = searchParams.get("view");
+  const activeView = requestedView === "user-invitations" ? "users" : requestedView || "dashboard";
   const [systemStats, setSystemStats] = useState({
     activeUsers: 0,
     usersGrowth: 0,
@@ -546,6 +547,7 @@ const Admin = () => {
         fullName: selectedUser.fullName,
         email: selectedUser.email,
         role: selectedUser.role,
+        organizationRole: selectedUser.organizationRole || null,
         status: selectedUser.status,
         permissions: {
           ...selectedUser.permissions, // Preserve overrides
@@ -1248,6 +1250,11 @@ const Admin = () => {
                         >
                           {user.role}
                         </span>
+                        {user.organizationRole && (
+                          <p className="mt-1 text-xs font-medium text-indigo-700 capitalize">
+                            Tasks: {user.organizationRole}
+                          </p>
+                        )}
                       </td>
                       <td className="px-6 py-4">
                         {getStatusBadge(user.status)}
@@ -1559,6 +1566,30 @@ const Admin = () => {
                       <option value="Pending">Pending</option>
                     </select>
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Tasks Workspace Role
+                  </label>
+                  <select
+                    value={selectedUser.organizationRole || ""}
+                    onChange={(e) =>
+                      setSelectedUser({
+                        ...selectedUser,
+                        organizationRole: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">Follow CRM role (default)</option>
+                    <option value="member">Member</option>
+                    <option value="manager">Manager</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Controls permissions inside the Tasks module without changing CRM-wide access.
+                  </p>
                 </div>
 
                 <div>

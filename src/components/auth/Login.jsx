@@ -356,15 +356,23 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
                 </button>
               </div>
             ) : (
-              <div className="text-center pt-3 text-xs text-slate-500">
-                Don't have an enterprise account?{" "}
-                <button
-                  type="button"
-                  onClick={() => onSwitchMode ? onSwitchMode('signup') : navigate('/signup')}
-                  className="text-indigo-600 hover:text-indigo-700 font-bold"
-                >
-                  Create Account
-                </button>
+              <div className="text-center pt-3 text-xs text-slate-500 space-y-1.5">
+                <div>
+                  Don't have an enterprise account?{" "}
+                  <button
+                    type="button"
+                    onClick={() => onSwitchMode ? onSwitchMode('signup') : navigate('/signup')}
+                    className="text-indigo-600 hover:text-indigo-700 font-bold"
+                  >
+                    Create Account
+                  </button>
+                </div>
+                <div>
+                  Starting a Tasks team?{" "}
+                  <Link to="/create-organization" className="text-indigo-600 hover:text-indigo-700 font-bold">
+                    Create Workspace
+                  </Link>
+                </div>
               </div>
             )}
           </form>

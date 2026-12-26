@@ -1,33 +1,122 @@
 import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAppContext } from "../context/useAppContext";
+import { apiService } from "../services/api";
+
+let cachedTasksModuleId = null;
+
+async function resolveTasksModuleId() {
+  if (cachedTasksModuleId) return cachedTasksModuleId;
+  try {
+    const modules = await apiService.get("/api/modules");
+    const list = Array.isArray(modules) ? modules : [];
+    const match = list.find(
+      (m) =>
+        String(m.name || "").toLowerCase() === "tasks" ||
+        String(m.componentName || "").toLowerCase() === "tasks",
+    );
+    if (match) {
+      cachedTasksModuleId = String(match.id ?? match._id);
+      return cachedTasksModuleId;
+    }
+  } catch {
+    // Fall back to default seeded Tasks module ID.
+  }
+  return "16";
+}
+
+const getEntityId = (val) => {
+  if (!val) return "";
+  if (typeof val === "string") return val;
+  return String(val._id || val.id || "");
+};
+
+const getNotificationIcon = (notification) => {
+  const eventType = notification?.eventType;
+  switch (eventType) {
+    case "task_assigned":
+      return "📋";
+    case "task_completed":
+      return "✅";
+    case "task_overdue":
+      return "⚠️";
+    case "deadline_approaching":
+      return "⏰";
+    case "comment_added":
+      return "💬";
+    case "project_created":
+    case "project_updated":
+      return "📁";
+    case "team_invite":
+      return "👥";
+    default:
+      break;
+  }
+
+  switch (notification?.type) {
+    case "success":
+      return "✅";
+    case "warning":
+      return "⚠️";
+    case "error":
+      return "❌";
+    case "info":
+    default:
+      return "ℹ️";
+  }
+};
+
+const formatRelativeTime = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSec < 60) return "Just now";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  if (diffSec < 604800) return `${Math.floor(diffSec / 86400)}d ago`;
+  return date.toLocaleDateString();
+};
 
 const NotificationCenter = () => {
-  const { notifications, markAsRead, clearNotifications } = useAppContext();
+  const navigate = useNavigate();
+  const {
+    notifications,
+    markAsRead,
+    markAllAsRead,
+    deleteNotification,
+    performNotificationAction,
+    clearNotifications,
+  } = useAppContext();
   const [showDropdown, setShowDropdown] = useState(false);
+  const [filter, setFilter] = useState("all");
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const visible =
+    filter === "unread" ? notifications.filter((n) => !n.read) : notifications;
 
-  const handleMarkAsRead = (id) => {
-    markAsRead(id);
+  const handleNotificationClick = async (notification) => {
+    const id = notification.id || notification._id;
+    if (!notification.read) {
+      markAsRead(id);
+    }
+
+    const taskId = getEntityId(notification.relatedTask);
+    const projectId = getEntityId(notification.relatedProject);
+    if (taskId || projectId || notification.category === "tasks") {
+      const moduleId = await resolveTasksModuleId();
+      const params = new URLSearchParams();
+      if (taskId) params.set("taskId", taskId);
+      else if (projectId) params.set("projectId", projectId);
+      const query = params.toString();
+      setShowDropdown(false);
+      navigate(`/home/${moduleId}${query ? `?${query}` : ""}`);
+    }
   };
 
   const handleClearAll = () => {
     clearNotifications();
     setShowDropdown(false);
-  };
-
-  const getNotificationIcon = (type) => {
-    switch (type) {
-      case "success":
-        return "✅";
-      case "warning":
-        return "⚠️";
-      case "error":
-        return "❌";
-      case "info":
-      default:
-        return "ℹ️";
-    }
   };
 
   return (
@@ -53,59 +142,154 @@ const NotificationCenter = () => {
             className="fixed inset-0 z-40"
             onClick={() => setShowDropdown(false)}
           />
-          <div className="absolute right-0 mt-2 w-[350px] max-w-[calc(100vw-2rem)] max-h-[500px] bg-white rounded-lg shadow-xl border border-gray-200 overflow-hidden z-50">
-            <div className="flex justify-between items-center px-4 py-3 bg-gray-50 border-b border-gray-200">
-              <h6 className="text-base font-semibold text-gray-900 mb-0">
-                Notifications
-              </h6>
-              {notifications.length > 0 && (
-                <button
-                  className="text-sm text-red-600 hover:text-red-700 font-medium transition-colors"
-                  onClick={handleClearAll}
-                >
-                  Clear All
-                </button>
-              )}
+          <div className="absolute right-0 mt-2 w-[380px] max-w-[calc(100vw-2rem)] max-h-[520px] bg-white rounded-xl shadow-xl border border-gray-200 overflow-hidden z-50">
+            <div className="px-4 py-3 bg-gray-50 border-b border-gray-200 space-y-2">
+              <div className="flex justify-between items-center gap-2">
+                <h6 className="text-base font-semibold text-gray-900 mb-0">
+                  Notifications
+                  {unreadCount > 0 && (
+                    <span className="ml-2 text-xs font-medium text-blue-600">
+                      ({unreadCount} unread)
+                    </span>
+                  )}
+                </h6>
+                <div className="flex items-center gap-3">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                      onClick={markAllAsRead}
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                  {notifications.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-xs text-red-600 hover:text-red-700 font-medium transition-colors"
+                      onClick={handleClearAll}
+                    >
+                      Clear All
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
+                {["all", "unread"].map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setFilter(mode)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
+                      filter === mode
+                        ? "bg-blue-600 text-white"
+                        : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
             </div>
+
             <div className="max-h-[400px] overflow-y-auto">
-              {notifications.length === 0 ? (
+              {visible.length === 0 ? (
                 <div className="text-center p-6 text-gray-500">
                   <div className="text-2xl mb-2">🔔</div>
-                  <p className="mb-0">No notifications</p>
+                  <p className="mb-0 text-sm">
+                    {filter === "unread"
+                      ? "You're all caught up!"
+                      : "No notifications"}
+                  </p>
                 </div>
               ) : (
                 <div className="divide-y divide-gray-200">
-                  {notifications.map((notification) => (
-                    <div
-                      key={notification.id || notification._id}
-                      className={`p-4 cursor-pointer transition-colors hover:bg-gray-50 ${
-                        !notification.read ? "bg-blue-50" : "bg-white"
-                      }`}
-                      onClick={() =>
-                        handleMarkAsRead(notification.id || notification._id)
-                      }
-                    >
-                      <div className="flex justify-between items-start gap-2 mb-1">
-                        <h6 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
-                          <span>{getNotificationIcon(notification.type)}</span>
-                          {notification.title}
-                        </h6>
-                        <small className="text-xs text-gray-500 whitespace-nowrap">
-                          {new Date(
-                            notification.timestamp || notification.createdAt,
-                          ).toLocaleTimeString()}
-                        </small>
+                  {visible.map((notification) => {
+                    const id = notification.id || notification._id;
+                    const isTask =
+                      notification.category === "tasks" ||
+                      Boolean(notification.relatedTask) ||
+                      Boolean(notification.relatedProject);
+                    const hasTask = Boolean(notification.relatedTask);
+
+                    return (
+                      <div
+                        key={id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNotificationClick(notification)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleNotificationClick(notification);
+                          }
+                        }}
+                        className={`p-4 cursor-pointer transition-colors hover:bg-gray-50 ${
+                          !notification.read ? "bg-blue-50/70" : "bg-white"
+                        }`}
+                      >
+                        <div className="flex justify-between items-start gap-2 mb-1">
+                          <h6 className="text-sm font-semibold text-gray-900 flex items-center gap-2 min-w-0">
+                            <span className="shrink-0">
+                              {getNotificationIcon(notification)}
+                            </span>
+                            <span className="truncate">{notification.title}</span>
+                          </h6>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <small className="text-[11px] text-gray-500 whitespace-nowrap">
+                              {formatRelativeTime(
+                                notification.timestamp || notification.createdAt,
+                              )}
+                            </small>
+                            <button
+                              type="button"
+                              aria-label="Delete notification"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteNotification(id);
+                              }}
+                              className="text-gray-400 hover:text-red-600 px-1 text-xs"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-gray-600 mb-2">
+                          {notification.message}
+                        </p>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            {!notification.read && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-600 text-white">
+                                New
+                              </span>
+                            )}
+                            {isTask && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-700">
+                                Tasks
+                              </span>
+                            )}
+                          </div>
+
+                          {hasTask && !notification.read && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                performNotificationAction(id, "complete");
+                              }}
+                              className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+                            >
+                              Mark Done
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-sm text-gray-600 mb-2">
-                        {notification.message}
-                      </p>
-                      {!notification.read && (
-                        <span className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-blue-600 text-white">
-                          New
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -54,6 +54,9 @@ const { removeUserAuditDetails, removeAttendanceLocation } = require('./utils/au
 const auditProfilePicture = require('./utils/auditProfilePicture');
 const { updateEmployeeAndAccount, resolveEmployeeForUser, normalizeWorkArrangement } = require('./utils/employeeAccount');
 const { startHeartbeat, getDowntimeSummary } = require('./utils/serverUptime');
+const { ensureUserOrganization, resolveEffectiveOrgRole, serializeOrg } = require('./middleware/tenantScope');
+const { sendPasswordResetLinkEmail } = require('./services/email/taskEmailService');
+const { startTaskReminderWorker } = require('./workers/taskReminderWorker');
 
 // Static lists used to seed the DB when empty
 const DEFAULT_ROLES = [
@@ -357,6 +360,7 @@ async function start() {
       { id: 13, name: "Policy", componentName: "Policy" },
       { id: 14, name: "Incident Reporting", componentName: "IncidentReporting" },
       { id: 15, name: "Sales", componentName: "Sales" },
+      { id: 16, name: "Tasks", componentName: "Tasks" },
     ];
 
     // Seed modules if empty or update with new modules
@@ -408,37 +412,9 @@ async function start() {
     hasAdminPrivileges(user) ||
     ['editor'].includes(String(user?.role || '').trim().toLowerCase());
 
-  // ==================== HEALTH CHECK ROUTE ====================
+  // ==================== HEALTH CHECK ROUTES ====================
 
-  // Health check endpoint
-  app.get('/api/health', async (req, res) => {
-    try {
-      const dbStatus = mongoose.connection.readyState === 1;
-      const uptime = process.uptime();
-      const memoryUsage = process.memoryUsage();
-
-      const health = {
-        status: dbStatus ? 'healthy' : 'unhealthy',
-        timestamp: new Date().toISOString(),
-        uptime: Math.floor(uptime),
-        database: {
-          connected: dbStatus,
-          state: mongoose.connection.readyState // 0=disconnected, 1=connected, 2=connecting, 3=disconnecting
-        },
-        memory: {
-          heapUsed: Math.round(memoryUsage.heapUsed / 1024 / 1024), // MB
-          heapTotal: Math.round(memoryUsage.heapTotal / 1024 / 1024), // MB
-          rss: Math.round(memoryUsage.rss / 1024 / 1024) // MB
-        }
-      };
-
-      const statusCode = dbStatus ? 200 : 503;
-      res.status(statusCode).json({ success: true, data: health });
-    } catch (error) {
-      console.error('Health check error:', error);
-      res.status(503).json({ success: false, error: 'Health check failed' });
-    }
-  });
+  app.use('/api/health', require('./routes/health.routes'));
 
   // Organisation-wide display settings every user (and the sign-in page) needs.
   // Only non-sensitive fields are exposed.
@@ -469,9 +445,10 @@ async function start() {
   // ==================== AUTHENTICATION ROUTES ====================
 
   app.use('/api/auth', require('./routes/passwordPolicy.routes'));
+  app.use('/api/auth', require('./routes/workspaceAuth.routes'));
 
   // Signup
-  app.post('/api/auth/signup', async (req, res) => {
+  app.post('/api/auth/signup', authLimiter, async (req, res) => {
     try {
       // Sanitize inputs
       const firstName = (req.body.firstName || '').toString().trim();
@@ -794,6 +771,9 @@ async function start() {
         loginLocation,
       });
 
+      // Ensure user belongs to an organization (auto-binds legacy CRM accounts to default workspace)
+      const userOrg = await ensureUserOrganization(user).catch(() => null);
+
       // Generate token with role for enhanced security
       const token = generateToken(user._id, user.role);
 
@@ -805,6 +785,9 @@ async function start() {
         fullName: user.fullName,
         email: user.email,
         role: user.role,
+        organizationId: userOrg ? String(userOrg._id) : (user.organizationId ? String(user.organizationId) : null),
+        organizationRole: resolveEffectiveOrgRole(user),
+        organization: userOrg ? serializeOrg(userOrg) : null,
         status: user.status,
         profilePicture: user.profilePicture,
         department: user.department,
@@ -836,6 +819,7 @@ async function start() {
   // Verify token
   app.get('/api/auth/verify', authMiddleware, async (req, res) => {
     try {
+      const userOrg = await ensureUserOrganization(req.user).catch(() => null);
       const userData = {
         _id: req.user._id,
         firstName: req.user.firstName,
@@ -843,6 +827,9 @@ async function start() {
         fullName: req.user.fullName,
         email: req.user.email,
         role: req.user.role,
+        organizationId: userOrg ? String(userOrg._id) : (req.user.organizationId ? String(req.user.organizationId) : null),
+        organizationRole: resolveEffectiveOrgRole(req.user),
+        organization: userOrg ? serializeOrg(userOrg) : null,
         status: req.user.status,
         profilePicture: req.user.profilePicture,
         department: req.user.department,
@@ -956,59 +943,51 @@ async function start() {
     }
   });
 
-  // Forgot password
-  app.post('/api/auth/forgot-password', async (req, res) => {
+  // Forgot password (rate-limited, always returns generic response to prevent account enumeration)
+  app.post('/api/auth/forgot-password', authLimiter, async (req, res) => {
+    const genericMessage = 'If an account exists with this email, password reset instructions have been sent.';
     try {
-      const { email } = req.body;
+      const email = (req.body.email || '').toString().trim().toLowerCase();
 
-      if (!email) {
+      if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
         return res.status(400).json({
           success: false,
-          error: 'Email is required',
+          error: 'Please enter a valid email address',
         });
       }
 
-      const user = await UserModel.findOne({ email: email.toLowerCase() });
+      const user = await UserModel.findOne({ email });
       if (!user) {
-        // Don't reveal user existence
         return res.json({
           success: true,
-          message: 'If an account exists with this email, a temporary password has been dispatched.',
+          message: genericMessage,
         });
       }
 
-      // Generate cryptographically secure temporary password, e.g. "Tmp!kQ9zX4wB2e#7"
-      const randomPart = crypto.randomBytes(9).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10);
-      const tempPassword = `Tmp!${randomPart}#${crypto.randomInt(10, 99)}`;
-      user.password = tempPassword;
-      user.mustChangePassword = true;
-      user.tempPasswordExpires = new Date(Date.now() + 60 * 60 * 1000); // valid for 1 hour
-      user.failedLoginAttempts = 0; // clear any lockout so the legitimate user can get in
-      user.lockUntil = null;
-      user.resetPasswordToken = undefined;
-      user.resetPasswordExpires = undefined;
+      const rawResetToken = user.generateResetToken();
       await user.save();
 
-      // Audit the reset
       await AuditLogModel.create({
         actor: { userId: user._id.toString(), userName: user.fullName || user.email, userEmail: user.email, initials: (user.firstName?.[0] || '') + (user.lastName?.[0] || '') },
         action: 'Password Reset',
         actionColor: 'orange',
         ipAddress: getClientIP(req),
         userAgent: req.headers['user-agent'] || '',
-        description: 'Temporary password generated (expires in 1 hour)',
+        description: 'Password reset link generated (expires in 1 hour)',
         status: 'Success',
       });
 
-      // Send temporary password email
-      const emailResult = await sendTemporaryPasswordEmail(user, tempPassword);
-      if (!emailResult?.success) {
-        console.warn('Temporary password email log:', emailResult?.message || emailResult?.error);
-      }
+      const frontendBase = process.env.FRONTEND_URL || 'http://localhost:5173';
+      const resetLink = `${frontendBase}/reset-password?token=${rawResetToken}`;
+      await sendPasswordResetLinkEmail({
+        email: user.email,
+        name: user.fullName || user.firstName,
+        resetLink,
+      }).catch((err) => console.warn('Password reset email error:', err.message));
 
       res.json({
         success: true,
-        message: 'Temporary password emailed to user. Change password required upon login.',
+        message: genericMessage,
       });
     } catch (error) {
       console.error('Forgot password error:', error);
@@ -1123,90 +1102,14 @@ async function start() {
 
   // ==================== END AUTHENTICATION ROUTES ====================
 
-  // ==================== NOTIFICATION CENTER ROUTES ====================
-  app.get('/api/notifications', authMiddleware, async (req, res) => {
-    try {
-      const limitRaw = Number(req.query.limit || 50);
-      const limit = Math.max(1, Math.min(100, Number.isNaN(limitRaw) ? 50 : limitRaw));
-      const userId = req.user._id;
-      const now = new Date();
-
-      // Users who turned off in-app notifications see none
-      if (!(await inAppNotificationsEnabled(userId))) {
-        return res.json({ notifications: [] });
-      }
-
-      const docs = await NotificationModel.find({
-        $or: [{ targetUser: null }, { targetUser: userId }],
-        $and: [
-          { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
-          { dismissedBy: { $ne: userId } },
-        ],
-      })
-        .sort({ createdAt: -1 })
-        .limit(limit)
-        .lean();
-
-      const notifications = docs.map((n) => ({
-        _id: n._id,
-        title: n.title,
-        message: n.message,
-        type: n.type,
-        category: n.category,
-        source: n.source,
-        metadata: n.metadata || {},
-        createdAt: n.createdAt,
-        read: Array.isArray(n.readBy)
-          ? n.readBy.some((id) => id && id.toString() === userId.toString())
-          : false,
-      }));
-
-      res.json({ notifications });
-    } catch (err) {
-      console.error('Error fetching notifications:', err);
-      res.status(500).json({ message: 'Failed to fetch notifications' });
-    }
-  });
-
-  app.patch('/api/notifications/:id/read', authMiddleware, async (req, res) => {
-    try {
-      const userId = req.user._id;
-      const notification = await NotificationModel.findOneAndUpdate(
-        { _id: req.params.id },
-        { $addToSet: { readBy: userId }, $pull: { dismissedBy: userId } },
-        { new: true },
-      );
-
-      if (!notification) {
-        return res.status(404).json({ message: 'Notification not found' });
-      }
-
-      res.json({ message: 'Notification marked as read' });
-    } catch (err) {
-      console.error('Error marking notification as read:', err);
-      res.status(500).json({ message: 'Failed to mark notification as read' });
-    }
-  });
-
-  app.post('/api/notifications/clear-all', authMiddleware, async (req, res) => {
-    try {
-      const userId = req.user._id;
-      await NotificationModel.updateMany(
-        {
-          $or: [{ targetUser: null }, { targetUser: userId }],
-          dismissedBy: { $ne: userId },
-        },
-        {
-          $addToSet: { readBy: userId, dismissedBy: userId },
-        },
-      );
-
-      res.json({ message: 'Notifications cleared' });
-    } catch (err) {
-      console.error('Error clearing notifications:', err);
-      res.status(500).json({ message: 'Failed to clear notifications' });
-    }
-  });
+  // ==================== NOTIFICATION CENTER & TASKS WORKSPACE ROUTES ====================
+  app.use('/api/notifications', require('./routes/workspaceNotifications.routes'));
+  app.use('/api/organizations', require('./routes/organizations.routes'));
+  app.use('/api/invites', require('./routes/invites.routes'));
+  app.use('/api/projects', require('./routes/projects.routes'));
+  app.use('/api/tasks', require('./routes/tasks.routes'));
+  app.use('/api/files', require('./routes/files.routes'));
+  app.use('/api/workspace-users', require('./routes/workspaceUsers.routes'));
 
   app.get('/api/modules', async (req, res) => {
     const mods = await api.getModules();
@@ -3540,7 +3443,7 @@ async function start() {
   // Update user
   app.patch('/api/users/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
-      const { fullName, email, role, status, permissions } = req.body;
+      const { fullName, email, role, organizationRole, status, permissions } = req.body;
 
       const updateData = {};
       if (fullName !== undefined) {
@@ -3551,6 +3454,15 @@ async function start() {
       }
       if (email !== undefined) updateData.email = email;
       if (role !== undefined) updateData.role = role;
+      if (organizationRole !== undefined) {
+        if (organizationRole === '' || organizationRole === null) {
+          updateData.organizationRole = null;
+        } else if (['admin', 'manager', 'member'].includes(organizationRole)) {
+          updateData.organizationRole = organizationRole;
+        } else {
+          return res.status(400).json({ message: 'Invalid workspace role' });
+        }
+      }
       if (status !== undefined) updateData.status = status;
       if (permissions !== undefined) updateData.permissions = permissions;
 
@@ -9496,6 +9408,7 @@ async function start() {
     runInventoryExpiryAlertJob().catch((err) => console.error('Error running initial inventory expiry alert job:', err));
     schedulePreventiveMaintenanceJob();
     runPreventiveMaintenanceJob().catch((err) => console.error('Error running initial preventive maintenance job:', err));
+    startTaskReminderWorker();
   }
 
   // Graceful shutdown

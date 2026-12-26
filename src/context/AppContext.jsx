@@ -71,9 +71,14 @@ export const AppProvider = ({ children }) => {
             title: n.title,
             message: n.message,
             type: n.type || "info",
+            eventType: n.eventType || n.category || "system",
             timestamp: n.createdAt || new Date().toISOString(),
-            read: !!n.read,
+            read: Boolean(n.read ?? n.isRead),
             category: n.category || "general",
+            link: n.link || null,
+            relatedTask: n.relatedTask || null,
+            relatedProject: n.relatedProject || null,
+            priority: n.priority || "normal",
             metadata: n.metadata || {},
           }))
         : [];
@@ -161,6 +166,44 @@ export const AppProvider = ({ children }) => {
     });
   };
 
+  // Mark all notifications as read
+  const markAllAsRead = () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (!isAuthenticated) return;
+    apiService.put("/api/notifications/mark-all-read").catch(() => {
+      fetchNotifications();
+    });
+  };
+
+  // Delete a single notification
+  const deleteNotification = (id) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    if (!isAuthenticated || !id) return;
+    apiService.delete(`/api/notifications/${id}`).catch(() => {
+      fetchNotifications();
+    });
+  };
+
+  // Perform action on a task-linked notification (complete / dismiss / read)
+  const performNotificationAction = async (id, action) => {
+    if (!isAuthenticated || !id) return;
+    try {
+      await apiService.put(`/api/notifications/${id}/action`, { action });
+      if (action === "dismiss") {
+        setNotifications((prev) => prev.filter((n) => n.id !== id));
+      } else {
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === id ? { ...n, read: true } : n)),
+        );
+      }
+      if (action === "complete") {
+        window.dispatchEvent(new CustomEvent("tasks:refresh"));
+      }
+    } catch {
+      fetchNotifications();
+    }
+  };
+
   // Check module access: per-user grants first, then role-based defaults
   const hasModuleAccess = (moduleName) => {
     // Admins always have full access
@@ -187,6 +230,7 @@ export const AppProvider = ({ children }) => {
         "Attendance",
         "Analytics",
         "Incident Reporting",
+        "Tasks",
       ],
       manager: [
         "Accounting",
@@ -196,6 +240,7 @@ export const AppProvider = ({ children }) => {
         "Finance",
         "Analytics",
         "Incident Reporting",
+        "Tasks",
       ],
     };
 
@@ -210,6 +255,9 @@ export const AppProvider = ({ children }) => {
     refreshNotifications: fetchNotifications,
     addNotification,
     markAsRead,
+    markAllAsRead,
+    deleteNotification,
+    performNotificationAction,
     clearNotifications,
     searchHistory,
     addSearchHistory,

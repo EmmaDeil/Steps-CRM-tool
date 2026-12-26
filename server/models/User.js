@@ -34,6 +34,18 @@ const userSchema = new mongoose.Schema({
     enum: ['Admin', 'Security Admin', 'Security Analyst', 'Editor', 'Viewer', 'user'],
     default: 'user',
   },
+  organizationId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Organization',
+    default: null,
+    index: true,
+  },
+  // Tenant-scoped role for the Tasks workspace so org-admins never gain global CRM Admin rights.
+  organizationRole: {
+    type: String,
+    enum: ['admin', 'manager', 'member'],
+    default: null,
+  },
   status: {
     type: String,
     enum: ['Active', 'Inactive', 'Pending'],
@@ -202,6 +214,8 @@ const userSchema = new mongoose.Schema({
 // Index for faster queries
 userSchema.index({ email: 1, status: 1 });
 userSchema.index({ role: 1 });
+userSchema.index({ organizationId: 1, status: 1 });
+userSchema.index({ organizationId: 1, organizationRole: 1 });
 
 // Pre-save middleware to hash password and set fullName
 userSchema.pre('save', async function () {

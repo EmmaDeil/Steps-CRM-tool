@@ -10,6 +10,7 @@
     "seed:clear": "node seed.js --clear",
     "seed:users": "node seed.js --users",
     "migrate:manager-role": "node scripts/migrate-manager-role.js",
+    "test:tasks": "node --test tests/tasks.tenantIsolation.test.js tests/tasks.authAndInvites.test.js tests/tasks.filesAndWorker.test.js tests/tasks.health.test.js",
     "vercel-build": "echo 'No build step required for Express API'"
   },
   "dependencies": {

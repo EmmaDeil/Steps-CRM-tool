@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "lint:tasks": "eslint src/components/modules/Tasks.jsx src/components/modules/tasks src/components/settings/TasksWorkspaceSettingsSection.jsx src/components/Settings.jsx src/components/NotificationCenter.jsx src/context/AppContext.jsx src/services/tasksApi.js src/components/auth/ResetPassword.jsx src/components/auth/OrganizationSignup.jsx src/components/auth/InviteSignup.jsx src/components/auth/RoleGuard.jsx server/models/Organization.js server/models/Invite.js server/models/Project.js server/models/Task.js server/models/File.js server/middleware/errorHandler.js server/middleware/tenantScope.js server/middleware/fileUpload.js server/middleware/tasksValidation.js server/services server/workers server/routes/health.routes.js server/routes/workspaceAuth.routes.js server/routes/organizations.routes.js server/routes/invites.routes.js server/routes/projects.routes.js server/routes/tasks.routes.js server/routes/files.routes.js server/routes/workspaceUsers.routes.js server/routes/workspaceNotifications.routes.js server/utils/taskNotifications.js server/utils/projectCounters.js server/tests/tasks.*.test.js",
+    "test:tasks": "node --test server/tests/tasks.tenantIsolation.test.js server/tests/tasks.authAndInvites.test.js server/tests/tasks.filesAndWorker.test.js server/tests/tasks.health.test.js src/components/modules/tasks/utils/taskHelpers.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

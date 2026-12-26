@@ -112,6 +112,9 @@ const loadModuleComponent = (componentName) => {
     materialrequestmodule: "MaterialRequests",
     sales: "Sales",
     salesmodule: "Sales",
+    tasks: "Tasks",
+    taskmanagement: "Tasks",
+    taskboard: "Tasks",
   };
 
   const finalComponentName =
@@ -155,6 +158,7 @@ const iconMap = {
   Policy: { icon: "fa-file-shield", color: "gray" },
   Budget: { icon: "fa-wallet", color: "blue" },
   Sales: { icon: "fa-handshake", color: "emerald" },
+  Tasks: { icon: "fa-list-check", color: "indigo" },
 };
 
 export default function Home() {

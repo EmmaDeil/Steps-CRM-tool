@@ -60,6 +60,7 @@ const seedData = {
     { id: 13, name: "Policy", componentName: "Policy" },
     { id: 14, name: "Incident Reporting", componentName: "IncidentReporting" },
     { id: 15, name: "Sales", componentName: "Sales" },
+    { id: 16, name: "Tasks", componentName: "Tasks" },
   ],
 
   departments: [
@@ -151,6 +152,7 @@ const seedData = {
       { name: "Policy", value: 52 },
       { name: "Incident Reporting", value: 58 },
       { name: "Sales", value: 67 },
+      { name: "Tasks", value: 84 },
     ],
     recentActivity: [
       { date: "Mon", actions: 12 },
@@ -162,7 +164,7 @@ const seedData = {
       { date: "Sun", actions: 5 },
     ],
     stats: {
-      totalModules: 15,
+      totalModules: 16,
       activeUsers: 127,
       todayActions: 89,
       alerts: 3,
