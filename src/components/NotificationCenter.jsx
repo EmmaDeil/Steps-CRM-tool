@@ -47,8 +47,6 @@ const getNotificationIcon = (notification) => {
     case "project_created":
     case "project_updated":
       return "📁";
-    case "team_invite":
-      return "👥";
     default:
       break;
   }

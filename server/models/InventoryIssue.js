@@ -40,7 +40,7 @@ const InventoryIssueSchema = new mongoose.Schema({
 InventoryIssueSchema.pre('save', async function () {
   if (!this.issueNumber) {
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
-    const count = await mongoose.model('InventoryIssue').countDocuments();
+    const count = await this.constructor.countDocuments();
     this.issueNumber = `ISS-${yearMonth}-${String(count + 1).padStart(5, '0')}`;
   }
   // Recompute total

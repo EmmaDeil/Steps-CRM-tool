@@ -21,7 +21,6 @@ const NotificationSchema = new mongoose.Schema(
         'deadline_approaching',
         'project_created',
         'project_updated',
-        'team_invite',
         'comment_added',
         'mention',
         'system',

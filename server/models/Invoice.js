@@ -37,7 +37,7 @@ const InvoiceSchema = new mongoose.Schema({
 InvoiceSchema.pre('save', async function () {
   if (!this.invoiceNumber) {
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
-    const count = await mongoose.model('Invoice').countDocuments();
+    const count = await this.constructor.countDocuments();
     this.invoiceNumber = `INV-${yearMonth}-${String(count + 1).padStart(5, '0')}`;
   }
   this.subtotal   = this.lineItems.reduce((s, li) => s + li.totalPrice, 0);

@@ -4,7 +4,6 @@ import AuthPortal from "./components/auth/AuthPortal";
 import VerifyEmail from "./components/auth/VerifyEmail";
 import ResetPassword from "./components/auth/ResetPassword";
 import OrganizationSignup from "./components/auth/OrganizationSignup";
-import InviteSignup from "./components/auth/InviteSignup";
 import Home from "./home/Home";
 import Profile from "./components/Profile";
 import Settings from "./components/Settings";
@@ -42,8 +41,6 @@ function App() {
         <Route path="/forgot-password" element={<AuthPortal />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/create-organization" element={<OrganizationSignup />} />
-        <Route path="/invite" element={<InviteSignup />} />
-        <Route path="/invite/:token" element={<InviteSignup />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/visitor/:token" element={<VisitorSignIn />} />
         <Route path="/careers/:id" element={<PublicJobApplication />} />

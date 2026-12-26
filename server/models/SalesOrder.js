@@ -81,7 +81,7 @@ const SalesOrderSchema = new mongoose.Schema(
 SalesOrderSchema.pre('save', async function () {
   if (!this.orderNumber) {
     const yearMonth = new Date().toISOString().slice(2, 7).replace('-', '');
-    const Order = mongoose.model('SalesOrder');
+    const Order = this.constructor;
     let attempts = 0;
     let assigned = false;
     while (!assigned && attempts < 10) {

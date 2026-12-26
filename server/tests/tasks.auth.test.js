@@ -66,25 +66,3 @@ test('organization registration creates org-scoped admin without global CRM Admi
   assert.equal(users[0].permissions.modules[0].accessLevel, 'manage');
 });
 
-test('task invitations cannot be created or used, including existing links', async (t) => {
-  const app = express();
-  app.use(express.json());
-  app.use('/api/invites', require('../routes/invites.routes'));
-
-  const server = await new Promise((resolve) => {
-    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
-  });
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-
-  const base = `http://127.0.0.1:${server.address().port}/api/invites`;
-  for (const [method, path] of [
-    ['POST', ''],
-    ['POST', '/create'],
-    ['GET', '/validate/existing-link'],
-    ['POST', '/accept/existing-link'],
-  ]) {
-    const response = await fetch(`${base}${path}`, { method });
-    assert.equal(response.status, 410, `${method} ${path}`);
-    assert.match((await response.json()).error, /no longer available/i);
-  }
-});

@@ -17,7 +17,6 @@
     "src/components/modules/tasks/**/*",
     "src/components/auth/ResetPassword.jsx",
     "src/components/auth/OrganizationSignup.jsx",
-    "src/components/auth/InviteSignup.jsx",
     "src/components/auth/RoleGuard.jsx"
   ]
 }

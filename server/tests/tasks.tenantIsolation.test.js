@@ -31,8 +31,8 @@ function makeQuery(result) {
 }
 
 test('tasks, projects, and notifications enforce strict organizationId isolation and RBAC', async (t) => {
-  const orgA = { _id: new mongoose.Types.ObjectId(), name: 'Org A', domain: 'org-a', plan: 'pro', isActive: true, settings: { allowInvites: true, defaultTaskStatus: 'todo', reminderLeadHours: 24 } };
-  const orgB = { _id: new mongoose.Types.ObjectId(), name: 'Org B', domain: 'org-b', plan: 'free', isActive: true, settings: { allowInvites: true, defaultTaskStatus: 'todo', reminderLeadHours: 24 } };
+  const orgA = { _id: new mongoose.Types.ObjectId(), name: 'Org A', domain: 'org-a', plan: 'pro', isActive: true, settings: { defaultTaskStatus: 'todo', reminderLeadHours: 24 } };
+  const orgB = { _id: new mongoose.Types.ObjectId(), name: 'Org B', domain: 'org-b', plan: 'free', isActive: true, settings: { defaultTaskStatus: 'todo', reminderLeadHours: 24 } };
   const defaultOrg = { _id: new mongoose.Types.ObjectId(), name: 'Main App', isDefault: true, isActive: true };
 
   const userA = { _id: new mongoose.Types.ObjectId(), firstName: 'Alice', lastName: 'Admin', fullName: 'Alice Admin', email: 'alice@orga.test', role: 'user', organizationId: orgA._id, organizationRole: 'admin', status: 'Active' };

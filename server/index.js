@@ -1106,7 +1106,6 @@ async function start() {
   // ==================== NOTIFICATION CENTER & TASKS WORKSPACE ROUTES ====================
   app.use('/api/notifications', require('./routes/workspaceNotifications.routes'));
   app.use('/api/organizations', require('./routes/organizations.routes'));
-  app.use('/api/invites', require('./routes/invites.routes'));
   app.use('/api/projects', require('./routes/projects.routes'));
   app.use('/api/tasks', require('./routes/tasks.routes'));
   app.use('/api/files', require('./routes/files.routes'));

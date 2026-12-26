@@ -23,10 +23,6 @@ const organizationSchema = new mongoose.Schema(
       default: 'free',
     },
     settings: {
-      allowInvites: {
-        type: Boolean,
-        default: true,
-      },
       defaultTaskStatus: {
         type: String,
         enum: ['todo', 'in-progress', 'review', 'done'],

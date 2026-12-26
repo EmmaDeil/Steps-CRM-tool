@@ -137,7 +137,7 @@ preventiveMaintenanceScheduleSchema.pre("save", async function () {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, "0");
 
-    const count = await mongoose.model("PreventiveMaintenanceSchedule").countDocuments({
+    const count = await this.constructor.countDocuments({
       createdAt: {
         $gte: new Date(date.setHours(0, 0, 0, 0)),
       },

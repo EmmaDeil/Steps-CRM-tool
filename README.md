@@ -1409,7 +1409,6 @@ tenant-isolation migration and independent security review before using real
 customer data. The intended architecture is one database and subdomain per
 company, with existing legacy data retained by the default company. This
 architecture and durable MongoDB-backed job coordination are not yet implemented.
-Task invitations remain disabled.
 
 For staging, run the API as a persistent Node.js web service (for example Render)
 and host the Vite frontend as a static site. The Vercel serverless configuration

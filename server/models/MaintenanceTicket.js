@@ -182,7 +182,7 @@ maintenanceTicketSchema.pre("save", async function () {
     const month = String(date.getMonth() + 1).padStart(2, "0");
     
     // Count today's tickets to generate sequential number
-    const count = await mongoose.model("MaintenanceTicket").countDocuments({
+    const count = await this.constructor.countDocuments({
       createdAt: {
         $gte: new Date(date.setHours(0, 0, 0, 0)),
       },
