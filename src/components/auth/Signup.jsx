@@ -94,9 +94,8 @@ const Signup = ({ onSwitchMode, isEmbedded = false }) => {
   }, [loadFormData]);
 
   const loadFailedNotice = loadFailed && (
-    <div role="alert" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-      Couldn't load departments, job titles or password rules from the server.{" "}
-      <button type="button" onClick={loadFormData} className="font-semibold underline">
+    <div role="alert" className="mb-3 px-3 text-xs text-amber-800">
+      <button type="button" onClick={loadFormData} className="font-semibold hover:underline">
         Try again
       </button>
     </div>
