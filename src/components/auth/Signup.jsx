@@ -30,10 +30,10 @@ const Signup = ({ onSwitchMode, isEmbedded = false }) => {
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
-    setFormData({
-      ...formData,
+    setFormData((previous) => ({
+      ...previous,
       [name]: type === "checkbox" ? checked : value,
-    });
+    }));
 
     // Clear inline error for that field when user changes it
     setErrors((prev) => ({ ...prev, [name]: null }));
@@ -190,11 +190,10 @@ const Signup = ({ onSwitchMode, isEmbedded = false }) => {
       !email ||
       !password ||
       !confirmPassword ||
-      !department ||
-      !jobTitle ||
       !formData.terms
     )
       return false;
+    if (!department || !jobTitle) return false;
     if (!/^\S+@\S+\.\S+$/.test(email)) return false;
     if (password.length < 8) return false;
     if (password !== confirmPassword) return false;

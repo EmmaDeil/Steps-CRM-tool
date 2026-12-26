@@ -367,12 +367,6 @@ const Login = ({ onSwitchMode, isEmbedded = false }) => {
                     Create Account
                   </button>
                 </div>
-                <div>
-                  Starting a Tasks team?{" "}
-                  <Link to="/create-organization" className="text-indigo-600 hover:text-indigo-700 font-bold">
-                    Create Workspace
-                  </Link>
-                </div>
               </div>
             )}
           </form>
