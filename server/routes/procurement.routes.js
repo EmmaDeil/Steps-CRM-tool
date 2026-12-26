@@ -779,7 +779,7 @@ router.post('/material-requests/:id/generate-rfq', authMiddleware, async (req, r
     for (const vendor of recipientsToProcess) {
       try {
         const mailOptions = {
-          from: process.env.EMAIL_USER,
+          from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
           to: vendor.email,
           subject: `RFQ: ${request.requestTitle || request.requestId}`,
           html: `

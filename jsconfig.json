@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": false,
+    "strict": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "baseUrl": "."
+  },
+  "include": [
+    "src/services/tasksApi.js",
+    "src/components/modules/Tasks.jsx",
+    "src/components/modules/tasks/**/*",
+    "src/components/auth/ResetPassword.jsx",
+    "src/components/auth/OrganizationSignup.jsx",
+    "src/components/auth/InviteSignup.jsx",
+    "src/components/auth/RoleGuard.jsx"
+  ]
+}

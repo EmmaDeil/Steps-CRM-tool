@@ -555,13 +555,14 @@ const SystemSettings = () => {
             </fieldset>
           </Section>
 
+          {/* Theme & Branding Section */}
           <Section
-            icon="fa-palette"
-            title="Branding"
-            description="Applied to outgoing e-signature request emails."
+            icon="fa-paint-roller"
+            title="Theme & Branding"
+            description="Customize the colors and logo shown throughout the application."
           >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <Field label="Brand color" htmlFor="primaryColorHex">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-gray-50 p-6 rounded-xl border border-gray-100">
+              <Field label="Primary Color" htmlFor="primaryColorHex">
                 <div className="flex gap-3">
                   <input
                     type="color"

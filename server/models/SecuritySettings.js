@@ -23,7 +23,7 @@ const settingsHistorySchema = new mongoose.Schema({
 const securitySettingsSchema = new mongoose.Schema({
   passwordPolicy: {
     enabled: { type: Boolean, default: true },
-    minLength: { type: Number, default: 12 },
+    minLength: { type: Number, default: 9 },
     specialChars: { type: Boolean, default: true },
     uppercaseRequired: { type: Boolean, default: true },
     lowercaseRequired: { type: Boolean, default: true },

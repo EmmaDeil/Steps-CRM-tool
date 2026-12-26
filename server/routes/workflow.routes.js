@@ -29,14 +29,17 @@ const {
 } = require('../utils/materialRequestWorkflow');
 const { buildApprovalChain: _buildApprovalChain, findMatchingApprovalRule: _findMatchingApprovalRule } = require('../utils/approvalRuleHelper');
 const { syncReceivedAssetsForPurchaseOrder } = require('../utils/procurementAssetSync');
+const { ensureUserOrganization } = require('../middleware/tenantScope');
 
 // Helper to emit Socket.IO events safely
-function emitWorkflowEvent(req, eventName, payload) {
+async function emitWorkflowEvent(req, eventName) {
   try {
+    const organization = await ensureUserOrganization(req.user);
+    if (!organization?.isDefault) return;
     const io = req.app.get('io');
     if (io) {
-      io.emit(eventName, payload);
-      io.emit('workflow:updated', payload);
+      io.to('legacy-workflow').emit(eventName);
+      io.to('legacy-workflow').emit('workflow:updated');
     }
   } catch (err) {
     console.error('Socket emit error:', err);
@@ -703,7 +706,7 @@ router.post('/:entityType/:id/attachment', upload.single('file'), async (req, re
       return res.status(404).json({ success: false, error: 'Entity not found' });
     }
 
-    emitWorkflowEvent(req, 'workflow:attachment_added', { entityType, id, fileName: req.file.originalname });
+    await emitWorkflowEvent(req, 'workflow:attachment_added');
 
     res.json({ success: true, message: 'Attachment uploaded successfully', data: item.attachments });
   } catch (error) {
@@ -743,7 +746,7 @@ router.post('/pos/bulk-payment', async (req, res) => {
       }
     }
 
-    emitWorkflowEvent(req, 'workflow:bulk_payment_completed', { count: results.length, errorsCount: errors.length });
+    await emitWorkflowEvent(req, 'workflow:bulk_payment_completed');
 
     res.json({
       success: errors.length === 0,

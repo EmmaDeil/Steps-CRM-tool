@@ -8,21 +8,12 @@ const CheckIn = require('../models/AttendanceCheckIn');
 const Regularization = require('../models/AttendanceRegularization');
 const WorkRequest = require('../models/AttendanceWorkRequest');
 const AuditLog = require('../models/AuditLog');
-const Settings = require('../models/SystemSettings');
 const Notification = require('../models/Notification');
-const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateClientTime, validateRequestId, teamStatus, scheduleForWorkRequest, assessCheckout, weekDates, weeklyAttendance } = require('../utils/attendance');
+const Settings = require('../models/SystemSettings');
+const { DEFAULT_SCHEDULE, validateSchedule, localTime, isLate, validateLocation, validateRequestId, teamStatus, scheduleForEmployee, scheduleForWorkRequest, assessCheckout, weekDates, weeklyAttendance } = require('../utils/attendance');
 
 const router = express.Router();
 router.use(authMiddleware);
-
-const legacySyncDeadline = process.env.ATTENDANCE_LEGACY_SYNC_UNTIL;
-if (legacySyncDeadline && !Number.isFinite(Date.parse(legacySyncDeadline))) {
-  throw new Error('ATTENDANCE_LEGACY_SYNC_UNTIL must be a valid timestamp');
-}
-
-function legacySyncEnabled(now) {
-  return Boolean(legacySyncDeadline && now.getTime() < Date.parse(legacySyncDeadline));
-}
 
 async function schedule() {
   const settings = await Settings.findOne().lean();
@@ -109,24 +100,26 @@ async function employeesVisibleTo(user, employee) {
 
 router.get('/', async (req, res) => {
   try {
-    const currentSchedule = await schedule();
+    const [currentSchedule, employee] = await Promise.all([
+      schedule(),
+      employeeFor(req.user, null, true).catch(error => {
+        if (req.user.role !== 'Admin' || ![403, 409].includes(error.status)) throw error;
+        return null;
+      }),
+    ]);
     const now = new Date();
     const today = localTime(now, currentSchedule.timezone);
-    let employee;
-    try {
-      employee = await employeeFor(req.user, null, true);
-    } catch (error) {
-      if (req.user.role !== 'Admin' || ![403, 409].includes(error.status)) throw error;
-    }
-    const ownRecords = employee
-      ? await CheckIn.find({ employee: employee._id }).sort({ checkInTime: -1 }).limit(30).lean()
-      : [];
+    const employeeSchedule = employee ? scheduleForEmployee(currentSchedule, employee) : currentSchedule;
+    const [ownRecords, openRecord] = employee ? await Promise.all([
+      CheckIn.find({ employee: employee._id }).sort({ checkInTime: -1 }).limit(30).lean(),
+      CheckIn.findOne({ employee: employee._id, open: true }).lean(),
+    ]) : [[], null];
     const response = {
       date: today.date,
-      schedule: currentSchedule,
+      schedule: employeeSchedule,
       employee: employee ? { id: employee._id, employeeId: employee.employeeId, name: `${employee.firstName} ${employee.lastName}`, canCheckIn: employee.status === 'Active' } : null,
       records: ownRecords,
-      openRecord: employee ? await CheckIn.findOne({ employee: employee._id, open: true }).lean() : null,
+      openRecord,
     };
     if (employee) {
       const dates = weekDates(today.date);
@@ -141,7 +134,7 @@ router.get('/', async (req, res) => {
         }).lean(),
         WorkRequest.find({ employee: employee._id, status: 'approved', date: { $gte: dates[0], $lte: dates[6] } }).lean(),
       ]);
-      response.week = weeklyAttendance({ now, schedule: currentSchedule, employee, records, leaves, workRequests });
+      response.week = weeklyAttendance({ now, schedule: employeeSchedule, employee, records, leaves, workRequests });
     } else {
       response.week = [];
     }
@@ -172,6 +165,7 @@ router.get('/', async (req, res) => {
         const onLeave = leaveEmployees.has(String(item._id));
         const unverified = item.status === 'On Leave' || (item.employeeId && unverifiedLeaveIds.has(item.employeeId));
         const hybridRequest = requests.hybrid || requests['half-day'];
+        const employeeSchedule = scheduleForEmployee(currentSchedule, item);
         const effectiveArrangement = requests.remote || requests['work-from-home']
           ? 'Remote'
           : hybridRequest
@@ -179,8 +173,8 @@ router.get('/', async (req, res) => {
             : requests['on-site']
               ? 'On-site'
               : (item.workArrangement === 'Onsite' ? 'On-site' : item.workArrangement);
-        const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: currentSchedule, halfDay: hybridRequest });
-        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, department: item.department, workArrangement: effectiveArrangement || null, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, checkoutAssessment: checkin?.checkoutAssessment || null, workFromHome: Boolean(requests.remote || requests['work-from-home']), halfDay: hybridRequest ? { startTime: hybridRequest.startTime, endTime: hybridRequest.endTime, timezone: hybridRequest.timezone } : null };
+        const status = teamStatus({ checkIn: checkin, verifiedLeave: onLeave, unverifiedLeave: unverified, now, schedule: employeeSchedule, halfDay: hybridRequest });
+        return { id: item._id, name: `${item.firstName} ${item.lastName}`, employeeId: item.employeeId, department: item.department, workArrangement: effectiveArrangement || null, shiftSchedule: { startTime: employeeSchedule.startTime, endTime: employeeSchedule.endTime }, status, checkInTime: checkin?.checkInTime, checkOutTime: checkin?.checkOutTime, checkoutAssessment: checkin?.checkoutAssessment || null, workFromHome: Boolean(requests.remote || requests['work-from-home']), halfDay: hybridRequest ? { startTime: hybridRequest.startTime, endTime: hybridRequest.endTime, timezone: hybridRequest.timezone } : null };
       });
     }
     res.json(response);
@@ -515,7 +509,7 @@ router.post('/regularizations', async (req, res) => {
     const request = await Regularization.create({
       employee: employee._id, user: req.user._id,
       employeeName: `${employee.firstName} ${employee.lastName}`,
-      date, schedule: currentSchedule, checkInTime: start, checkOutTime: end, reason: reason.trim(),
+      date, schedule: scheduleForEmployee(currentSchedule, employee), checkInTime: start, checkOutTime: end, reason: reason.trim(),
       requestedArrangement, authoritativeArrangement,
     });
     res.status(201).json({ request });
@@ -607,19 +601,14 @@ router.post('/regularizations/:id/review', async (req, res) => {
 router.post('/', async (req, res) => {
   let location;
   let requestId;
-  let clientTime;
   const now = new Date();
   const body = req.body || {};
   try {
-    if (body.legacyUserId && body.legacyUserId !== String(req.user._id)) {
-      return res.status(403).json({ message: 'The offline action belongs to a different account.' });
-    }
-    if (body.clientTimestamp !== undefined && !legacySyncEnabled(now)) {
+    if (body.clientTimestamp !== undefined || body.legacyUserId !== undefined) {
       return res.status(410).json({ message: 'Legacy offline sync is closed. Request an attendance correction.' });
     }
     location = validateLocation(body.location);
     requestId = validateRequestId(body.clientRequestId);
-    if (body.clientTimestamp !== undefined) clientTime = validateClientTime(body.clientTimestamp, now);
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }
@@ -635,23 +624,22 @@ router.post('/', async (req, res) => {
       const employee = await employeeFor(req.user, session);
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
       const currentSchedule = await schedule();
-      const checkInTime = clientTime || now;
+      const employeeSchedule = scheduleForEmployee(currentSchedule, employee);
+      const checkInTime = now;
       const date = localTime(checkInTime, currentSchedule.timezone).date;
       const halfDay = await WorkRequest.findOne({ employee: employee._id, date, type: { $in: ['hybrid', 'half-day'] }, status: 'approved' }).session(session).lean();
       const result = await CheckIn.create([{
         employee: employee._id, user: req.user._id, date, timezone: currentSchedule.timezone,
-        status: isLate(checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present', checkInTime,
-        ...(clientTime && { offline: true, recordedAt: now }),
+        status: isLate(checkInTime, scheduleForWorkRequest(employeeSchedule, halfDay)) ? 'late' : 'present', checkInTime,
         ...(requestId && { clientRequestId: requestId }),
       }], { session });
       record = result[0];
       await AuditLog.create([{
         actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
         action: 'Attendance Check-in', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
-        description: `${clientTime ? 'Offline check-in synced' : 'Check-in'} for ${employee.firstName} ${employee.lastName}`,
+        description: `Check-in for ${employee.firstName} ${employee.lastName}`,
         metadata: {
           employeeId: String(employee._id), checkInId: String(record._id),
-          ...(clientTime && { offline: true, claimedTime: clientTime.toISOString(), recordedAt: now.toISOString() }),
         },
         attendanceLocation: location,
       }], { session });
@@ -668,10 +656,7 @@ router.post('/', async (req, res) => {
 router.post('/checkout', async (req, res) => {
   let session;
   const now = new Date();
-  if (req.body?.legacyUserId && req.body.legacyUserId !== String(req.user._id)) {
-    return res.status(403).json({ message: 'The offline action belongs to a different account.' });
-  }
-  if (req.body?.clientTimestamp !== undefined && !legacySyncEnabled(now)) {
+  if (req.body?.clientTimestamp !== undefined || req.body?.legacyUserId !== undefined) {
     return res.status(410).json({ message: 'Legacy offline sync is closed. Request an attendance correction.' });
   }
   try {
@@ -690,31 +675,9 @@ router.post('/checkout', async (req, res) => {
     await session.withTransaction(async () => {
       const employee = await employeeFor(req.user, session, true);
       await Employee.updateOne({ _id: employee._id }, { $inc: { attendanceVersion: 1 } }, { session });
-      let checkOutTime = now;
-      const offline = req.body?.clientTimestamp !== undefined;
-      const open = await CheckIn.findOne({ employee: employee._id, open: true }).session(session).lean();
-      if (!open) {
-        const error = new Error('No open check-in was found.');
-        error.status = 409;
-        throw error;
-      }
-      if (offline) {
-        try {
-          checkOutTime = validateClientTime(req.body.clientTimestamp, now, open?.checkInTime);
-        } catch (validationError) {
-          validationError.status = 400;
-          throw validationError;
-        }
-      }
-      const currentSchedule = await schedule();
-      const halfDay = await WorkRequest.findOne({ employee: employee._id, date: open.date, type: { $in: ['hybrid', 'half-day'] }, status: 'approved' }).session(session).lean();
-      const effectiveSchedule = scheduleForWorkRequest(currentSchedule, halfDay);
-      // Do not compare calendar dates across different schedule timezones.
-      const checkoutAssessment = open.timezone === effectiveSchedule.timezone
-        ? assessCheckout(checkOutTime, open.date, currentSchedule, halfDay) : null;
       record = await CheckIn.findOneAndUpdate(
-        { _id: open._id, employee: employee._id, open: true },
-        { $set: { open: false, checkOutTime, checkoutAssessment, ...(offline && { checkOutOffline: true, checkOutRecordedAt: now }), ...(requestId && { checkOutRequestId: requestId }) } },
+        { employee: employee._id, open: true },
+        { $set: { open: false, checkOutTime: now, ...(requestId && { checkOutRequestId: requestId }) } },
         { new: true, session }
       );
       if (!record) {
@@ -725,10 +688,9 @@ router.post('/checkout', async (req, res) => {
       await AuditLog.create([{
         actor: { userId: String(req.user._id), userName: req.user.fullName, userEmail: req.user.email },
         action: 'Attendance Check-out', ipAddress: req.ip || 'Unknown', userAgent: req.get('user-agent'),
-        description: `${offline ? 'Offline check-out synced' : 'Check-out'} for ${employee.firstName} ${employee.lastName}`,
+        description: `Check-out for ${employee.firstName} ${employee.lastName}`,
         metadata: {
           employeeId: String(employee._id), checkInId: String(record._id),
-          ...(offline && { offline: true, claimedTime: checkOutTime.toISOString(), recordedAt: now.toISOString() }),
         },
       }], { session });
     });

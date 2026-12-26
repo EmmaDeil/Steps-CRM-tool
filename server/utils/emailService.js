@@ -19,6 +19,7 @@ if (Number.isNaN(emailPort)) {
 
 const emailUser = requireEnv('EMAIL_USER');
 const emailPassword = requireEnv('EMAIL_PASSWORD');
+const emailFrom = process.env.NODE_ENV === 'production' ? requireEnv('EMAIL_FROM') : (process.env.EMAIL_FROM || emailUser);
 const frontendUrl = requireEnv('FRONTEND_URL');
 
 // Create transporter with Gmail SMTP configuration
@@ -26,12 +27,10 @@ const transporter = nodemailer.createTransport({
   host: emailHost,
   port: emailPort,
   secure: emailPort === 465, // true for 465, false for other ports
+  requireTLS: emailPort !== 465,
   auth: {
     user: emailUser,
     pass: emailPassword,
-  },
-  tls: {
-    rejectUnauthorized: false
   }
 });
 
@@ -53,7 +52,7 @@ async function sendApprovalEmail(requestData) {
   `).join('');
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: requestData.approverEmail,
     subject: `Material Request Approval Required - ${requestData.requestId}`,
     html: `
@@ -126,7 +125,7 @@ async function sendPOReviewEmail(poData) {
   const reviewLink = `${frontendUrl}/purchase-orders?action=review&id=${poData._id}`;
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: poData.requesterEmail,
     subject: `Purchase Order Ready for Review - ${poData.poNumber}`,
     html: `
@@ -180,7 +179,7 @@ async function sendTemporaryPasswordEmail(userData, tempPassword) {
   const loginLink = `${frontendUrl}/login`;
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: userData.email,
     subject: 'Your Temporary Password for Ping',
     html: `
@@ -244,7 +243,7 @@ async function sendPasswordResetEmail(userData, resetToken) {
   const resetLink = `${frontendUrl}/reset-password?token=${resetToken}`;
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: userData.email,
     subject: 'Password Reset Request',
     html: `
@@ -292,7 +291,7 @@ async function sendEmailOTP(toEmail, code, userName) {
   }
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: toEmail,
     subject: 'Your Verification Code',
     html: `
@@ -352,7 +351,7 @@ async function sendSecurityAlertEmail(recipientEmails, alertData) {
   const severityColor = severityColors[alertData.severity?.toLowerCase()] || '#0d6efd';
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: recipientEmails.join(', '),
     subject: `Security Alert: ${alertData.title}`,
     html: `
@@ -423,7 +422,7 @@ async function sendNotificationRuleEmail(rule, logData, recipientEmails) {
   }
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: recipientEmails.join(', '),
     subject: `Security Notification: ${rule.name}`,
     html: `
@@ -512,7 +511,7 @@ async function sendSignatureRequestEmail(documentData, recipientEmail, recipient
   }
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: recipientEmail,
     subject: documentData.subject || 'You have a document to sign',
     html: `
@@ -613,7 +612,7 @@ async function sendInventoryExpiryAlertEmail(recipientEmails, alertData) {
   const viewLink = `${frontendUrl}/home`;
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: recipientEmails.join(', '),
     subject,
     html: `
@@ -673,7 +672,7 @@ async function sendWelcomeVerificationEmail(email, name, verificationToken) {
   const verifyLink = `${frontendUrl}/verify-email?token=${verificationToken}`;
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: email,
     subject: 'Welcome to Ping - Please Verify Your Email',
     html: `
@@ -752,7 +751,7 @@ async function sendLeaveRelieverEmail(data) {
     });
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: data.relieverEmail,
     subject: `Action Required: Cover for ${data.employeeName || 'a colleague'}'s Leave`,
     html: `
@@ -813,7 +812,7 @@ async function sendPayslipEmail(employeeDoc, run, empRow) {
     </tr>`;
 
   const mailOptions = {
-    from: emailUser,
+    from: emailFrom,
     to: employeeDoc.email,
     subject: `Payslip — ${periodLabel}`,
     html: `

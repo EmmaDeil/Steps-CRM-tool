@@ -219,7 +219,7 @@ const SkuItemManager = () => {
           </head>
           <body>
             <div class="label-card">
-              <div class="company">STEPS INVENTORY</div>
+              <div class="company">PING INVENTORY</div>
               <div class="name">${item.name}</div>
               <img src="${dataUrl}" alt="Barcode for ${item.sku}" />
             </div>

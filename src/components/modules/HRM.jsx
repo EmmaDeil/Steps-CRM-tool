@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Breadcrumb from "../Breadcrumb";
 import { apiService } from "../../services/api";
 import toast from "react-hot-toast";
@@ -16,10 +22,11 @@ const StatCard = ({ label, icon, value, trend, trendType }) => (
     <div className="flex justify-between items-start">
       <p className="text-slate-500 text-sm font-medium">{label}</p>
       <div
-        className={`p-1.5 rounded ${trendType === "rose"
-          ? "bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400"
-          : "bg-blue-50 dark:bg-blue-900/30 text-primary"
-          }`}
+        className={`p-1.5 rounded ${
+          trendType === "rose"
+            ? "bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400"
+            : "bg-blue-50 dark:bg-blue-900/30 text-primary"
+        }`}
       >
         <i className={`fa-solid fa-${icon} text-[20px]`}></i>
       </div>
@@ -30,14 +37,16 @@ const StatCard = ({ label, icon, value, trend, trendType }) => (
       </p>
       {trend !== undefined && (
         <span
-          className={`text-xs font-bold mb-1 flex items-center px-1.5 py-0.5 rounded ${trend >= 0
-            ? "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30"
-            : "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/30"
-            }`}
+          className={`text-xs font-bold mb-1 flex items-center px-1.5 py-0.5 rounded ${
+            trend >= 0
+              ? "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30"
+              : "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/30"
+          }`}
         >
           <i
-            className={`fa-solid ${trend >= 0 ? "fa-arrow-trend-up" : "fa-arrow-trend-down"
-              } text-[14px]`}
+            className={`fa-solid ${
+              trend >= 0 ? "fa-arrow-trend-up" : "fa-arrow-trend-down"
+            } text-[14px]`}
           ></i>{" "}
           {Math.abs(trend)}%
         </span>
@@ -115,7 +124,6 @@ const HRM = ({ moduleName = "HRM" }) => {
   const searchEffectInitializedRef = useRef(false);
   const fetchAllInFlightRef = useRef(false);
   const fetchEmployeesInFlightRef = useRef(false);
-  const networkToastShownRef = useRef(false);
   const [startEmployeeInEditMode, setStartEmployeeInEditMode] = useState(false);
   const [organogramEmployees, setOrganogramEmployees] = useState([]);
   const [organogramLoading, setOrganogramLoading] = useState(false);
@@ -168,8 +176,13 @@ const HRM = ({ moduleName = "HRM" }) => {
   const [applicationsLoading, setApplicationsLoading] = useState(false);
 
   useEffect(() => {
-    apiService.get("/api/store-locations")
-      .then((response) => setJobLocations(Array.isArray(response) ? response : response?.data || []))
+    apiService
+      .get("/api/store-locations")
+      .then((response) =>
+        setJobLocations(
+          Array.isArray(response) ? response : response?.data || [],
+        ),
+      )
       .catch(() => setJobLocations([]));
   }, []);
 
@@ -178,7 +191,9 @@ const HRM = ({ moduleName = "HRM" }) => {
     setJobTitlesError("");
     try {
       const response = await apiService.get("/api/job-titles");
-      setJobTitleOptions(Array.isArray(response?.jobTitles) ? response.jobTitles : []);
+      setJobTitleOptions(
+        Array.isArray(response?.jobTitles) ? response.jobTitles : [],
+      );
     } catch (error) {
       setJobTitleOptions([]);
       setJobTitlesError(
@@ -207,14 +222,21 @@ const HRM = ({ moduleName = "HRM" }) => {
     const title = selectedJobTitle;
     const department = selectedJobDepartment;
     if (!showCreateJobModal || !title || !department) {
-      setReportingLine({ loading: false, holderName: "", departmentHead: "", resolved: false });
+      setReportingLine({
+        loading: false,
+        holderName: "",
+        departmentHead: "",
+        resolved: false,
+      });
       return undefined;
     }
 
     let cancelled = false;
     setReportingLine((current) => ({ ...current, loading: true }));
     apiService
-      .get(`/api/hr/reporting-line?${new URLSearchParams({ department, jobTitle: title })}`)
+      .get(
+        `/api/hr/reporting-line?${new URLSearchParams({ department, jobTitle: title })}`,
+      )
       .then((response) => {
         if (cancelled) return;
         const data = response?.data || {};
@@ -232,7 +254,12 @@ const HRM = ({ moduleName = "HRM" }) => {
       })
       .catch(() => {
         if (cancelled) return;
-        setReportingLine({ loading: false, holderName: "", departmentHead: "", resolved: false });
+        setReportingLine({
+          loading: false,
+          holderName: "",
+          departmentHead: "",
+          resolved: false,
+        });
       });
 
     return () => {
@@ -244,7 +271,9 @@ const HRM = ({ moduleName = "HRM" }) => {
     setSelectedRecruitment(requisition);
     setApplicationsLoading(true);
     try {
-      const result = await apiService.get(`/api/hr/requisitions/${requisition.id || requisition._id}/applications`);
+      const result = await apiService.get(
+        `/api/hr/requisitions/${requisition.id || requisition._id}/applications`,
+      );
       setJobApplications(result?.applications || []);
     } catch (error) {
       toast.error(error.serverData?.message || "Failed to load applications");
@@ -255,18 +284,32 @@ const HRM = ({ moduleName = "HRM" }) => {
 
   const updateApplicationStatus = async (applicationId, status) => {
     try {
-      const result = await apiService.patch(`/api/hr/applications/${applicationId}`, { status });
-      setJobApplications((current) => current.map((item) => item._id === applicationId ? result.application : item));
+      const result = await apiService.patch(
+        `/api/hr/applications/${applicationId}`,
+        { status },
+      );
+      setJobApplications((current) =>
+        current.map((item) =>
+          item._id === applicationId ? result.application : item,
+        ),
+      );
       toast.success("Candidate progress updated");
     } catch (error) {
-      toast.error(error.serverData?.message || "Failed to update candidate progress");
+      toast.error(
+        error.serverData?.message || "Failed to update candidate progress",
+      );
     }
   };
 
   const publishRequisition = async (requisition) => {
     try {
-      const result = await apiService.patch(`/api/hr/requisitions/${requisition.id || requisition._id}/status`, { status: "published" });
-      const url = result?.publicUrl || `${window.location.origin}/careers/${requisition.id || requisition._id}`;
+      const result = await apiService.patch(
+        `/api/hr/requisitions/${requisition.id || requisition._id}/status`,
+        { status: "published" },
+      );
+      const url =
+        result?.publicUrl ||
+        `${window.location.origin}/careers/${requisition.id || requisition._id}`;
       setCreatedJobLink(url);
       await navigator.clipboard?.writeText(url);
       toast.success("Job published and application link copied");
@@ -369,35 +412,25 @@ const HRM = ({ moduleName = "HRM" }) => {
       setEmployeeTotal(pagination.total || employeeList.length);
       setEmployeeTotalPages(
         pagination.totalPages ||
-        Math.max(
-          Math.ceil(
-            (pagination.total || employeeList.length) / EMPLOYEES_PAGE_SIZE,
+          Math.max(
+            Math.ceil(
+              (pagination.total || employeeList.length) / EMPLOYEES_PAGE_SIZE,
+            ),
+            1,
           ),
-          1,
-        ),
       );
       setSelectedEmployees([]);
-      networkToastShownRef.current = false;
       return true;
     } catch (error) {
       setEmployees([]);
       setEmployeeTotal(0);
       setEmployeeTotalPages(1);
 
-      const isConnectionIssue =
-        error?.code === "ERR_NETWORK" ||
-        error?.code === "ECONNABORTED" ||
-        !error?.response;
-
-      if (isConnectionIssue && !networkToastShownRef.current) {
-        toast.error("Backend unavailable. Start the server on port 4000.");
-        networkToastShownRef.current = true;
-      }
-
-      console.warn("Failed to load employees", {
-        code: error?.code,
-        message: error?.message,
-      });
+      if (error?.response)
+        console.warn("Failed to load employees", {
+          code: error?.code,
+          message: error?.message,
+        });
       return false;
     } finally {
       setEmployeesLoading(false);
@@ -435,11 +468,11 @@ const HRM = ({ moduleName = "HRM" }) => {
       setAnalytics(
         anaRes.status === "fulfilled"
           ? {
-            turnoverRates: [],
-            months: [],
-            newHires: 0,
-            ...toObjectPayload(anaRes.value, {}),
-          }
+              turnoverRates: [],
+              months: [],
+              newHires: 0,
+              ...toObjectPayload(anaRes.value, {}),
+            }
           : { turnoverRates: [], months: [], newHires: 0 },
       );
       setLeaveRequests(
@@ -451,14 +484,14 @@ const HRM = ({ moduleName = "HRM" }) => {
       setPerformance(
         perfRes.status === "fulfilled"
           ? {
-            q3CompletedPct: 0,
-            pending: { selfReviews: 0, managerReviews: 0 },
-            ...toObjectPayload(perfRes.value, {}),
-          }
+              q3CompletedPct: 0,
+              pending: { selfReviews: 0, managerReviews: 0 },
+              ...toObjectPayload(perfRes.value, {}),
+            }
           : {
-            q3CompletedPct: 0,
-            pending: { selfReviews: 0, managerReviews: 0 },
-          },
+              q3CompletedPct: 0,
+              pending: { selfReviews: 0, managerReviews: 0 },
+            },
       );
       setTraining(
         trainRes.status === "fulfilled" ? toArrayPayload(trainRes.value) : [],
@@ -466,10 +499,10 @@ const HRM = ({ moduleName = "HRM" }) => {
       setPayrollNext(
         payRes.status === "fulfilled"
           ? {
-            date: "",
-            runApproved: false,
-            ...toObjectPayload(payRes.value, {}),
-          }
+              date: "",
+              runApproved: false,
+              ...toObjectPayload(payRes.value, {}),
+            }
           : { date: "", runApproved: false },
       );
 
@@ -754,17 +787,23 @@ const HRM = ({ moduleName = "HRM" }) => {
 
   const downloadApplicationCv = async (application) => {
     try {
-      const file = await apiService.get(`/api/hr/applications/${application._id}/cv`, { responseType: "blob" });
+      const file = await apiService.get(
+        `/api/hr/applications/${application._id}/cv`,
+        { responseType: "blob" },
+      );
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
-      link.download = application.cv?.fileName || `${application.fullName || "candidate"}-cv`;
+      link.download =
+        application.cv?.fileName || `${application.fullName || "candidate"}-cv`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
     } catch (error) {
-      toast.error(error.serverData?.message || "Failed to download candidate CV");
+      toast.error(
+        error.serverData?.message || "Failed to download candidate CV",
+      );
     }
   };
 
@@ -820,8 +859,9 @@ const HRM = ({ moduleName = "HRM" }) => {
             }}
           >
             <div
-              className={`size-10 rounded-full border border-slate-200 dark:border-slate-700 bg-center bg-cover flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200 ${e.avatar ? "" : "bg-slate-100 dark:bg-slate-700"
-                }`}
+              className={`size-10 rounded-full border border-slate-200 dark:border-slate-700 bg-center bg-cover flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200 ${
+                e.avatar ? "" : "bg-slate-100 dark:bg-slate-700"
+              }`}
               style={{
                 backgroundImage: e.avatar ? `url('${e.avatar}')` : "none",
               }}
@@ -858,14 +898,16 @@ const HRM = ({ moduleName = "HRM" }) => {
         cellClassName: "px-5 py-3",
         cell: (e) => (
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${e.status === "Active"
-              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
-              : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
-              }`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
+              e.status === "Active"
+                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
+                : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400"
+            }`}
           >
             <span
-              className={`size-1.5 rounded-full ${e.status === "Active" ? "bg-emerald-500" : "bg-amber-500"
-                }`}
+              className={`size-1.5 rounded-full ${
+                e.status === "Active" ? "bg-emerald-500" : "bg-amber-500"
+              }`}
             ></span>{" "}
             {e.status}
           </span>
@@ -950,8 +992,8 @@ const HRM = ({ moduleName = "HRM" }) => {
     } catch (err) {
       toast.error(
         err?.response?.data?.message ||
-        err?.serverData?.message ||
-        `Failed to ${deptModalMode === "add" ? "create" : "update"} department`,
+          err?.serverData?.message ||
+          `Failed to ${deptModalMode === "add" ? "create" : "update"} department`,
       );
     } finally {
       setDeptSubmitting(false);
@@ -1196,8 +1238,8 @@ const HRM = ({ moduleName = "HRM" }) => {
                     </h2>
                     <p className="text-sm md:text-base text-slate-600 max-w-3xl">
                       Set one Manager, Department per department and optionally
-                      assign a Senior manager, Department. Every employee in a department
-                      reports to the selected Manager, Department.
+                      assign a Senior manager, Department. Every employee in a
+                      department reports to the selected Manager, Department.
                     </p>
                   </div>
 
@@ -1260,11 +1302,11 @@ const HRM = ({ moduleName = "HRM" }) => {
                     const selectedDepartmentHead = departmentBucket.department
                       ?._id
                       ? departmentHeadDrafts[departmentBucket.department._id] ||
-                      ""
+                        ""
                       : "";
                     const selectedDepartmentManager =
                       departmentManagerDrafts[
-                      getDepartmentKey(departmentBucket.name)
+                        getDepartmentKey(departmentBucket.name)
                       ] || "";
                     const selectedDepartmentManagerName =
                       organogramEmployees.find(
@@ -1528,7 +1570,9 @@ const HRM = ({ moduleName = "HRM" }) => {
                           {r.candidates} Candidates
                         </span>
                       </div>
-                      <span className="w-fit rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600">{r.status || "draft"}</span>
+                      <span className="w-fit rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600">
+                        {r.status || "draft"}
+                      </span>
                       <div className="w-full bg-slate-100 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
                         <div
                           className="bg-purple-500 h-full rounded-full"
@@ -1541,13 +1585,152 @@ const HRM = ({ moduleName = "HRM" }) => {
                         <span>Offer</span>
                       </div>
                       <div className="flex flex-wrap gap-2 pt-1">
-                        <button type="button" onClick={() => loadJobApplications(r)} className="text-xs font-semibold text-blue-600 hover:underline">View applications</button>
-                        {r.status === "published" ? <button type="button" onClick={() => { const link = `${window.location.origin}/careers/${r.id || r._id}`; navigator.clipboard?.writeText(link); setCreatedJobLink(link); toast.success("Application link copied"); }} className="text-xs font-semibold text-purple-600 hover:underline">Copy public link</button> : r.status === "draft" && <button type="button" onClick={() => publishRequisition(r)} className="text-xs font-semibold text-emerald-700 hover:underline">Publish job & get link</button>}
+                        <button
+                          type="button"
+                          onClick={() => loadJobApplications(r)}
+                          className="text-xs font-semibold text-blue-600 hover:underline"
+                        >
+                          View applications
+                        </button>
+                        {r.status === "published" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const link = `${window.location.origin}/careers/${r.id || r._id}`;
+                              navigator.clipboard?.writeText(link);
+                              setCreatedJobLink(link);
+                              toast.success("Application link copied");
+                            }}
+                            className="text-xs font-semibold text-purple-600 hover:underline"
+                          >
+                            Copy public link
+                          </button>
+                        ) : (
+                          r.status === "draft" && (
+                            <button
+                              type="button"
+                              onClick={() => publishRequisition(r)}
+                              className="text-xs font-semibold text-emerald-700 hover:underline"
+                            >
+                              Publish job & get link
+                            </button>
+                          )
+                        )}
                       </div>
                     </div>
                   ))}
-                  {createdJobLink && <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Public application link copied: <a className="break-all underline" href={createdJobLink} target="_blank" rel="noreferrer">{createdJobLink}</a></div>}
-                  {selectedRecruitment && <div className="rounded-lg border border-slate-200 p-4"><div className="flex items-center justify-between"><h4 className="font-semibold">Applications: {selectedRecruitment.title}</h4><button type="button" onClick={() => setSelectedRecruitment(null)} className="text-slate-500">×</button></div>{applicationsLoading ? <p className="mt-3 text-sm text-slate-500">Loading applications…</p> : jobApplications.length === 0 ? <p className="mt-3 text-sm text-slate-500">No applications received yet.</p> : <div className="mt-3 space-y-3">{jobApplications.map((application) => <div key={application._id} className="rounded border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold">{application.fullName}</p><p className="text-xs text-slate-500">{application.email} · {application.phone || "No phone"}</p></div><select value={application.status} onChange={(event) => updateApplicationStatus(application._id, event.target.value)} className="rounded border px-2 py-1 text-xs"><option value="new">New</option><option value="screening">Screening</option><option value="interview">Interview</option><option value="offer">Offer</option><option value="hired">Hired</option><option value="rejected">Rejected</option></select></div>{application.coverLetter && <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">{application.coverLetter}</p>}{application.resumeUrl && <a className="mt-1 inline-block text-xs text-blue-600 underline" href={application.resumeUrl} target="_blank" rel="noreferrer">Open resume</a>}{application.linkedinUrl && <a className="mt-1 inline-block text-xs text-blue-600 underline" href={application.linkedinUrl} target="_blank" rel="noreferrer">LinkedIn profile</a>}{application.cv?.fileName && <button type="button" className="ml-3 mt-1 inline-block text-xs text-blue-600 underline" onClick={() => downloadApplicationCv(application)}>Download CV ({application.cv.fileName})</button>}</div>)}</div>}</div>}
+                  {createdJobLink && (
+                    <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
+                      Public application link copied:{" "}
+                      <a
+                        className="break-all underline"
+                        href={createdJobLink}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {createdJobLink}
+                      </a>
+                    </div>
+                  )}
+                  {selectedRecruitment && (
+                    <div className="rounded-lg border border-slate-200 p-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="font-semibold">
+                          Applications: {selectedRecruitment.title}
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRecruitment(null)}
+                          className="text-slate-500"
+                        >
+                          ×
+                        </button>
+                      </div>
+                      {applicationsLoading ? (
+                        <p className="mt-3 text-sm text-slate-500">
+                          Loading applications…
+                        </p>
+                      ) : jobApplications.length === 0 ? (
+                        <p className="mt-3 text-sm text-slate-500">
+                          No applications received yet.
+                        </p>
+                      ) : (
+                        <div className="mt-3 space-y-3">
+                          {jobApplications.map((application) => (
+                            <div
+                              key={application._id}
+                              className="rounded border p-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <p className="font-semibold">
+                                    {application.fullName}
+                                  </p>
+                                  <p className="text-xs text-slate-500">
+                                    {application.email} ·{" "}
+                                    {application.phone || "No phone"}
+                                  </p>
+                                </div>
+                                <select
+                                  value={application.status}
+                                  onChange={(event) =>
+                                    updateApplicationStatus(
+                                      application._id,
+                                      event.target.value,
+                                    )
+                                  }
+                                  className="rounded border px-2 py-1 text-xs"
+                                >
+                                  <option value="new">New</option>
+                                  <option value="screening">Screening</option>
+                                  <option value="interview">Interview</option>
+                                  <option value="offer">Offer</option>
+                                  <option value="hired">Hired</option>
+                                  <option value="rejected">Rejected</option>
+                                </select>
+                              </div>
+                              {application.coverLetter && (
+                                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600">
+                                  {application.coverLetter}
+                                </p>
+                              )}
+                              {application.resumeUrl && (
+                                <a
+                                  className="mt-1 inline-block text-xs text-blue-600 underline"
+                                  href={application.resumeUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Open resume
+                                </a>
+                              )}
+                              {application.linkedinUrl && (
+                                <a
+                                  className="mt-1 inline-block text-xs text-blue-600 underline"
+                                  href={application.linkedinUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  LinkedIn profile
+                                </a>
+                              )}
+                              {application.cv?.fileName && (
+                                <button
+                                  type="button"
+                                  className="ml-3 mt-1 inline-block text-xs text-blue-600 underline"
+                                  onClick={() =>
+                                    downloadApplicationCv(application)
+                                  }
+                                >
+                                  Download CV ({application.cv.fileName})
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1689,7 +1872,13 @@ const HRM = ({ moduleName = "HRM" }) => {
                             <p className="text-xs text-slate-500">
                               {lr.type} • {lr.range}
                             </p>
-                            {!lr.verifiedSubmission && <p className="text-xs text-amber-700">Legacy request: verify identity separately; attendance will not treat this as verified leave.</p>}
+                            {!lr.verifiedSubmission && (
+                              <p className="text-xs text-amber-700">
+                                Legacy request: verify identity separately;
+                                attendance will not treat this as verified
+                                leave.
+                              </p>
+                            )}
                             {(lr.currentApprover || lr.currentApproverRole) && (
                               <p className="text-[11px] text-blue-600 mt-0.5">
                                 Awaiting: {lr.currentApprover || "Approver"}
@@ -1700,10 +1889,11 @@ const HRM = ({ moduleName = "HRM" }) => {
                             )}
                             {lr.relieverName && (
                               <p
-                                className={`text-[11px] mt-0.5 ${lr.relieverStatus === "reviewed"
-                                  ? "text-emerald-600"
-                                  : "text-amber-600"
-                                  }`}
+                                className={`text-[11px] mt-0.5 ${
+                                  lr.relieverStatus === "reviewed"
+                                    ? "text-emerald-600"
+                                    : "text-amber-600"
+                                }`}
                               >
                                 Reliever ({lr.relieverName}):{" "}
                                 {lr.relieverStatus === "reviewed"
@@ -1713,22 +1903,24 @@ const HRM = ({ moduleName = "HRM" }) => {
                             )}
                           </div>
                         </div>
-                        {user?.role === "Admin" && <div className="flex gap-2 w-full">
-                          <button
-                            onClick={() => rejectLeave(lr.id)}
-                            disabled={!lr.canAct}
-                            className="flex-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold py-1.5 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            Reject
-                          </button>
-                          <button
-                            onClick={() => approveLeave(lr.id)}
-                            disabled={!lr.canAct}
-                            className="flex-1 bg-primary hover:bg-blue-600 text-white text-xs font-bold py-1.5 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            Approve
-                          </button>
-                        </div>}
+                        {user?.role === "Admin" && (
+                          <div className="flex gap-2 w-full">
+                            <button
+                              onClick={() => rejectLeave(lr.id)}
+                              disabled={!lr.canAct}
+                              className="flex-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold py-1.5 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              Reject
+                            </button>
+                            <button
+                              onClick={() => approveLeave(lr.id)}
+                              disabled={!lr.canAct}
+                              className="flex-1 bg-primary hover:bg-blue-600 text-white text-xs font-bold py-1.5 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              Approve
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1824,10 +2016,11 @@ const HRM = ({ moduleName = "HRM" }) => {
                   </p>
                   <div className="mt-2 inline-flex items-center gap-2 text-xs text-emerald-400 font-medium z-10">
                     <i
-                      className={`fa-solid ${payrollNext.runApproved
-                        ? "fa-check-circle"
-                        : "fa-exclamation-circle"
-                        } text-[16px]`}
+                      className={`fa-solid ${
+                        payrollNext.runApproved
+                          ? "fa-check-circle"
+                          : "fa-exclamation-circle"
+                      } text-[16px]`}
                     ></i>
                     {payrollNext.runApproved
                       ? "Run Approved"
@@ -2003,10 +2196,11 @@ const HRM = ({ moduleName = "HRM" }) => {
                             key={icon}
                             type="button"
                             onClick={() => setDeptForm({ ...deptForm, icon })}
-                            className={`w-9 h-9 rounded-lg flex items-center justify-center border transition-all ${deptForm.icon === icon
-                              ? "border-blue-500 bg-blue-50 text-blue-600 ring-2 ring-blue-500/30"
-                              : "border-slate-200 text-slate-500 hover:border-blue-300 hover:bg-blue-50"
-                              }`}
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center border transition-all ${
+                              deptForm.icon === icon
+                                ? "border-blue-500 bg-blue-50 text-blue-600 ring-2 ring-blue-500/30"
+                                : "border-slate-200 text-slate-500 hover:border-blue-300 hover:bg-blue-50"
+                            }`}
                           >
                             <i className={`fa-solid ${icon} text-sm`}></i>
                           </button>
@@ -2119,9 +2313,9 @@ const HRM = ({ moduleName = "HRM" }) => {
                           console.error("Error adding employee:", error);
                           toast.error(
                             error.serverData?.message ||
-                            error.response?.data?.message ||
-                            error.message ||
-                            "Failed to add employee",
+                              error.response?.data?.message ||
+                              error.message ||
+                              "Failed to add employee",
                           );
                         } finally {
                           setEmployeeFormLoading(false);
@@ -2284,7 +2478,9 @@ const HRM = ({ moduleName = "HRM" }) => {
                             </p>
                             <select
                               required
-                              disabled={jobTitlesLoading || jobTitleOptions.length === 0}
+                              disabled={
+                                jobTitlesLoading || jobTitleOptions.length === 0
+                              }
                               value={employeeForm.jobTitle}
                               onChange={(e) =>
                                 setEmployeeForm({
@@ -2300,8 +2496,8 @@ const HRM = ({ moduleName = "HRM" }) => {
                                   : jobTitlesError
                                     ? "Job titles unavailable"
                                     : jobTitleOptions.length === 0
-                                    ? "No job titles available"
-                                    : "Select Job Title"}
+                                      ? "No job titles available"
+                                      : "Select Job Title"}
                               </option>
                               {jobTitleOptions.map((title) => (
                                 <option key={title} value={title}>
@@ -2354,7 +2550,11 @@ const HRM = ({ moduleName = "HRM" }) => {
                     <button
                       type="submit"
                       form="add-employee-form"
-                      disabled={employeeFormLoading || jobTitlesLoading || jobTitleOptions.length === 0}
+                      disabled={
+                        employeeFormLoading ||
+                        jobTitlesLoading ||
+                        jobTitleOptions.length === 0
+                      }
                       className="flex items-center justify-center px-6 py-3 rounded-lg text-sm font-medium bg-primary text-white shadow-md shadow-blue-500/20 hover:bg-blue-700 transition-all gap-2 disabled:opacity-50"
                     >
                       <i className="fa-solid fa-check text-lg"></i>
@@ -2397,33 +2597,48 @@ const HRM = ({ moduleName = "HRM" }) => {
                         setJobFormLoading(true);
                         setCreatedJobLink("");
                         try {
-                          const result = await apiService.post("/api/hr/requisitions", {
-                            title: jobForm.title,
-                            department: jobForm.department,
-                            status: jobForm.status,
-                            experienceLevel: jobForm.experienceLevel,
-                            description: jobForm.description,
-                            jobSummary: jobForm.jobSummary,
-                            requirements: jobForm.requirements.split(/\r?\n/).map((item) => item.trim()).filter(Boolean),
-                            reportsTo: jobForm.reportsTo,
-                            salaryRange: {
-                              min: jobForm.salaryMin,
-                              max: jobForm.salaryMax,
-                              currency: jobForm.salaryCurrency,
-                              period: jobForm.salaryPeriod,
+                          const result = await apiService.post(
+                            "/api/hr/requisitions",
+                            {
+                              title: jobForm.title,
+                              department: jobForm.department,
+                              status: jobForm.status,
+                              experienceLevel: jobForm.experienceLevel,
+                              description: jobForm.description,
+                              jobSummary: jobForm.jobSummary,
+                              requirements: jobForm.requirements
+                                .split(/\r?\n/)
+                                .map((item) => item.trim())
+                                .filter(Boolean),
+                              reportsTo: jobForm.reportsTo,
+                              salaryRange: {
+                                min: jobForm.salaryMin,
+                                max: jobForm.salaryMax,
+                                currency: jobForm.salaryCurrency,
+                                period: jobForm.salaryPeriod,
+                              },
+                              locationId: jobForm.locationId,
+                              workArrangement: jobForm.workArrangement,
+                              applicationDeadline:
+                                jobForm.applicationDeadline || null,
+                              employmentType: jobForm.employmentType,
                             },
-                            locationId: jobForm.locationId,
-                            workArrangement: jobForm.workArrangement,
-                            applicationDeadline: jobForm.applicationDeadline || null,
-                            employmentType: jobForm.employmentType,
-                          });
+                          );
                           toast.success("Job posting created successfully");
                           if (result?.data?.publicUrl || result?.publicUrl) {
-                            const publicUrl = result?.data?.publicUrl || result.publicUrl;
+                            const publicUrl =
+                              result?.data?.publicUrl || result.publicUrl;
                             setCreatedJobLink(publicUrl);
-                            try { await navigator.clipboard.writeText(publicUrl); toast.success("Public application link copied"); } catch { /* Clipboard permission is optional. */ }
+                            try {
+                              await navigator.clipboard.writeText(publicUrl);
+                              toast.success("Public application link copied");
+                            } catch {
+                              /* Clipboard permission is optional. */
+                            }
                           } else {
-                            toast("This job is a draft. Publish it from the Recruitment section to activate the application link.");
+                            toast(
+                              "This job is a draft. Publish it from the Recruitment section to activate the application link.",
+                            );
                           }
                           setShowCreateJobModal(false);
                           setJobForm({
@@ -2461,12 +2676,24 @@ const HRM = ({ moduleName = "HRM" }) => {
                             required
                             value={jobForm.title}
                             onChange={(e) =>
-                              setJobForm({ ...jobForm, title: e.target.value, reportsTo: "" })
+                              setJobForm({
+                                ...jobForm,
+                                title: e.target.value,
+                                reportsTo: "",
+                              })
                             }
                             className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all cursor-pointer"
                           >
-                            <option value="">{jobTitlesLoading ? "Loading job titles..." : "Select job title"}</option>
-                            {jobTitleOptions.map((title) => <option key={title} value={title}>{title}</option>)}
+                            <option value="">
+                              {jobTitlesLoading
+                                ? "Loading job titles..."
+                                : "Select job title"}
+                            </option>
+                            {jobTitleOptions.map((title) => (
+                              <option key={title} value={title}>
+                                {title}
+                              </option>
+                            ))}
                           </select>
                         </label>
                         <label className="flex flex-col w-full">
@@ -2543,11 +2770,22 @@ const HRM = ({ moduleName = "HRM" }) => {
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                         <label className="flex flex-col w-full">
-                          <p className="text-slate-700 text-sm font-medium pb-2">Reports to</p>
+                          <p className="text-slate-700 text-sm font-medium pb-2">
+                            Reports to
+                          </p>
                           <select
                             value={jobForm.reportsTo}
-                            disabled={!jobForm.title || !jobForm.department || reportingLine.loading}
-                            onChange={(e) => setJobForm({ ...jobForm, reportsTo: e.target.value })}
+                            disabled={
+                              !jobForm.title ||
+                              !jobForm.department ||
+                              reportingLine.loading
+                            }
+                            onChange={(e) =>
+                              setJobForm({
+                                ...jobForm,
+                                reportsTo: e.target.value,
+                              })
+                            }
                             className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4 focus:outline-0 focus:ring-2 focus:ring-primary/50 transition-all disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
                           >
                             <option value="">
@@ -2560,7 +2798,9 @@ const HRM = ({ moduleName = "HRM" }) => {
                             {jobTitleOptions
                               .filter((title) => title !== jobForm.title)
                               .map((title) => (
-                                <option key={title} value={title}>{title}</option>
+                                <option key={title} value={title}>
+                                  {title}
+                                </option>
                               ))}
                           </select>
                           {reportingLine.resolved && !reportingLine.loading && (
@@ -2574,57 +2814,209 @@ const HRM = ({ moduleName = "HRM" }) => {
                           )}
                         </label>
                         <label className="flex flex-col w-full">
-                          <p className="text-slate-700 text-sm font-medium pb-2">Work arrangement</p>
-                          <select value={jobForm.workArrangement} onChange={(e) => setJobForm({ ...jobForm, workArrangement: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4">
-                            <option value="On-site">On-site</option><option value="Hybrid">Hybrid</option><option value="Remote">Remote</option>
+                          <p className="text-slate-700 text-sm font-medium pb-2">
+                            Work arrangement
+                          </p>
+                          <select
+                            value={jobForm.workArrangement}
+                            onChange={(e) =>
+                              setJobForm({
+                                ...jobForm,
+                                workArrangement: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4"
+                          >
+                            <option value="On-site">On-site</option>
+                            <option value="Hybrid">Hybrid</option>
+                            <option value="Remote">Remote</option>
                           </select>
                         </label>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                         <label className="flex flex-col w-full">
-                          <p className="text-slate-700 text-sm font-medium pb-2">Store location</p>
-                          <select value={jobForm.locationId} onChange={(e) => setJobForm({ ...jobForm, locationId: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4">
-                            <option value="">Select location</option>{jobLocations.map((location) => <option key={location._id} value={location._id}>{location.name}{location.address ? ` — ${location.address}` : ""}</option>)}
+                          <p className="text-slate-700 text-sm font-medium pb-2">
+                            Store location
+                          </p>
+                          <select
+                            value={jobForm.locationId}
+                            onChange={(e) =>
+                              setJobForm({
+                                ...jobForm,
+                                locationId: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4"
+                          >
+                            <option value="">Select location</option>
+                            {jobLocations.map((location) => (
+                              <option key={location._id} value={location._id}>
+                                {location.name}
+                                {location.address
+                                  ? ` — ${location.address}`
+                                  : ""}
+                              </option>
+                            ))}
                           </select>
-                          {jobLocations.length === 0 && <span className="mt-1 text-xs text-slate-500">No active store locations found. Manage locations in Admin → Store Locations.</span>}
+                          {jobLocations.length === 0 && (
+                            <span className="mt-1 text-xs text-slate-500">
+                              No active store locations found. Manage locations
+                              in Admin → Store Locations.
+                            </span>
+                          )}
                         </label>
                         <label className="flex flex-col w-full">
-                          <p className="text-slate-700 text-sm font-medium pb-2">Application deadline</p>
-                          <input required={jobForm.status === "published"} type="date" min={new Date().toISOString().slice(0, 10)} value={jobForm.applicationDeadline} onChange={(e) => setJobForm({ ...jobForm, applicationDeadline: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4" />
-                          <span className="mt-1 text-xs text-slate-500">Applications close automatically at the end of this date.</span>
+                          <p className="text-slate-700 text-sm font-medium pb-2">
+                            Application deadline
+                          </p>
+                          <input
+                            required={jobForm.status === "published"}
+                            type="date"
+                            min={new Date().toISOString().slice(0, 10)}
+                            value={jobForm.applicationDeadline}
+                            onChange={(e) =>
+                              setJobForm({
+                                ...jobForm,
+                                applicationDeadline: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4"
+                          />
+                          <span className="mt-1 text-xs text-slate-500">
+                            Applications close automatically at the end of this
+                            date.
+                          </span>
                         </label>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                         <label className="flex flex-col w-full">
-                          <p className="text-slate-700 text-sm font-medium pb-2">Employment type</p>
-                          <select value={jobForm.employmentType} onChange={(e) => setJobForm({ ...jobForm, employmentType: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4">
-                            <option value="full-time">Full-time</option><option value="part-time">Part-time</option><option value="contract">Contract</option><option value="internship">Internship</option>
+                          <p className="text-slate-700 text-sm font-medium pb-2">
+                            Employment type
+                          </p>
+                          <select
+                            value={jobForm.employmentType}
+                            onChange={(e) =>
+                              setJobForm({
+                                ...jobForm,
+                                employmentType: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white text-slate-900 h-12 px-4"
+                          >
+                            <option value="full-time">Full-time</option>
+                            <option value="part-time">Part-time</option>
+                            <option value="contract">Contract</option>
+                            <option value="internship">Internship</option>
                           </select>
                         </label>
                         <div>
-                          <p className="text-slate-700 text-sm font-medium pb-2">Remuneration</p>
+                          <p className="text-slate-700 text-sm font-medium pb-2">
+                            Remuneration
+                          </p>
                           <div className="grid grid-cols-2 gap-2">
-                            <input type="number" min="0" placeholder="Minimum" value={jobForm.salaryMin} onChange={(e) => setJobForm({ ...jobForm, salaryMin: e.target.value })} className="min-w-0 rounded-lg border border-slate-200 px-3 h-12" />
-                            <input type="number" min="0" placeholder="Maximum" value={jobForm.salaryMax} onChange={(e) => setJobForm({ ...jobForm, salaryMax: e.target.value })} className="min-w-0 rounded-lg border border-slate-200 px-3 h-12" />
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="Minimum"
+                              value={jobForm.salaryMin}
+                              onChange={(e) =>
+                                setJobForm({
+                                  ...jobForm,
+                                  salaryMin: e.target.value,
+                                })
+                              }
+                              className="min-w-0 rounded-lg border border-slate-200 px-3 h-12"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="Maximum"
+                              value={jobForm.salaryMax}
+                              onChange={(e) =>
+                                setJobForm({
+                                  ...jobForm,
+                                  salaryMax: e.target.value,
+                                })
+                              }
+                              className="min-w-0 rounded-lg border border-slate-200 px-3 h-12"
+                            />
                           </div>
                           <div className="mt-2 grid grid-cols-2 gap-2">
-                            <select value={jobForm.salaryCurrency} onChange={(e) => setJobForm({ ...jobForm, salaryCurrency: e.target.value })} className="rounded-lg border border-slate-200 px-3 h-10"><option value="NGN">NGN</option><option value="USD">USD</option><option value="GBP">GBP</option><option value="EUR">EUR</option></select>
-                            <select value={jobForm.salaryPeriod} onChange={(e) => setJobForm({ ...jobForm, salaryPeriod: e.target.value })} className="rounded-lg border border-slate-200 px-3 h-10"><option value="annually">Per year</option><option value="monthly">Per month</option><option value="hourly">Per hour</option></select>
+                            <select
+                              value={jobForm.salaryCurrency}
+                              onChange={(e) =>
+                                setJobForm({
+                                  ...jobForm,
+                                  salaryCurrency: e.target.value,
+                                })
+                              }
+                              className="rounded-lg border border-slate-200 px-3 h-10"
+                            >
+                              <option value="NGN">NGN</option>
+                              <option value="USD">USD</option>
+                              <option value="GBP">GBP</option>
+                              <option value="EUR">EUR</option>
+                            </select>
+                            <select
+                              value={jobForm.salaryPeriod}
+                              onChange={(e) =>
+                                setJobForm({
+                                  ...jobForm,
+                                  salaryPeriod: e.target.value,
+                                })
+                              }
+                              className="rounded-lg border border-slate-200 px-3 h-10"
+                            >
+                              <option value="annually">Per year</option>
+                              <option value="monthly">Per month</option>
+                              <option value="hourly">Per hour</option>
+                            </select>
                           </div>
                         </div>
                       </div>
 
                       <label className="flex flex-col w-full">
-                        <p className="text-slate-700 text-sm font-medium pb-2">Job summary <span className="text-red-500">*</span></p>
-                        <textarea required maxLength={1200} rows={3} placeholder="A concise overview of the role and its purpose." value={jobForm.jobSummary} onChange={(e) => setJobForm({ ...jobForm, jobSummary: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3" />
+                        <p className="text-slate-700 text-sm font-medium pb-2">
+                          Job summary <span className="text-red-500">*</span>
+                        </p>
+                        <textarea
+                          required
+                          maxLength={1200}
+                          rows={3}
+                          placeholder="A concise overview of the role and its purpose."
+                          value={jobForm.jobSummary}
+                          onChange={(e) =>
+                            setJobForm({
+                              ...jobForm,
+                              jobSummary: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3"
+                        />
                       </label>
 
                       <label className="flex flex-col w-full">
-                        <p className="text-slate-700 text-sm font-medium pb-2">Job requirements</p>
-                        <textarea rows={4} placeholder="Enter one requirement per line" value={jobForm.requirements} onChange={(e) => setJobForm({ ...jobForm, requirements: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3" />
-                        <span className="mt-1 text-xs text-slate-500">Each line will appear as a separate requirement on the public listing.</span>
+                        <p className="text-slate-700 text-sm font-medium pb-2">
+                          Job requirements
+                        </p>
+                        <textarea
+                          rows={4}
+                          placeholder="Enter one requirement per line"
+                          value={jobForm.requirements}
+                          onChange={(e) =>
+                            setJobForm({
+                              ...jobForm,
+                              requirements: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3"
+                        />
+                        <span className="mt-1 text-xs text-slate-500">
+                          Each line will appear as a separate requirement on the
+                          public listing.
+                        </span>
                       </label>
 
                       <label className="flex flex-col w-full">
@@ -2725,8 +3117,8 @@ const HRM = ({ moduleName = "HRM" }) => {
                             error?.response?.data?.message;
                           toast.error(
                             serverMessage ||
-                            error.message ||
-                            "Failed to allocate leave",
+                              error.message ||
+                              "Failed to allocate leave",
                           );
                         } finally {
                           setLeaveAllocationLoading(false);

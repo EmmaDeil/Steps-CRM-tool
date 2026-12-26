@@ -9,11 +9,12 @@
     "seed": "node seed.js",
     "seed:clear": "node seed.js --clear",
     "seed:users": "node seed.js --users",
-    "test:connection": "node test-connection.js",
     "migrate:manager-role": "node scripts/migrate-manager-role.js",
+    "test:tasks": "node --test tests/tasks.tenantIsolation.test.js tests/tasks.authAndInvites.test.js tests/tasks.filesAndWorker.test.js tests/tasks.health.test.js",
     "vercel-build": "echo 'No build step required for Express API'"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.0.0",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

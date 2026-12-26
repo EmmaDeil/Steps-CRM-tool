@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
-import toast, { Toaster } from "react-hot-toast";
-
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:4000";
+import toast from "react-hot-toast";
+import apiService from "../services/api";
+import { onRestored } from "../services/connectivity";
 
 const VisitorSignIn = () => {
   const { token } = useParams();
@@ -20,43 +20,44 @@ const VisitorSignIn = () => {
   });
 
   useEffect(() => {
+    let active = true;
     const fetchPass = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/visitor/sign-in/${token}`);
-        const data = await res.json();
-        if (!res.ok) {
-          setErrorMsg(data.message || "Invalid or expired visitor pass");
-          setStatus("error");
-          return;
-        }
+        const data = await apiService.get(`/api/visitor/sign-in/${token}`, {
+          noRetry: true,
+        });
+        if (!active) return;
         setPassInfo(data.pass);
         setStatus("form");
-      } catch {
-        setErrorMsg("Unable to connect to server. Please try again.");
-        setStatus("error");
+      } catch (error) {
+        if (!active) return;
+        if (error.response) {
+          setErrorMsg(
+            error.serverData?.message || "Invalid or expired visitor pass",
+          );
+          setStatus("error");
+        } else {
+          setStatus("loading");
+        }
       }
     };
     fetchPass();
+    const unsubscribe = onRestored(fetchPass);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [token]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE}/api/visitor/sign-in/${token}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.message || "Sign-in failed");
-        setSubmitting(false);
-        return;
-      }
+      await apiService.post(`/api/visitor/sign-in/${token}`, form);
       setStatus("success");
-    } catch {
-      toast.error("Network error. Please try again.");
+    } catch (error) {
+      if (error.response)
+        toast.error(error.serverData?.message || "Sign-in failed");
     } finally {
       setSubmitting(false);
     }
@@ -64,7 +65,6 @@ const VisitorSignIn = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50 flex items-center justify-center p-4">
-      <Toaster position="top-center" />
       <div className="w-full max-w-md">
         {/* Header */}
         <div className="text-center mb-6">

@@ -767,7 +767,7 @@ Runtime flow:
 
 Prerequisites:
 
-- Node.js 18+
+- Node.js 20.19 or later within version 20, or Node.js 22.12 or later (required by the installed Vite version)
 - npm
 - MongoDB (local or Atlas)
 
@@ -784,18 +784,26 @@ cd ..
 
 ```env
 VITE_API_BASE_URL=http://localhost:4000
+VITE_API_URL=http://localhost:4000
 ```
 
 3. Create server/.env:
 
 ```env
 MONGODB_URI=mongodb://localhost:27017/ping
-JWT_SECRET=change_me
-JWT_REFRESH_SECRET=change_me_refresh
+JWT_SECRET=<unique-random-secret>
+JWT_REFRESH_SECRET=<different-unique-random-secret>
 PORT=4000
+FRONTEND_URL=http://localhost:5173
+EMAIL_HOST=<smtp-host>
+EMAIL_PORT=587
+EMAIL_USER=<smtp-username>
+EMAIL_PASSWORD=<smtp-password>
+EMAIL_FROM=<verified-sender-address>
 INVENTORY_EXPIRY_ALERT_DAYS=30
-INVENTORY_ALERT_EMAILS=ops@company.com,warehouse@company.com
 ```
+
+Use a running local MongoDB instance or replace `MONGODB_URI` with your own connection string. Generate each JWT secret independently with `node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"`. Supply real SMTP credentials for email features; do not use placeholder values. `INVENTORY_ALERT_EMAILS` is an optional comma-separated list of recipients. Frontend `VITE_` variables are exposed to the browser: never put credentials or JWT secrets in the root `.env`. Both `.env` files are ignored by Git.
 
 4. Start backend:
 
@@ -814,24 +822,29 @@ Frontend URL: http://localhost:5173 (fixed port; Vite fails instead of picking a
 
 Backend startup requires `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, and non-empty `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASSWORD` in `server/.env`. If you see `Cannot find module`, run `npm install` inside `server`.
 
+The sign-in screen reveals the password field once the email format is valid and the sign-in button once the entered password reaches the current password-policy minimum. Passwords created under an older, shorter policy may need to be reset before users can sign in. The policy minimum is not an exact password length; sign-in still checks the full password on the server.
+
+On sign-in, the browser may ask permission to share device location for the audit log. Users can deny permission and continue signing in. The same location result is used for any subsequent MFA verification.
+
 ## Attendance and Connectivity
 
 Connectivity handling (frontend):
 
-- A banner appears when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry now".
-- Failed GET requests retry twice (0.8s, 2s) on network errors and 502/503/504. POST/PUT/DELETE are never retried automatically.
-- When the connection returns, Signup and Attendance reload their data.
-- Signup shows a "Try again" notice if departments, job titles, or the password policy cannot be loaded.
+- A shared banner appears throughout the app when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry now".
+- Failed GET requests retry twice (0.8s, 2s) on network errors and 502/503/504, except attendance loading, which times out after 12 seconds and offers a manual retry. POST/PUT/DELETE are never retried automatically.
+- When the connection returns, session verification, organization settings, Login, Signup, Attendance and visitor pass verification retry their requests.
+- If the connection is available but Login or Signup cannot load required form data, the affected form offers a separate retry.
 
-Attendance and legacy migration:
+Attendance and old browser actions:
 
-- New check-ins and check-outs require a connection and use server time. If a response is lost, refresh attendance to check whether the server recorded itgit add- Employees can request work from home or a half day for a selected date in Approval. Half-day requests require a reason and description for the reviewer. Their current direct manager can approve or reject requests in Approval. Both need access to the Approval module and uniquely matched active user and employee accounts; the manager must be assigned in the employee profile. Existing work requests remain available.
+- New check-ins and check-outs require a connection and use server time. If a response is lost, refresh attendance to check whether the server recorded it.
+- Employees can request work from home or a half day for a selected date in Approval. Half-day requests require a reason and description for the reviewer. Their current direct manager can approve or reject requests in Approval. Both need access to the Approval module and uniquely matched active user and employee accounts; the manager must be assigned in the employee profile. Existing work requests remain available.
 - Both arrangements still require check-in and check-out. Approved work-from-home requests appear beside the normal attendance status. For an approved half day, the employee enters same-day working hours in the attendance timezone; before the start they are off duty, then the grace period captured at submission and absence rules apply from that start. Approval recalculates an existing check-in's lateness. The end time is informational and does not automatically check the employee out.
 - One pending or approved request of each type is allowed per employee per day. Rejected requests may be resubmitted. MongoDB must create the work-request indexes to enforce this during concurrent submissions.
 - Employees can request a correction with check-in, check-out, and a reason. Admins see pending requests and the current record, then approve or reject them. Approval creates or updates the record and records the before/after values and reason in the audit log. A changed record must be reviewed again. The employee's weekly view refreshes on focus and every 15 seconds while open.
-- To attempt a final replay of old browser queues, set `ATTENDANCE_LEGACY_SYNC_UNTIL` on every backend instance to the same future ISO timestamp with timezone, for example `2027-01-01T00:00:00Z`, and restart them. Without it, or after the deadline, legacy timestamps are rejected. Only enable this temporary compatibility window during migration; its timestamps remain device-claimed and cannot be independently verified.
-- Users must sign in with the same account on the same browser during that window; replay runs while the app is open. Legacy actions still must be at most 24 hours old and no more than two minutes in the future. Rejected actions stay on the device for reference and may be submitted as correction requests. After an action is reconciled, "Mark handled" moves a copy to a browser-local archive and lets later queued actions sync. Do not clear browser storage before reconciliation.
-- Afterwards remove the deadline and restart the backend instances. Existing offline records and their audit metadata remain available.
+- Admins can download the attendance module's current attendance day as a CSV using "Export attendance". The export contains recorded check-ins for employees visible to the admin, not inferred absences or leave without check-ins. Times in the CSV are recorded timestamps and may differ in display timezone from the module.
+- Offline replay is removed, even if `ATTENDANCE_LEGACY_SYNC_UNTIL` is set. Old actions remain visible on the same browser and account for manual correction; "Mark handled" moves a copy into a browser-local archive after reconciliation. Do not clear browser storage before reconciliation. Previously recorded offline entries and their audit metadata remain available.
+- Admins can configure a same-origin reverse-geocoder path in System Settings, such as `/geocoder/reverse`, and configure their web server to proxy it to an organization-controlled Nominatim-compatible reverse endpoint. It must accept `format=jsonv2`, `lat` and `lon`, and return `display_name`. No API key is stored or sent by the application. Admins can then explicitly look up an approximate address in an audit entry; coordinates are sent to the configured path only on request, and the original self-reported coordinates and accuracy remain unchanged. The address and device position cannot prove an exact location.
 
 HR, accounts and payroll:
 
@@ -857,6 +870,15 @@ Server:
 
 - npm run start
 - node seed.js
+
+Run the frontend and server test suites from the repository root:
+
+```bash
+node --test src/**/*.test.js src/components/auth/*.test.js
+node --test server/tests/*.test.js
+```
+
+On shells that do not expand globs, run individual test files with `node --test <path-to-test-file>`.
 
 ## API Surface (Selected)
 
@@ -1381,27 +1403,50 @@ Verify:
 
 ## Deployment
 
-The repository deploys the Vite frontend and Express API together on Vercel. The `/api/*` routes are served by `server/index.js`; all other routes use the React application.
+**Do not use a shared deployment for multiple companies yet.** The Tasks workspace
+has organization scoping, but many legacy models and routes do not. Complete a
+tenant-isolation migration and independent security review before using real
+customer data. The intended architecture is one database and subdomain per
+company, with existing legacy data retained by the default company. This
+architecture and durable MongoDB-backed job coordination are not yet implemented.
+Task invitations remain disabled.
 
-1. Import the repository in Vercel with the repository root as the project root. Vercel uses `vercel.json` to install the root and `server` dependencies, then runs `npm run build`.
-2. Add the following production environment variables in Vercel Project Settings -> Environment Variables:
+For staging, run the API as a persistent Node.js web service (for example Render)
+and host the Vite frontend as a static site. The Vercel serverless configuration
+does not run the in-process scheduled jobs and is not a complete deployment.
 
-   ```text
-   MONGODB_URI
-   JWT_SECRET
-   JWT_REFRESH_SECRET
-   FRONTEND_URL=https://your-production-domain
-   EMAIL_HOST
-   EMAIL_PORT
-   EMAIL_USER
-   EMAIL_PASSWORD
-   ```
-
-   Add `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE_NUMBER` when SMS verification is enabled. Set each value for Production, Preview, and Development as appropriate.
-3. In MongoDB Atlas, allow Vercel's database access. Use a database user with only the required permissions. Atlas IP rules must permit the Vercel function's outbound network; for development, use a restricted stable IP or VPN where possible.
-4. Deploy from Vercel or run `vercel --prod` after installing and authenticating the Vercel CLI.
-
-Do not upload `.env` files or `server/atlas-credentials.env` to Vercel. Keep secrets in Vercel Environment Variables and rotate any credential that has been committed or shared.
+1. Revoke and rotate the MongoDB credentials committed in `server/atlas-credentials.env`.
+   Remove that file, uploaded objects under `server/storage`, and runtime logs
+   `srv.err` and `srv.out` from Git tracking; review repository history and
+   hosting access. `.gitignore` alone does not remove previously tracked files.
+2. Create separate MongoDB Atlas databases and credentials for staging and
+   production. Restrict network access and test database and file restores.
+3. Configure a paid Render web service with root directory `server`, build
+   command `npm ci`, start command `npm start`, and a pinned Node 24 version.
+   Render supplies `PORT`. Set `NODE_ENV=production`, `MONGODB_URI`,
+   `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, `EMAIL_HOST`, `EMAIL_PORT`,
+   `EMAIL_USER`, `EMAIL_PASSWORD`, and `EMAIL_FROM` in the service's secret
+   environment. `FRONTEND_URL` is the exact frontend origin.
+4. Configure durable uploads: attach a persistent disk and set
+   `UPLOAD_STORAGE_DIR` to its mount path, or use `STORAGE_PROVIDER=s3` with
+   `S3_BUCKET`, `S3_REGION`, optional `S3_ENDPOINT`, and standard AWS SDK
+   credentials. Production local storage without an explicit directory fails
+   readiness. Verify persistence across deployments and back up the objects.
+5. For Resend SMTP, verify a sender domain and set `EMAIL_HOST=smtp.resend.com`,
+   `EMAIL_PORT=587`, `EMAIL_USER=resend`, `EMAIL_PASSWORD` to the Resend API key,
+   and `EMAIL_FROM` to a verified sender address. Configure SPF and DKIM.
+   For SMS, also configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and
+   `TWILIO_PHONE_NUMBER`.
+6. Configure a Render static site at the repository root with build command
+   `npm ci && npm run build`, publish directory `dist`, and a rewrite from `/*`
+   to `/index.html`. Set `VITE_API_BASE_URL` to the HTTPS API origin before
+   building. Never put secrets in `VITE_` variables. Use related HTTPS subdomains
+   and verify authentication cookies in supported browsers.
+7. Start with one API instance. The in-process jobs are not coordinated across
+   instances and can miss runs during downtime. Before scaling or relying on
+   guaranteed delivery, move them to a durable, single-execution scheduler.
+   Test login, email, uploads, downloads, realtime, scheduled jobs, and all
+   business workflows in staging before production.
 
 ## Contributing
 
@@ -1572,45 +1617,10 @@ All API calls automatically handle errors:
 - 500+: Server error → Toast notification
 - No response (offline/server down): connectivity banner, automatic recovery, and GET retries
 
-## 🚀 Deployment
+## Deployment reference
 
-### Build for Production
-
-```bash
-npm run build
-```
-
-Output: `dist/` directory
-
-### Deploy to Vercel
-
-1. **Install Vercel CLI**
-```bash
-npm i -g vercel
-```
-
-2. **Deploy**
-```bash
-vercel --prod
-```
-
-3. **Environment Variables**
-Set in Vercel dashboard:
-- `VITE_CLERK_PUBLISHABLE_KEY`
-- `VITE_API_BASE_URL`
-
-### Deploy to Netlify
-
-1. **Build command:** `npm run build`
-2. **Publish directory:** `dist`
-3. **Environment variables:** Same as above
-
-### Deploy to Custom Server
-
-1. Build the app: `npm run build`
-2. Serve `dist/` folder with any static server
-3. Configure environment variables
-4. Set up reverse proxy (nginx/Apache)
+See the current [Deployment](#deployment) section above. A static frontend alone
+does not provide the API, durable storage, or scheduled jobs.
 
 ## 📊 Performance
 

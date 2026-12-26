@@ -1,6 +1,7 @@
 import { createContext, useState, useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import apiService from "../services/api";
+import { onRestored } from "../services/connectivity";
 import { toast } from "react-hot-toast";
 
 const AuthContext = createContext(null);
@@ -60,12 +61,14 @@ export const AuthProvider = ({ children }) => {
   // Check if user is already logged in on mount
   useEffect(() => {
     checkAuth();
+    return onRestored(checkAuth);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const refreshUser = useCallback(async () => {
     const response = await apiService.get("/api/auth/verify");
-    if (!response.success || !response.data?.user) throw new Error("Unable to refresh your account.");
+    if (!response.success || !response.data?.user)
+      throw new Error("Unable to refresh your account.");
     setUser((previous) => ({ ...previous, ...response.data.user }));
     return response.data.user;
   }, []);
@@ -119,7 +122,9 @@ export const AuthProvider = ({ children }) => {
       // Clear auth on explicit server rejection (401) or deactivated account (403)
       if (error.response?.status === 401 || error.response?.status === 403) {
         setAuthUnavailable(false);
-        if (error.response?.data?.error !== "No authentication token provided") {
+        if (
+          error.response?.data?.error !== "No authentication token provided"
+        ) {
           console.error(
             "Auth check failed - unauthorized or deactivated:",
             error,
@@ -130,7 +135,7 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem("authUser");
       } else {
         setAuthUnavailable(true);
-        console.warn("Auth check failed (network issue):", error.message);
+        if (error.response) console.warn("Auth check failed:", error.message);
       }
     } finally {
       setLoading(false);
@@ -173,7 +178,10 @@ export const AuthProvider = ({ children }) => {
         setSessionConfig((prev) => ({ ...prev, rememberMe }));
         updateActivity();
 
-        return { success: true, mustChangePassword: response.mustChangePassword };
+        return {
+          success: true,
+          mustChangePassword: response.mustChangePassword,
+        };
       }
       return { success: false, error: response?.error || "Login failed" };
     } catch (error) {
@@ -186,7 +194,12 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const verifyMfa = async (mfaPendingToken, code, rememberMe = false, location) => {
+  const verifyMfa = async (
+    mfaPendingToken,
+    code,
+    rememberMe = false,
+    location,
+  ) => {
     try {
       const response = await apiService.post("/api/auth/mfa-verify", {
         mfaPendingToken,

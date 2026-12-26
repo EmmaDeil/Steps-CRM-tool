@@ -35,8 +35,8 @@ const ForgotPassword = ({ onSwitchMode, isEmbedded = false }) => {
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Reset Password</h2>
           <p className="text-xs text-slate-500 mt-1">
             {emailSent
-              ? "Temporary password dispatched"
-              : "Enter your registered email to receive a temporary login password"}
+              ? "Check your inbox for next steps"
+              : "Enter your email address to receive a password reset link"}
           </p>
         </div>
 
@@ -46,9 +46,9 @@ const ForgotPassword = ({ onSwitchMode, isEmbedded = false }) => {
               <i className="fa-solid fa-check text-xl"></i>
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Temporary Password Dispatched</h3>
+              <h3 className="text-sm font-bold text-slate-900">Request Received</h3>
               <p className="text-xs text-slate-600 mt-1">
-                We sent a temporary password to <span className="font-semibold text-indigo-600">{email}</span>
+                If an account exists for <span className="font-semibold text-indigo-600">{email}</span>, password reset instructions have been sent.
               </p>
             </div>
             <div className="space-y-2 pt-2">
@@ -95,7 +95,7 @@ const ForgotPassword = ({ onSwitchMode, isEmbedded = false }) => {
               disabled={isLoading || !email}
               className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed mt-2"
             >
-              {isLoading ? "Sending Instructions..." : "Send Temporary Password"}
+              {isLoading ? "Sending Instructions..." : "Send Reset Link"}
             </button>
 
             <div className="text-center pt-3 text-xs text-slate-500">

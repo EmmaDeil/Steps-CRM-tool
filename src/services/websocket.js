@@ -1,7 +1,6 @@
 import { io } from 'socket.io-client';
+import { API_BASE_URL } from './apiConfig';
 
-// Get backend URL from environment
-const BACKEND_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001';
 
 class WebSocketService {
   constructor() {
@@ -14,13 +13,13 @@ class WebSocketService {
    * Connect to WebSocket server
    */
   connect() {
-    if (this.socket?.connected) {
-      console.log('WebSocket already connected');
+    if (this.socket) {
       return this.socket;
     }
 
-    this.socket = io(BACKEND_URL, {
+    this.socket = io(API_BASE_URL || undefined, {
       transports: ['websocket', 'polling'],
+      withCredentials: true,
       reconnection: true,
       reconnectionDelay: 1000,
       reconnectionAttempts: 5,

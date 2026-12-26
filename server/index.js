@@ -49,11 +49,15 @@ const AssetModel = require('./models/Asset');
 const { generateTicketForSchedule } = require('./routes/maintenancePreventive.routes');
 const { validatePassword } = require('./utils/passwordValidator');
 const { auditRequestContext, getClientIP } = require('./utils/auditContext');
-const { validateLocation } = require('./utils/attendance');
+const { DEFAULT_SCHEDULE, validateLocation, validateShiftSchedule, scheduleForEmployee } = require('./utils/attendance');
 const { removeUserAuditDetails, removeAttendanceLocation } = require('./utils/auditPrivacy');
 const auditProfilePicture = require('./utils/auditProfilePicture');
 const { updateEmployeeAndAccount, resolveEmployeeForUser, normalizeWorkArrangement } = require('./utils/employeeAccount');
 const { startHeartbeat, getDowntimeSummary } = require('./utils/serverUptime');
+const { ensureUserOrganization, resolveEffectiveOrgRole, serializeOrg } = require('./middleware/tenantScope');
+const { sendPasswordResetLinkEmail } = require('./services/email/taskEmailService');
+const { startTaskReminderWorker } = require('./workers/taskReminderWorker');
+const { configureSocketServer } = require('./services/socketServer');
 
 // Static lists used to seed the DB when empty
 const DEFAULT_ROLES = [
@@ -357,6 +361,7 @@ async function start() {
       { id: 13, name: "Policy", componentName: "Policy" },
       { id: 14, name: "Incident Reporting", componentName: "IncidentReporting" },
       { id: 15, name: "Sales", componentName: "Sales" },
+      { id: 16, name: "Tasks", componentName: "Tasks" },
     ];
 
     // Seed modules if empty or update with new modules
@@ -408,37 +413,9 @@ async function start() {
     hasAdminPrivileges(user) ||
     ['editor'].includes(String(user?.role || '').trim().toLowerCase());
 
-  // ==================== HEALTH CHECK ROUTE ====================
+  // ==================== HEALTH CHECK ROUTES ====================
 
-  // Health check endpoint
-  app.get('/api/health', async (req, res) => {
-    try {
-      const dbStatus = mongoose.connection.readyState === 1;
-      const uptime = process.uptime();
-      const memoryUsage = process.memoryUsage();
-
-      const health = {
-        status: dbStatus ? 'healthy' : 'unhealthy',
-        timestamp: new Date().toISOString(),
-        uptime: Math.floor(uptime),
-        database: {
-          connected: dbStatus,
-          state: mongoose.connection.readyState // 0=disconnected, 1=connected, 2=connecting, 3=disconnecting
-        },
-        memory: {
-          heapUsed: Math.round(memoryUsage.heapUsed / 1024 / 1024), // MB
-          heapTotal: Math.round(memoryUsage.heapTotal / 1024 / 1024), // MB
-          rss: Math.round(memoryUsage.rss / 1024 / 1024) // MB
-        }
-      };
-
-      const statusCode = dbStatus ? 200 : 503;
-      res.status(statusCode).json({ success: true, data: health });
-    } catch (error) {
-      console.error('Health check error:', error);
-      res.status(503).json({ success: false, error: 'Health check failed' });
-    }
-  });
+  app.use('/api/health', require('./routes/health.routes'));
 
   // Organisation-wide display settings every user (and the sign-in page) needs.
   // Only non-sensitive fields are exposed.
@@ -469,9 +446,10 @@ async function start() {
   // ==================== AUTHENTICATION ROUTES ====================
 
   app.use('/api/auth', require('./routes/passwordPolicy.routes'));
+  app.use('/api/auth', require('./routes/workspaceAuth.routes'));
 
   // Signup
-  app.post('/api/auth/signup', async (req, res) => {
+  app.post('/api/auth/signup', authLimiter, async (req, res) => {
     try {
       // Sanitize inputs
       const firstName = (req.body.firstName || '').toString().trim();
@@ -794,6 +772,9 @@ async function start() {
         loginLocation,
       });
 
+      // Ensure user belongs to an organization (auto-binds legacy CRM accounts to default workspace)
+      const userOrg = await ensureUserOrganization(user).catch(() => null);
+
       // Generate token with role for enhanced security
       const token = generateToken(user._id, user.role);
 
@@ -805,6 +786,9 @@ async function start() {
         fullName: user.fullName,
         email: user.email,
         role: user.role,
+        organizationId: userOrg ? String(userOrg._id) : (user.organizationId ? String(user.organizationId) : null),
+        organizationRole: resolveEffectiveOrgRole(user),
+        organization: userOrg ? serializeOrg(userOrg) : null,
         status: user.status,
         profilePicture: user.profilePicture,
         department: user.department,
@@ -836,6 +820,7 @@ async function start() {
   // Verify token
   app.get('/api/auth/verify', authMiddleware, async (req, res) => {
     try {
+      const userOrg = await ensureUserOrganization(req.user).catch(() => null);
       const userData = {
         _id: req.user._id,
         firstName: req.user.firstName,
@@ -843,6 +828,9 @@ async function start() {
         fullName: req.user.fullName,
         email: req.user.email,
         role: req.user.role,
+        organizationId: userOrg ? String(userOrg._id) : (req.user.organizationId ? String(req.user.organizationId) : null),
+        organizationRole: resolveEffectiveOrgRole(req.user),
+        organization: userOrg ? serializeOrg(userOrg) : null,
         status: req.user.status,
         profilePicture: req.user.profilePicture,
         department: req.user.department,
@@ -956,59 +944,51 @@ async function start() {
     }
   });
 
-  // Forgot password
-  app.post('/api/auth/forgot-password', async (req, res) => {
+  // Forgot password (rate-limited, always returns generic response to prevent account enumeration)
+  app.post('/api/auth/forgot-password', authLimiter, async (req, res) => {
+    const genericMessage = 'If an account exists with this email, password reset instructions have been sent.';
     try {
-      const { email } = req.body;
+      const email = (req.body.email || '').toString().trim().toLowerCase();
 
-      if (!email) {
+      if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
         return res.status(400).json({
           success: false,
-          error: 'Email is required',
+          error: 'Please enter a valid email address',
         });
       }
 
-      const user = await UserModel.findOne({ email: email.toLowerCase() });
+      const user = await UserModel.findOne({ email });
       if (!user) {
-        // Don't reveal user existence
         return res.json({
           success: true,
-          message: 'If an account exists with this email, a temporary password has been dispatched.',
+          message: genericMessage,
         });
       }
 
-      // Generate cryptographically secure temporary password, e.g. "Tmp!kQ9zX4wB2e#7"
-      const randomPart = crypto.randomBytes(9).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10);
-      const tempPassword = `Tmp!${randomPart}#${crypto.randomInt(10, 99)}`;
-      user.password = tempPassword;
-      user.mustChangePassword = true;
-      user.tempPasswordExpires = new Date(Date.now() + 60 * 60 * 1000); // valid for 1 hour
-      user.failedLoginAttempts = 0; // clear any lockout so the legitimate user can get in
-      user.lockUntil = null;
-      user.resetPasswordToken = undefined;
-      user.resetPasswordExpires = undefined;
+      const rawResetToken = user.generateResetToken();
       await user.save();
 
-      // Audit the reset
       await AuditLogModel.create({
         actor: { userId: user._id.toString(), userName: user.fullName || user.email, userEmail: user.email, initials: (user.firstName?.[0] || '') + (user.lastName?.[0] || '') },
         action: 'Password Reset',
         actionColor: 'orange',
         ipAddress: getClientIP(req),
         userAgent: req.headers['user-agent'] || '',
-        description: 'Temporary password generated (expires in 1 hour)',
+        description: 'Password reset link generated (expires in 1 hour)',
         status: 'Success',
       });
 
-      // Send temporary password email
-      const emailResult = await sendTemporaryPasswordEmail(user, tempPassword);
-      if (!emailResult?.success) {
-        console.warn('Temporary password email log:', emailResult?.message || emailResult?.error);
-      }
+      const frontendBase = process.env.FRONTEND_URL || 'http://localhost:5173';
+      const resetLink = `${frontendBase}/reset-password?token=${rawResetToken}`;
+      await sendPasswordResetLinkEmail({
+        email: user.email,
+        name: user.fullName || user.firstName,
+        resetLink,
+      }).catch((err) => console.warn('Password reset email error:', err.message));
 
       res.json({
         success: true,
-        message: 'Temporary password emailed to user. Change password required upon login.',
+        message: genericMessage,
       });
     } catch (error) {
       console.error('Forgot password error:', error);
@@ -1123,90 +1103,14 @@ async function start() {
 
   // ==================== END AUTHENTICATION ROUTES ====================
 
-  // ==================== NOTIFICATION CENTER ROUTES ====================
-  app.get('/api/notifications', authMiddleware, async (req, res) => {
-    try {
-      const limitRaw = Number(req.query.limit || 50);
-      const limit = Math.max(1, Math.min(100, Number.isNaN(limitRaw) ? 50 : limitRaw));
-      const userId = req.user._id;
-      const now = new Date();
-
-      // Users who turned off in-app notifications see none
-      if (!(await inAppNotificationsEnabled(userId))) {
-        return res.json({ notifications: [] });
-      }
-
-      const docs = await NotificationModel.find({
-        $or: [{ targetUser: null }, { targetUser: userId }],
-        $and: [
-          { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
-          { dismissedBy: { $ne: userId } },
-        ],
-      })
-        .sort({ createdAt: -1 })
-        .limit(limit)
-        .lean();
-
-      const notifications = docs.map((n) => ({
-        _id: n._id,
-        title: n.title,
-        message: n.message,
-        type: n.type,
-        category: n.category,
-        source: n.source,
-        metadata: n.metadata || {},
-        createdAt: n.createdAt,
-        read: Array.isArray(n.readBy)
-          ? n.readBy.some((id) => id && id.toString() === userId.toString())
-          : false,
-      }));
-
-      res.json({ notifications });
-    } catch (err) {
-      console.error('Error fetching notifications:', err);
-      res.status(500).json({ message: 'Failed to fetch notifications' });
-    }
-  });
-
-  app.patch('/api/notifications/:id/read', authMiddleware, async (req, res) => {
-    try {
-      const userId = req.user._id;
-      const notification = await NotificationModel.findOneAndUpdate(
-        { _id: req.params.id },
-        { $addToSet: { readBy: userId }, $pull: { dismissedBy: userId } },
-        { new: true },
-      );
-
-      if (!notification) {
-        return res.status(404).json({ message: 'Notification not found' });
-      }
-
-      res.json({ message: 'Notification marked as read' });
-    } catch (err) {
-      console.error('Error marking notification as read:', err);
-      res.status(500).json({ message: 'Failed to mark notification as read' });
-    }
-  });
-
-  app.post('/api/notifications/clear-all', authMiddleware, async (req, res) => {
-    try {
-      const userId = req.user._id;
-      await NotificationModel.updateMany(
-        {
-          $or: [{ targetUser: null }, { targetUser: userId }],
-          dismissedBy: { $ne: userId },
-        },
-        {
-          $addToSet: { readBy: userId, dismissedBy: userId },
-        },
-      );
-
-      res.json({ message: 'Notifications cleared' });
-    } catch (err) {
-      console.error('Error clearing notifications:', err);
-      res.status(500).json({ message: 'Failed to clear notifications' });
-    }
-  });
+  // ==================== NOTIFICATION CENTER & TASKS WORKSPACE ROUTES ====================
+  app.use('/api/notifications', require('./routes/workspaceNotifications.routes'));
+  app.use('/api/organizations', require('./routes/organizations.routes'));
+  app.use('/api/invites', require('./routes/invites.routes'));
+  app.use('/api/projects', require('./routes/projects.routes'));
+  app.use('/api/tasks', require('./routes/tasks.routes'));
+  app.use('/api/files', require('./routes/files.routes'));
+  app.use('/api/workspace-users', require('./routes/workspaceUsers.routes'));
 
   app.get('/api/modules', async (req, res) => {
     const mods = await api.getModules();
@@ -2897,7 +2801,7 @@ async function start() {
       } = req.body;
 
       const mailOptions = {
-        from: process.env.EMAIL_USER,
+        from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
         to,
         subject: `Advance Request Approval Required - ${employeeId}`,
         html: `
@@ -3540,7 +3444,7 @@ async function start() {
   // Update user
   app.patch('/api/users/:id', authMiddleware, requireRole('Admin'), async (req, res) => {
     try {
-      const { fullName, email, role, status, permissions } = req.body;
+      const { fullName, email, role, organizationRole, status, permissions } = req.body;
 
       const updateData = {};
       if (fullName !== undefined) {
@@ -3551,6 +3455,15 @@ async function start() {
       }
       if (email !== undefined) updateData.email = email;
       if (role !== undefined) updateData.role = role;
+      if (organizationRole !== undefined) {
+        if (organizationRole === '' || organizationRole === null) {
+          updateData.organizationRole = null;
+        } else if (['admin', 'manager', 'member'].includes(organizationRole)) {
+          updateData.organizationRole = organizationRole;
+        } else {
+          return res.status(400).json({ message: 'Invalid workspace role' });
+        }
+      }
       if (status !== undefined) updateData.status = status;
       if (permissions !== undefined) updateData.permissions = permissions;
 
@@ -4130,7 +4043,8 @@ async function start() {
 
       // Real-time broadcast via WebSocket
       const io = app.get('io');
-      if (io) {
+      const logOrganization = io ? await ensureUserOrganization(req.user) : null;
+      if (io && logOrganization?.isDefault) {
         io.to('security-logs').emit('new-audit-log', log);
       }
 
@@ -5872,6 +5786,8 @@ async function start() {
 
       let employee = await EmployeeModel.findById(id).select('-__v').lean();
       let fallbackUser = null;
+      const settings = await SystemSettingsModel.findOne().select('attendanceSchedule').lean();
+      const organizationSchedule = settings?.attendanceSchedule || DEFAULT_SCHEDULE;
 
       if (!employee) {
         fallbackUser = await UserModel.findById(id).select('employeeRef email firstName lastName fullName role department jobTitle status profilePicture phoneNumber').lean();
@@ -5913,6 +5829,8 @@ async function start() {
           employeeId: null,
           managerId: null,
           documents: [],
+          shiftSchedule: null,
+          effectiveShiftSchedule: scheduleForEmployee(organizationSchedule, null),
           _synthetic: true,
         };
         return res.json({ success: true, data: synthetic });
@@ -5951,6 +5869,8 @@ async function start() {
         documents: employee.documents || [],
         location: employee.location || '',
         workArrangement: employee.workArrangement || '',
+        shiftSchedule: employee.shiftSchedule || null,
+        effectiveShiftSchedule: scheduleForEmployee(organizationSchedule, employee),
         employmentType: employee.employmentType || '',
       };
 
@@ -6048,7 +5968,7 @@ async function start() {
       const escapeHtml = value => String(value || '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
       const recipientName = firstName || fullName || 'there';
       const mailOptions = {
-        from: process.env.EMAIL_USER,
+        from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
         to: email,
         subject: 'Congratulations on your new role!',
         html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;color:#1f2937"><h2 style="color:#047857">Congratulations, ${escapeHtml(recipientName)}!</h2><p>Your job title has been updated to <strong>${escapeHtml(newTitle)}</strong>.</p><p>We appreciate your contribution and wish you continued success in your role.</p><p style="margin-top:24px"><a href="${escapeHtml(process.env.FRONTEND_URL || '')}/home" style="background:#047857;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px">Open employee portal</a></p></div>`,
@@ -6094,6 +6014,7 @@ async function start() {
         documents,
         location,
         workArrangement,
+        shiftSchedule,
       } = req.body;
       const ObjectId = require('mongoose').Types.ObjectId;
 
@@ -6133,6 +6054,10 @@ async function start() {
       }
 
       const isHR = ['Admin', 'HR'].includes(req.user.role);
+      if (isHR && Object.prototype.hasOwnProperty.call(req.body || {}, 'shiftSchedule')) {
+        const shiftScheduleError = validateShiftSchedule(shiftSchedule);
+        if (shiftScheduleError) return res.status(400).json({ success: false, message: shiftScheduleError });
+      }
       if (!isHR) {
         const allowed = new Set(['email', 'phone', 'dateOfBirth', 'address', 'emergencyContact', 'avatar', 'department', 'documents', 'updatedBy']);
         if (Object.keys(req.body).some(field => !allowed.has(field))) {
@@ -6164,7 +6089,7 @@ async function start() {
       }
 
       if (!oldEmployee && linkedUser) {
-        const requiresEmployee = ['cug', 'dateOfBirth', 'address', 'emergencyContact', 'documents', 'startDate', 'employmentType', 'managerId', 'managerName', 'location', 'workArrangement', 'salary', 'paySchedule', 'bonus', 'allowances', 'role', 'status'];
+        const requiresEmployee = ['cug', 'dateOfBirth', 'address', 'emergencyContact', 'documents', 'startDate', 'employmentType', 'managerId', 'managerName', 'location', 'workArrangement', 'shiftSchedule', 'salary', 'paySchedule', 'bonus', 'allowances', 'role', 'status'];
         const hasValue = value => Array.isArray(value) ? value.length > 0 : value && typeof value === 'object' ? Object.values(value).some(Boolean) : Boolean(value);
         if (requiresEmployee.some(field => hasValue(req.body[field]))) {
           return res.status(409).json({ success: false, message: 'An employee record is required to save these details. Contact HR.' });
@@ -6398,6 +6323,17 @@ async function start() {
         updateData.workArrangement = normalizedArrangement || undefined;
         changes.push({ field: 'workArrangement', oldValue: oldEmployee.workArrangement, newValue: normalizedArrangement || undefined });
       }
+      if (shiftSchedule !== undefined) {
+        const normalizedShiftSchedule = shiftSchedule
+          ? { startTime: shiftSchedule.startTime, endTime: shiftSchedule.endTime }
+          : null;
+        const previousShiftSchedule = oldEmployee.shiftSchedule || null;
+        if (normalizedShiftSchedule?.startTime !== previousShiftSchedule?.startTime ||
+            normalizedShiftSchedule?.endTime !== previousShiftSchedule?.endTime) {
+          updateData.shiftSchedule = normalizedShiftSchedule;
+          changes.push({ field: 'shiftSchedule', oldValue: previousShiftSchedule, newValue: normalizedShiftSchedule });
+        }
+      }
       if (documents !== undefined) {
         const normalizedDocuments = Array.isArray(documents)
           ? documents
@@ -6471,6 +6407,8 @@ async function start() {
       }
 
       // Format response
+      const settings = await SystemSettingsModel.findOne().select('attendanceSchedule').lean();
+      const organizationSchedule = settings?.attendanceSchedule || DEFAULT_SCHEDULE;
       const response = {
         id: employee._id.toString(),
         _id: employee._id,
@@ -6499,6 +6437,8 @@ async function start() {
         documents: employee.documents || [],
         location: employee.location || '',
         workArrangement: employee.workArrangement || '',
+        shiftSchedule: employee.shiftSchedule || null,
+        effectiveShiftSchedule: scheduleForEmployee(organizationSchedule, employee),
         employmentType: employee.employmentType || '',
       };
 
@@ -6859,7 +6799,7 @@ async function start() {
       if (!recipients.length && process.env.HR_RECRUITMENT_EMAIL) recipients.push(process.env.HR_RECRUITMENT_EMAIL);
       if (recipients.length && transporter) {
         transporter.sendMail({
-          from: process.env.EMAIL_USER,
+          from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
           to: recipients.join(','),
           subject: `New application received: ${job.title}`,
           html: `<p>A new application was received for <strong>${job.title}</strong>.</p><p><strong>Candidate:</strong> ${fullName}<br><strong>Email:</strong> ${email}<br><strong>Phone:</strong> ${phone || 'Not provided'}<br><strong>LinkedIn:</strong> ${normalizedLinkedinUrl || 'Not provided'}<br><strong>CV:</strong> ${savedCv ? 'Uploaded and available in HRM' : 'Not provided'}</p><p>Open HRM to review the application and CV, and update the candidate's progress.</p>`,
@@ -9032,24 +8972,7 @@ async function start() {
     }
   });
 
-  // Socket.IO connection handling
-  io.on('connection', (socket) => {
-    console.log('Client connected:', socket.id);
-
-    socket.on('disconnect', () => {
-      console.log('Client disconnected:', socket.id);
-    });
-
-    socket.on('subscribe-security-logs', () => {
-      socket.join('security-logs');
-      console.log('Client subscribed to security logs:', socket.id);
-    });
-
-    socket.on('unsubscribe-security-logs', () => {
-      socket.leave('security-logs');
-      console.log('Client unsubscribed from security logs:', socket.id);
-    });
-  });
+  configureSocketServer(io, allowedOrigins);
 
   // Make io available to routes
   app.set('io', io);
@@ -9414,7 +9337,7 @@ async function start() {
 
           if (process.env.NODE_ENV === 'production') {
             await transporter.sendMail({
-              from: process.env.EMAIL_USER,
+              from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
               to: recipients.join(', '),
               subject: title,
               html,
@@ -9470,6 +9393,7 @@ async function start() {
     runInventoryExpiryAlertJob().catch((err) => console.error('Error running initial inventory expiry alert job:', err));
     schedulePreventiveMaintenanceJob();
     runPreventiveMaintenanceJob().catch((err) => console.error('Error running initial preventive maintenance job:', err));
+    startTaskReminderWorker();
   }
 
   // Graceful shutdown

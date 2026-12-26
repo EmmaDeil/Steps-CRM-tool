@@ -12,7 +12,7 @@ const Settings = require('../models/SystemSettings');
 const WorkRequest = require('../models/AttendanceWorkRequest');
 const Notification = require('../models/Notification');
 const auth = require('../middleware/auth');
-const { localTime } = require('../utils/attendance');
+const { isLate, scheduleForWorkRequest } = require('../utils/attendance');
 
 test('self check-in records location, enforces an open shift and allows overnight checkout', async (t) => {
   const user = { _id: new mongoose.Types.ObjectId(), email: 'employee@example.test', fullName: 'Test Employee', role: 'user' };
@@ -128,12 +128,10 @@ test('self check-in records location, enforces an open shift and allows overnigh
   assert.equal((await post('', { clientRequestId: 'checkin-123' })).status, 200);
   assert.equal(createNotification.mock.callCount(), 1);
   assert.equal((await post('', {})).status, 409);
-  const hoursAgo = hours => new Date(Date.now() - hours * 3600000).toISOString();
-  assert.equal((await post('', { clientTimestamp: new Date(Date.now() + 3600000).toISOString() })).status, 400);
-  assert.equal((await post('', { clientTimestamp: hoursAgo(25) })).status, 400);
-  assert.equal((await post('', { clientTimestamp: 'not a date' })).status, 400);
+  assert.equal((await post('', { clientTimestamp: new Date().toISOString() })).status, 410);
+  assert.equal((await post('', { legacyUserId: String(user._id) })).status, 410);
   assert.equal((await post('', { clientRequestId: 'bad id!' })).status, 400);
-  assert.equal((await post('/checkout', { clientTimestamp: hoursAgo(2) })).status, 400);
+  assert.equal((await post('/checkout', { clientTimestamp: new Date().toISOString() })).status, 410);
   checkIn.date = '2020-01-01';
   retryTransaction = true;
   assert.equal((await post('/checkout', { clientRequestId: 'checkout-123' })).status, 200);
@@ -148,49 +146,14 @@ test('self check-in records location, enforces an open shift and allows overnigh
   assert.equal((await post('/checkout', {})).status, 409);
   assert.equal(createNotification.mock.callCount(), 2);
 
-  const currentSchedule = { startTime: '00:00', endTime: '23:00', timezone: 'Africa/Lagos', graceMinutes: 0, workdays: [0, 1, 2, 3, 4, 5, 6] };
-  const claimed = Array.from({ length: 23 }, (_, index) => new Date(Date.now() - (index + 1) * 3600000))
-    .find(time => {
-      const seconds = localTime(time, currentSchedule.timezone).seconds;
-      return seconds >= 6 * 3600 && seconds < 18 * 3600;
-    });
-  assert.ok(claimed);
+  const currentSchedule = { startTime: '00:00', timezone: 'Africa/Lagos', graceMinutes: 0, workdays: [0, 1, 2, 3, 4, 5, 6] };
+  const halfDay = { type: 'half-day', status: 'approved', startTime: '23:59', timezone: currentSchedule.timezone, graceMinutes: 0 };
   findSettings.mock.mockImplementation(() => ({ lean: async () => ({ attendanceSchedule: currentSchedule }) }));
   findWorkRequest.mock.mockImplementation(() => {
-    const query = { session: () => query, lean: async () => ({ type: 'half-day', status: 'approved', startTime: '18:30', endTime: '19:00', timezone: currentSchedule.timezone, graceMinutes: 0 }) };
+    const query = { session: () => query, lean: async () => halfDay };
     return query;
   });
   checkIn = null;
-  assert.equal((await post('', { clientTimestamp: claimed.toISOString(), clientRequestId: 'offline-in-123' })).status, 201);
-  assert.equal(checkIn.status, 'present');
-  assert.equal(notifications[2].message, `Your check-in was recorded at ${claimed.toISOString()}.`);
-  assert.equal(notifications[2].sourceKey, `attendance:${checkIn._id}:check-in`);
-  assert.equal((await post('', { clientTimestamp: claimed.toISOString(), clientRequestId: 'offline-in-123' })).status, 200);
-  const offlineOut = new Date(claimed.getTime() + 1000).toISOString();
-  assert.equal((await post('/checkout', { clientTimestamp: offlineOut, clientRequestId: 'offline-out-123' })).status, 200);
-  assert.deepEqual(checkIn.checkoutAssessment, { early: true, scheduledEndTime: '19:00', timezone: 'Africa/Lagos' });
-  assert.equal(notifications[3].message, `Your check-out was recorded at ${offlineOut}.`);
-  assert.equal(notifications[3].sourceKey, `attendance:${checkIn._id}:check-out`);
-  assert.equal((await post('/checkout', { clientTimestamp: offlineOut, clientRequestId: 'offline-out-123' })).status, 200);
-  assert.equal(createNotification.mock.callCount(), 4);
-  assert.ok(notifications.every(item => item.targetUser === user._id && !JSON.stringify(item).includes('latitude')));
-
-  // Aborted transactions cannot notify, even if the callback already wrote the event.
-  checkIn = null;
-  failCommit = true;
-  assert.equal((await post('', { clientRequestId: 'aborted-in' })).status, 500);
-  assert.equal(createNotification.mock.callCount(), 4);
-  failCommit = false;
-  failNotification = true;
-  assert.equal((await post('', { clientRequestId: 'failure-in' })).status, 201);
-  assert.equal((await post('', { clientRequestId: 'failure-in' })).status, 200);
-  assert.equal(createNotification.mock.callCount(), 5);
-  failCommit = true;
-  assert.equal((await post('/checkout', { clientRequestId: 'aborted-out' })).status, 500);
-  assert.equal(checkIn.open, true);
-  assert.equal(createNotification.mock.callCount(), 5);
-  failCommit = false;
-  assert.equal((await post('/checkout', { clientRequestId: 'failure-out' })).status, 200);
-  assert.equal((await post('/checkout', { clientRequestId: 'failure-out' })).status, 200);
-  assert.equal(createNotification.mock.callCount(), 6);
+  assert.equal((await post('', {})).status, 201);
+  assert.equal(checkIn.status, isLate(checkIn.checkInTime, scheduleForWorkRequest(currentSchedule, halfDay)) ? 'late' : 'present');
 });

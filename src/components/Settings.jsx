@@ -1,10 +1,9 @@
 import React, { useState } from "react";
 import Breadcrumb from "./Breadcrumb";
-import { useAuth } from "../context/useAuth";
 import toast from "react-hot-toast";
+import TasksWorkspaceSettingsSection from "./settings/TasksWorkspaceSettingsSection";
 
 const Settings = () => {
-  const { user, logout } = useAuth();
   const [activeTab, setActiveTab] = useState("preferences");
   const [saving, setSaving] = useState(false);
 
@@ -49,6 +48,7 @@ const Settings = () => {
                   { id: "preferences", label: "Preferences", icon: "fa-sliders" },
                   { id: "notifications", label: "Notifications", icon: "fa-bell" },
                   { id: "security", label: "Security", icon: "fa-shield-halved" },
+                  { id: "tasks-workspace", label: "Tasks Workspace", icon: "fa-list-check" },
                 ].map((tab) => (
                   <button
                     key={tab.id}
@@ -185,24 +185,30 @@ const Settings = () => {
                 </div>
               )}
 
+              {activeTab === "tasks-workspace" && (
+                <TasksWorkspaceSettingsSection />
+              )}
+
               {/* Action Buttons */}
-              <div className="mt-10 pt-6 border-t border-slate-200 flex justify-end">
-                <button
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="px-6 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium shadow-sm transition-colors disabled:opacity-50 flex items-center gap-2"
-                >
-                  {saving ? (
-                    <>
-                      <i className="fa-solid fa-spinner fa-spin"></i> Saving...
-                    </>
-                  ) : (
-                    <>
-                      <i className="fa-solid fa-check"></i> Save Changes
-                    </>
-                  )}
-                </button>
-              </div>
+              {activeTab !== "tasks-workspace" && (
+                <div className="mt-10 pt-6 border-t border-slate-200 flex justify-end">
+                  <button
+                    onClick={handleSave}
+                    disabled={saving}
+                    className="px-6 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium shadow-sm transition-colors disabled:opacity-50 flex items-center gap-2"
+                  >
+                    {saving ? (
+                      <>
+                        <i className="fa-solid fa-spinner fa-spin"></i> Saving...
+                      </>
+                    ) : (
+                      <>
+                        <i className="fa-solid fa-check"></i> Save Changes
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

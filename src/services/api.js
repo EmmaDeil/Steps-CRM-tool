@@ -86,9 +86,6 @@ api.interceptors.response.use(
     } else if (error.code === 'ECONNABORTED') {
       // The connectivity banner already explains outages
       if (isOnline()) toast.error('Request timeout. Please check your connection.', { id: 'request-timeout' });
-    } else if (!error.response) {
-      // Network error: surfaced by the connectivity banner instead of per-request toasts
-      console.error('Network error:', error.message);
     }
 
     // Attach server error body to the thrown error for downstream handlers
@@ -117,7 +114,7 @@ export const apiService = {
 
   // Module-specific endpoints
   attendance: {
-    getAll: () => api.get('/api/attendance'),
+    getAll: () => api.get('/api/attendance', { timeout: 12000, noRetry: true }),
     export: (params) => api.get('/api/attendance/export', { params, responseType: 'blob' }),
     create: (data) => api.post('/api/attendance', data),
     checkOut: (data) => api.post('/api/attendance/checkout', data),
