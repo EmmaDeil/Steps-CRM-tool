@@ -170,6 +170,13 @@ const HRM = ({ moduleName = "HRM" }) => {
   const [jobTitleOptions, setJobTitleOptions] = useState([]);
   const [jobTitlesLoading, setJobTitlesLoading] = useState(false);
   const [jobTitlesError, setJobTitlesError] = useState("");
+  const [showAddJobTitleModal, setShowAddJobTitleModal] = useState(false);
+  const [newJobTitle, setNewJobTitle] = useState("");
+  const [newJobTitleReportsTo, setNewJobTitleReportsTo] = useState("");
+  const [reportingTitles, setReportingTitles] = useState([]);
+  const [reportingTitlesLoading, setReportingTitlesLoading] = useState(false);
+  const [reportingTitlesError, setReportingTitlesError] = useState("");
+  const [jobTitleSaving, setJobTitleSaving] = useState(false);
   const [createdJobLink, setCreatedJobLink] = useState("");
   const [selectedRecruitment, setSelectedRecruitment] = useState(null);
   const [jobApplications, setJobApplications] = useState([]);
@@ -194,11 +201,13 @@ const HRM = ({ moduleName = "HRM" }) => {
       setJobTitleOptions(
         Array.isArray(response?.jobTitles) ? response.jobTitles : [],
       );
+      return true;
     } catch (error) {
       setJobTitleOptions([]);
       setJobTitlesError(
         error.serverData?.message || "Could not load job titles. Try again.",
       );
+      return false;
     } finally {
       setJobTitlesLoading(false);
     }
@@ -207,6 +216,51 @@ const HRM = ({ moduleName = "HRM" }) => {
   useEffect(() => {
     loadJobTitles();
   }, [loadJobTitles]);
+
+  const loadReportingTitles = async () => {
+    setReportingTitlesLoading(true);
+    setReportingTitlesError("");
+    try {
+      const response = await apiService.get("/api/admin/job-titles");
+      setReportingTitles(Array.isArray(response?.jobTitles) ? response.jobTitles : []);
+    } catch (error) {
+      setReportingTitlesError(error.serverData?.message || "Could not load reporting titles.");
+    } finally {
+      setReportingTitlesLoading(false);
+    }
+  };
+
+  const openAddJobTitle = () => {
+    setNewJobTitle("");
+    setNewJobTitleReportsTo("");
+    setShowAddJobTitleModal(true);
+    loadReportingTitles();
+  };
+
+  const handleAddJobTitle = async (event) => {
+    event.preventDefault();
+    const title = newJobTitle.trim();
+    if (!title) {
+      toast.error("Job title is required.");
+      return;
+    }
+    setJobTitleSaving(true);
+    try {
+      await apiService.post("/api/admin/job-titles", {
+        title,
+        reportsTo: newJobTitleReportsTo || null,
+      });
+      toast.success("Job title added.");
+      setShowAddJobTitleModal(false);
+      if (!(await loadJobTitles())) {
+        toast.error("Job title added, but the list could not be refreshed.");
+      }
+    } catch (error) {
+      toast.error(error.serverData?.message || "Unable to add job title.");
+    } finally {
+      setJobTitleSaving(false);
+    }
+  };
 
   const [reportingLine, setReportingLine] = useState({
     loading: false,
@@ -1497,6 +1551,16 @@ const HRM = ({ moduleName = "HRM" }) => {
                   <i className="fa-solid fa-plus text-[16px]"></i>
                   <span className="truncate">Create Job</span>
                 </button>
+                {user?.role === "Admin" && (
+                  <button
+                    type="button"
+                    onClick={openAddJobTitle}
+                    className="flex items-center justify-center gap-2 rounded-lg h-10 px-4 bg-white border border-slate-200 text-slate-700 text-sm font-bold shadow-sm hover:bg-slate-50 transition-colors"
+                  >
+                    <i className="fa-solid fa-plus text-[14px]" aria-hidden="true"></i>
+                    <span className="truncate">Add Job Title</span>
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setShowOrganogramPage(true);
@@ -2116,6 +2180,71 @@ const HRM = ({ moduleName = "HRM" }) => {
                 )}
               </div>
             </div>
+
+            {showAddJobTitleModal && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="add-job-title-heading"
+                  className="w-full max-w-md overflow-hidden rounded-xl bg-white shadow-2xl"
+                >
+                  <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+                    <h2 id="add-job-title-heading" className="text-lg font-bold text-slate-900">Add job title</h2>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddJobTitleModal(false)}
+                      disabled={jobTitleSaving}
+                      aria-label="Close add job title"
+                      className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      <i className="fa-solid fa-xmark" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <form onSubmit={handleAddJobTitle} className="space-y-4 p-6">
+                    <label className="block text-sm font-medium text-slate-700">
+                      Job title
+                      <input
+                        required
+                        maxLength={100}
+                        value={newJobTitle}
+                        onChange={(event) => setNewJobTitle(event.target.value)}
+                        placeholder="e.g. Operations Manager"
+                        className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                      />
+                    </label>
+                    <label className="block text-sm font-medium text-slate-700">
+                      Reports to <span className="font-normal text-slate-500">(optional)</span>
+                      <select
+                        value={newJobTitleReportsTo}
+                        onChange={(event) => setNewJobTitleReportsTo(event.target.value)}
+                        disabled={reportingTitlesLoading || !!reportingTitlesError}
+                        className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:bg-slate-50"
+                      >
+                        <option value="">{reportingTitlesLoading ? "Loading titles..." : "No parent title"}</option>
+                        {reportingTitles.map((jobTitle) => (
+                          <option key={jobTitle._id} value={jobTitle._id}>{jobTitle.title}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {reportingTitlesError && (
+                      <div className="text-sm text-red-600" role="alert">
+                        {reportingTitlesError}{" "}
+                        <button type="button" onClick={loadReportingTitles} className="font-medium underline">Retry</button>
+                      </div>
+                    )}
+                    <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
+                      <button type="button" onClick={() => setShowAddJobTitleModal(false)} disabled={jobTitleSaving} className="rounded-lg px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50">
+                        Cancel
+                      </button>
+                      <button type="submit" disabled={jobTitleSaving || reportingTitlesLoading || !!reportingTitlesError} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
+                        {jobTitleSaving ? "Adding..." : "Add title"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
 
             {/* Department Add/Edit Modal */}
             {showDeptModal && (
@@ -2809,7 +2938,7 @@ const HRM = ({ moduleName = "HRM" }) => {
                                 ? reportingLine.holderName
                                   ? `Set from the job title hierarchy. Current ${jobForm.reportsTo} in ${jobForm.department}: ${reportingLine.holderName}.`
                                   : `Set from the job title hierarchy. No active ${jobForm.reportsTo} is assigned in ${jobForm.department} yet.`
-                                : "No reporting line is defined for this title. Set one in Admin → User Management → Job Titles, or choose a position here."}
+                                : "No reporting line is defined for this title. Choose a position here."}
                             </span>
                           )}
                         </label>

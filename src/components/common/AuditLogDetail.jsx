@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import AuditAvatar from "./AuditAvatar";
 import { useDateFormatter } from "../../hooks/useDateFormatter";
 import { apiService } from "../../services/api";
@@ -44,7 +44,7 @@ function LocationDetails({ title, location }) {
     }
   };
   return (
-    <div className="border border-gray-200 rounded-xl p-6 bg-gray-50">
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h3 className="text-sm font-semibold text-gray-600 mb-3">{title} (self-reported)</h3>
       {location.status === "available" ? <>
         <p className="text-sm text-gray-800">Latitude: {location.latitude} · Longitude: {location.longitude} · Accuracy: ±{location.accuracy} m</p>
@@ -65,7 +65,44 @@ function LocationDetails({ title, location }) {
 const AuditLogDetail = ({ log, onClose }) => {
   const [expandedMetadata, setExpandedMetadata] = useState(true);
   const [copiedField, setCopiedField] = useState(null);
+  const drawerRef = useRef(null);
   const { formatDate, formatDateTime } = useDateFormatter();
+
+  useEffect(() => {
+    if (!log) return undefined;
+    const previousFocus = document.activeElement;
+    const drawer = drawerRef.current;
+    const closeButton = drawer?.querySelector("button");
+    closeButton?.focus();
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === "Tab") {
+        const buttons = drawer?.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+        if (!buttons?.length) return;
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (!drawer.contains(document.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      previousFocus?.focus();
+    };
+  }, [log, onClose]);
 
   if (!log) return null;
 
@@ -166,38 +203,48 @@ const AuditLogDetail = ({ log, onClose }) => {
   const isSuccess = log.status === "Success";
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-4xl w-full my-8 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-sm" onClick={onClose}>
+      <aside
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="audit-log-detail-title"
+        onClick={(event) => event.stopPropagation()}
+        className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
+      >
         {/* Header */}
-        <div className="bg-gradient-to-r from-blue-600 to-blue-700 p-6 rounded-t-2xl text-white flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-white bg-opacity-20 rounded-full flex items-center justify-center text-xl">
-              <i className={`fas ${actionIcon}`}></i>
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-5 sm:px-7">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+              <i className={`fas ${actionIcon}`} aria-hidden="true"></i>
             </div>
-            <div>
-              <h2 className="text-2xl font-bold">Audit Log Detail</h2>
-              <p className="text-blue-100 text-sm mt-1">{log.action}</p>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-600">Audit trail</p>
+              <h2 id="audit-log-detail-title" className="mt-1 text-xl font-bold text-slate-950">Audit Log Detail</h2>
+              <p className="mt-1 break-words text-sm text-slate-500">{log.action}</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-white hover:bg-white hover:bg-opacity-20 p-2 rounded-lg transition"
+            aria-label="Close audit log detail"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-100"
           >
-            <i className="fas fa-times text-xl"></i>
+            <i className="fas fa-times text-lg" aria-hidden="true"></i>
           </button>
         </div>
 
         {/* Content */}
-        <div className="p-8 space-y-6 max-h-[calc(90vh-200px)] overflow-y-auto">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50 p-5 sm:p-7">
           {/* Timestamp Section */}
-          <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl p-5 border border-blue-100">
+          <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-5">
             <div className="flex items-center gap-4">
               <div className="text-lg">
                 <i className="fas fa-calendar-alt text-blue-600"></i>
               </div>
               <div className="flex-1">
                 <p className="text-sm font-medium text-gray-600">Timestamp</p>
-                <p className="text-lg font-bold text-gray-900">
+                <p className="text-base font-semibold text-slate-900">
                   {timestamp.formatted}
                 </p>
                 <p className="text-xs text-gray-500 mt-1">
@@ -208,19 +255,19 @@ const AuditLogDetail = ({ log, onClose }) => {
           </div>
 
           {/* Actor Section */}
-          <div className="border border-gray-200 rounded-xl p-6 hover:shadow-md transition">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h3 className="text-sm font-semibold text-gray-600 mb-4 flex items-center gap-2">
               <i className="fas fa-user-circle text-purple-600"></i>
               Information
             </h3>
             <div className="flex items-start gap-4">
-              <AuditAvatar log={log} className="w-16 h-16 text-xl" />
-              <div className="flex-1 space-y-3">
+              <AuditAvatar log={log} className="w-12 h-12 text-base" />
+              <div className="min-w-0 flex-1 space-y-3">
                 <div>
                   <p className="text-xs font-medium text-gray-500 uppercase">
                     Name
                   </p>
-                  <p className="text-lg font-semibold text-gray-900">
+                  <p className="break-words text-base font-semibold text-gray-900">
                     {log.actor?.userName || "Unknown"}
                   </p>
                   <p className="text-xs text-gray-500">{log.actor?.identitySource === "authenticated" ? "Authenticated account" : "Identity unverified"}{log.eventSource === "client-submitted" ? " · Client-submitted event" : ""}</p>
@@ -252,9 +299,9 @@ const AuditLogDetail = ({ log, onClose }) => {
           </div>
 
           {/* Action & Status Section */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {/* Action */}
-            <div className="border border-gray-200 rounded-xl p-6 hover:shadow-md transition">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <h3 className="text-sm font-semibold text-gray-600 mb-3 flex items-center gap-2">
                 <i className="fas fa-bolt text-amber-600"></i>
                 Action
@@ -267,11 +314,11 @@ const AuditLogDetail = ({ log, onClose }) => {
                     className={`fas ${actionIcon} ${log.actionColor === "green" ? "text-green-600" : log.actionColor === "red" ? "text-red-600" : "text-blue-600"}`}
                   ></i>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs font-medium text-gray-500">
                     Action Type
                   </p>
-                  <p className="text-lg font-semibold text-gray-900">
+                  <p className="break-words text-base font-semibold text-gray-900">
                     {log.action}
                   </p>
                 </div>
@@ -279,7 +326,7 @@ const AuditLogDetail = ({ log, onClose }) => {
             </div>
 
             {/* Status */}
-            <div className="border border-gray-200 rounded-xl p-6 hover:shadow-md transition">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <h3 className="text-sm font-semibold text-gray-600 mb-3 flex items-center gap-2">
                 <i className={`fas ${getStatusIcon(log.status)}`}></i>
                 Status
@@ -302,7 +349,7 @@ const AuditLogDetail = ({ log, onClose }) => {
           </div>
 
           {/* System Information Section */}
-          <div className="border border-gray-200 rounded-xl p-6 hover:shadow-md transition">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h3 className="text-sm font-semibold text-gray-600 mb-4 flex items-center gap-2">
               <i className="fas fa-network-wired text-cyan-600"></i>
               System Information
@@ -310,13 +357,13 @@ const AuditLogDetail = ({ log, onClose }) => {
             <div className="space-y-4">
               {/* IP Address */}
               <div className="flex items-center justify-between pb-4 border-b border-gray-100">
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                   <i className="fas fa-globe text-cyan-600 text-lg"></i>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-600">
                       IP Address
                     </p>
-                    <p className="font-mono text-lg font-semibold text-gray-900">
+                    <p className="break-all font-mono text-sm font-semibold text-gray-900">
                       {log.ipAddress || "N/A"}
                     </p>
                     <p className="text-xs text-gray-500">{log.ipSource === "direct" ? "Direct connection peer; VPNs may mask the device." : "IP source not recorded or unavailable."}</p>
@@ -340,7 +387,7 @@ const AuditLogDetail = ({ log, onClose }) => {
                 <p className="text-sm font-medium text-gray-600 mb-3">
                   Device Information (user agent, self-reported)
                 </p>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 gap-3">
                   <div className="bg-gray-50 p-3 rounded-lg">
                     <p className="text-xs text-gray-500 font-medium">Browser</p>
                     <div className="flex items-center gap-2 mt-1">
@@ -385,12 +432,12 @@ const AuditLogDetail = ({ log, onClose }) => {
 
           {/* Description Section */}
           {log.description && (
-            <div className="border border-gray-200 rounded-xl p-6 bg-gray-50">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <h3 className="text-sm font-semibold text-gray-600 mb-3 flex items-center gap-2">
                 <i className="fas fa-info-circle text-indigo-600"></i>
                 Description
               </h3>
-              <p className="text-gray-800 leading-relaxed whitespace-pre-wrap">
+              <p className="break-words text-sm leading-relaxed text-gray-800 whitespace-pre-wrap">
                 {log.description}
               </p>
             </div>
@@ -401,10 +448,12 @@ const AuditLogDetail = ({ log, onClose }) => {
 
           {/* Metadata Section */}
           {log.metadata && Object.keys(log.metadata).length > 0 && (
-            <div className="border border-gray-200 rounded-xl overflow-hidden">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <button
+                type="button"
                 onClick={() => setExpandedMetadata(!expandedMetadata)}
-                className="w-full px-6 py-4 bg-gray-50 hover:bg-gray-100 flex items-center justify-between transition"
+                aria-expanded={expandedMetadata}
+                className="flex w-full items-center justify-between bg-white px-5 py-4 transition hover:bg-slate-50"
               >
                 <h3 className="text-sm font-semibold text-gray-600 flex items-center gap-2">
                   <i className="fas fa-list text-gray-600"></i>
@@ -416,7 +465,7 @@ const AuditLogDetail = ({ log, onClose }) => {
               </button>
 
               {expandedMetadata && (
-                <div className="p-6 bg-white border-t border-gray-200">
+                <div className="break-words border-t border-gray-200 bg-white p-5">
                   <AuditValue value={log.metadata} field="details" />
                 </div>
               )}
@@ -426,15 +475,16 @@ const AuditLogDetail = ({ log, onClose }) => {
         </div>
 
         {/* Footer */}
-        <div className="bg-gray-50 px-8 py-4 border-t border-gray-200 rounded-b-2xl flex justify-end gap-3">
+        <div className="flex shrink-0 justify-end border-t border-slate-200 bg-white px-5 py-4 sm:px-7">
           <button
+            type="button"
             onClick={onClose}
-            className="px-6 py-2 bg-gray-200 hover:bg-gray-300 text-gray-900 font-medium rounded-lg transition"
+            className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-100"
           >
             Close
           </button>
         </div>
-      </div>
+      </aside>
     </div>
   );
 };

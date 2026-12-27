@@ -9,7 +9,6 @@ import ApprovalSettings from "./ApprovalSettings";
 import SystemSettings from "./SystemSettings";
 import SkuItemManager from "./SkuItemManager";
 import StoreLocations from "./StoreLocations";
-import JobTitleManagement from "./JobTitleManagement";
 import AuditAvatar from "../common/AuditAvatar";
 import { useDateFormatter } from "../../hooks/useDateFormatter";
 
@@ -79,7 +78,9 @@ const Admin = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedView = searchParams.get("view");
-  const activeView = requestedView === "user-invitations" ? "users" : requestedView || "dashboard";
+  const activeView = ["user-invitations", "user-job-titles"].includes(requestedView)
+    ? "users"
+    : requestedView || "dashboard";
   const [systemStats, setSystemStats] = useState({
     activeUsers: 0,
     usersGrowth: 0,
@@ -123,6 +124,8 @@ const Admin = () => {
   const [selectedRoleTab, setSelectedRoleTab] = useState("Admin");
   const [selectedUser, setSelectedUser] = useState(null);
   const [availableModules, setAvailableModules] = useState([]);
+  const [availableJobTitles, setAvailableJobTitles] = useState([]);
+  const [jobTitlesLoading, setJobTitlesLoading] = useState(false);
   const errorToastShownRef = useRef({});
   const resetToastTimerRef = useRef(null);
 
@@ -227,6 +230,19 @@ const Admin = () => {
       console.error("Error fetching modules:", error);
     } finally {
       setModulesLoading(false);
+    }
+  }, []);
+
+  const fetchJobTitles = useCallback(async () => {
+    setJobTitlesLoading(true);
+    try {
+      const response = await apiService.get("/api/admin/job-titles");
+      setAvailableJobTitles(Array.isArray(response?.jobTitles) ? response.jobTitles : []);
+    } catch (error) {
+      console.error("Error fetching job titles:", error);
+      toast.error(error.serverData?.message || "Failed to load job titles.");
+    } finally {
+      setJobTitlesLoading(false);
     }
   }, []);
 
@@ -414,9 +430,10 @@ const Admin = () => {
   useEffect(() => {
     if (showEditUserModal) {
       fetchModules();
+      fetchJobTitles();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showEditUserModal]);
+  }, [showEditUserModal, fetchModules, fetchJobTitles]);
 
   const handleAddUser = async () => {
     if (!newUser.fullName || !newUser.email) {
@@ -523,6 +540,11 @@ const Admin = () => {
     }
   };
 
+  const closeEditUserDrawer = () => {
+    setShowEditUserModal(false);
+    setSelectedUser(null);
+  };
+
   const handleReviewerAssignment = async (user) => {
     const enabled = user.attendanceRegularizationReviewer !== true;
     setReviewerUpdatingByUser((previous) => ({ ...previous, [user._id]: true }));
@@ -547,7 +569,7 @@ const Admin = () => {
         fullName: selectedUser.fullName,
         email: selectedUser.email,
         role: selectedUser.role,
-        organizationRole: selectedUser.organizationRole || null,
+        jobTitle: selectedUser.jobTitle || null,
         status: selectedUser.status,
         permissions: {
           ...selectedUser.permissions, // Preserve overrides
@@ -837,29 +859,6 @@ const Admin = () => {
     );
   }
 
-  if (activeView === "user-job-titles") {
-    return (
-      <div className="min-h-screen bg-gray-50 flex flex-col">
-        <Breadcrumb
-          items={[
-            { label: "Home", href: "/home", icon: "fa-house" },
-            { label: "Admin Controls", onClick: () => setSearchParams({ view: "dashboard" }), icon: "fa-user-shield" },
-            { label: "User Management", onClick: () => setSearchParams({ view: "users" }), icon: "fa-users" },
-            { label: "Job Titles", icon: "fa-briefcase" },
-          ]}
-        />
-        <div className="w-full max-w-none min-w-0 px-3 py-5 sm:px-5 lg:px-8 flex-1">
-          <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200">
-            <button type="button" onClick={() => setSearchParams({ view: "users" })} className="border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-600 hover:text-blue-700">Users &amp; access</button>
-            <button type="button" aria-current="page" className="border-b-2 border-blue-700 px-4 py-3 text-sm font-semibold text-blue-700">Job titles</button>
-          </div>
-          <JobTitleManagement />
-        </div>
-        <Footer variant="admin" />
-      </div>
-    );
-  }
-
   if (activeView === "logs") {
     const actionTypes = [
       "Login",
@@ -1126,34 +1125,8 @@ const Admin = () => {
           ]}
         />
         <div className="w-full min-w-0 px-3 py-5 sm:px-5 lg:px-8">
-          <div className="mb-6 flex flex-wrap gap-2 border-b border-slate-200">
-            <button type="button" aria-current="page" className="border-b-2 border-blue-700 px-4 py-3 text-sm font-semibold text-blue-700">Users &amp; access</button>
-            <button type="button" onClick={() => setSearchParams({ view: "user-job-titles" })} className="border-b-2 border-transparent px-4 py-3 text-sm font-semibold text-slate-600 hover:text-blue-700">Job titles</button>
-          </div>
-          {/* Header */}
-          <div className="mb-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h1 className="text-3xl font-bold text-[#111418] mb-1">
-                  User Role &amp; Access Management
-                </h1>
-                <p className="text-gray-600">
-                  Manage system users, assign roles, and configure granular
-                  permissions.
-                </p>
-                <p className="mt-1 text-sm text-gray-600">Attendance reviewer access only permits final review of manager-approved attendance corrections; it does not grant other HR permissions. Admins retain review access through their role.</p>
-              </div>
-              <button
-                onClick={() => setShowConfigureRolesModal(true)}
-                className="px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium transition-colors"
-              >
-                Configure Roles
-              </button>
-            </div>
-          </div>
-
           {/* Search and Filter */}
-          <div className="mb-6 flex items-center gap-4">
+          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="flex-1 relative">
               <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
               <input
@@ -1161,12 +1134,12 @@ const Admin = () => {
                 placeholder="Search users by name or email..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-sm shadow-sm transition focus:border-indigo-400 focus:outline-none focus:ring-4 focus:ring-indigo-100"
               />
             </div>
             <button
               onClick={() => setShowFilterModal(true)}
-              className="px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 flex items-center gap-2 relative"
+              className="relative inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50"
             >
               <i className="fa-solid fa-filter"></i>
               Filter
@@ -1175,8 +1148,16 @@ const Admin = () => {
               )}
             </button>
             <button
+              type="button"
+              onClick={() => setShowConfigureRolesModal(true)}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50"
+            >
+              <i className="fa-solid fa-shield-halved text-indigo-600" aria-hidden="true"></i>
+              Role settings
+            </button>
+            <button
               onClick={() => setShowAddUserModal(true)}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium flex items-center gap-2 transition-colors"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200"
             >
               <i className="fa-solid fa-plus"></i>
               Add User
@@ -1184,9 +1165,10 @@ const Admin = () => {
           </div>
 
           {/* Users Table */}
-          <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-            <table className="w-full">
-              <thead className="bg-gray-50 border-b border-gray-200">
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px]">
+              <thead className="border-b border-slate-200 bg-slate-50">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                     User
@@ -1228,19 +1210,24 @@ const Admin = () => {
                   filteredUsers.map((user) => (
                     <tr key={user._id} className="hover:bg-gray-50">
                       <td className="px-6 py-4">
-                        <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => handleEditUser(user._id)}
+                          aria-label={`Open ${user.fullName || user.email}`}
+                          className="group flex items-center gap-3 rounded-xl text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-100"
+                        >
                           <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center text-blue-600 font-semibold">
                             {getInitials(user.fullName)}
                           </div>
                           <div>
-                            <p className="font-medium text-gray-900">
+                            <p className="font-medium text-gray-900 group-hover:text-indigo-700">
                               {user.fullName}
                             </p>
                             <p className="text-sm text-gray-500">
                               {user.email}
                             </p>
                           </div>
-                        </div>
+                        </button>
                       </td>
                       <td className="px-6 py-4">
                         <span
@@ -1328,7 +1315,8 @@ const Admin = () => {
                 )}
               </tbody>
             </table>
-            <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 text-sm text-gray-600">
+            </div>
+            <div className="border-t border-slate-200 bg-slate-50 px-5 py-4 text-sm text-slate-600">
               Showing {filteredUsers.length} of {users.length} results
             </div>
           </div>
@@ -1474,19 +1462,37 @@ const Admin = () => {
 
         {/* Edit User Modal */}
         {showEditUserModal && selectedUser && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-            <div className="bg-white rounded-lg w-full max-w-2xl max-h-[95vh] overflow-y-auto">
-              <div className="flex items-center justify-between p-6 border-b border-gray-200 sticky top-0 bg-white z-10">
-                <h2 className="text-xl font-bold text-gray-900">Edit User</h2>
+          <div
+            className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-sm"
+            onClick={closeEditUserDrawer}
+          >
+            <aside
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="edit-user-drawer-title"
+              onClick={(event) => event.stopPropagation()}
+              className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
+            >
+              <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-5 sm:px-7">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-600">User profile</p>
+                  <h2 id="edit-user-drawer-title" className="mt-1 truncate text-xl font-bold text-slate-950">
+                    {selectedUser.fullName || "Edit user"}
+                  </h2>
+                  <p className="mt-1 truncate text-sm text-slate-500">{selectedUser.email}</p>
+                </div>
                 <button
-                  onClick={() => setShowEditUserModal(false)}
-                  className="text-gray-400 hover:text-gray-600"
+                  type="button"
+                  onClick={closeEditUserDrawer}
+                  aria-label="Close user profile"
+                  className="ml-4 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                 >
-                  <i className="fa-solid fa-xmark text-xl"></i>
+                  <i className="fa-solid fa-xmark text-lg" aria-hidden="true"></i>
                 </button>
-              </div>
+              </header>
 
-              <div className="p-6 space-y-6">
+              <main className="flex-1 overflow-y-auto p-5 sm:p-7">
+                <div className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -1569,27 +1575,31 @@ const Admin = () => {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Tasks Workspace Role
+                  <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="edit-user-job-title">
+                    Job title
                   </label>
                   <select
-                    value={selectedUser.organizationRole || ""}
-                    onChange={(e) =>
+                    id="edit-user-job-title"
+                    value={selectedUser.jobTitle || ""}
+                    disabled={jobTitlesLoading}
+                    onChange={(event) =>
                       setSelectedUser({
                         ...selectedUser,
-                        organizationRole: e.target.value,
+                        jobTitle: event.target.value,
                       })
                     }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm shadow-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:cursor-wait disabled:bg-slate-50"
                   >
-                    <option value="">Follow CRM role (default)</option>
-                    <option value="member">Member</option>
-                    <option value="manager">Manager</option>
-                    <option value="admin">Admin</option>
+                    <option value="">
+                      {jobTitlesLoading ? "Loading job titles..." : "No job title"}
+                    </option>
+                    {selectedUser.jobTitle && !availableJobTitles.some((jobTitle) => jobTitle.title === selectedUser.jobTitle) && (
+                      <option value={selectedUser.jobTitle}>{selectedUser.jobTitle}</option>
+                    )}
+                    {availableJobTitles.map((jobTitle) => (
+                      <option key={jobTitle._id} value={jobTitle.title}>{jobTitle.title}</option>
+                    ))}
                   </select>
-                  <p className="text-xs text-gray-500 mt-1">
-                    Controls permissions inside the Tasks module without changing CRM-wide access.
-                  </p>
                 </div>
 
                 <div>
@@ -1741,19 +1751,22 @@ const Admin = () => {
                     Override role defaults explicitly for this user
                   </p>
                 </div>
-              </div>
+                </div>
+              </main>
 
-              <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-200 sticky bottom-0 bg-white">
+              <footer className="flex items-center justify-end gap-3 border-t border-slate-200 bg-white p-5 sm:px-7">
                 <button
-                  onClick={() => setShowEditUserModal(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg font-medium transition-colors"
+                  type="button"
+                  onClick={closeEditUserDrawer}
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={handleUpdateUser}
                   disabled={isSavingUser}
-                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 disabled:cursor-not-allowed text-white rounded-lg font-medium transition-colors"
+                  className="flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200 disabled:cursor-not-allowed disabled:bg-indigo-400"
                 >
                   {isSavingUser ? (
                     <>
@@ -1764,8 +1777,8 @@ const Admin = () => {
                     "Save Changes"
                   )}
                 </button>
-              </div>
-            </div>
+              </footer>
+            </aside>
           </div>
         )}
 
@@ -1895,52 +1908,72 @@ const Admin = () => {
           </div>
         )}
 
-        {/* Configure Roles Modal */}
+        {/* Configure Roles Drawer */}
         {showConfigureRolesModal && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-            <div className="bg-white rounded-lg w-full max-w-lg mx-4 max-h-[90vh] overflow-hidden flex flex-col">
-              <div className="flex items-center justify-between p-6 border-b border-gray-200">
+          <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-sm">
+            <aside
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="configure-roles-title"
+              className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white p-5 sm:p-6">
                 <div>
-                  <h2 className="text-xl font-bold text-gray-900">
-                    Configure Roles
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-600">
+                    Access control
+                  </p>
+                  <h2 id="configure-roles-title" className="mt-1 text-xl font-bold text-slate-950">
+                    Configure role permissions
                   </h2>
-                  <p className="text-sm text-gray-600 mt-1">
-                    Set granular permissions for each role type.
+                  <p className="mt-1 text-sm text-slate-500">
+                    Choose a role, then review and update its access.
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowConfigureRolesModal(false)}
-                  className="text-gray-400 hover:text-gray-600"
+                  aria-label="Close role permissions"
+                  className="ml-4 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                 >
-                  <i className="fa-solid fa-xmark text-xl"></i>
+                  <i className="fa-solid fa-xmark text-lg" aria-hidden="true"></i>
                 </button>
               </div>
 
-              {/* Role Tabs */}
-              <div className="flex border-b border-gray-200">
+              <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50">
+              <div className="grid gap-3 border-b border-slate-200 p-5 sm:grid-cols-3">
                 {["Admin", "Editor", "Viewer"].map((role) => (
                   <button
                     key={role}
+                    type="button"
+                    aria-pressed={selectedRoleTab === role}
                     onClick={() => setSelectedRoleTab(role)}
-                    className={`flex-1 px-4 py-3 text-sm font-medium transition-colors ${
+                    className={`flex min-h-20 items-center gap-3 rounded-2xl border p-4 text-left transition ${
                       selectedRoleTab === role
-                        ? "text-blue-600 border-b-2 border-blue-600"
-                        : "text-gray-600 hover:text-gray-900"
+                        ? "border-indigo-200 bg-white shadow-sm ring-2 ring-indigo-100"
+                        : "border-slate-200 bg-white hover:border-indigo-200 hover:shadow-sm"
                     }`}
                   >
-                    {role}
+                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
+                      selectedRoleTab === role ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"
+                    }`}>
+                      {role.slice(0, 1)}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-slate-900">{role}</span>
+                      <span className="mt-1 block text-xs text-slate-500">Permissions for this role</span>
+                    </span>
                   </button>
                 ))}
               </div>
 
               {/* Permissions */}
-              <div className="flex-1 overflow-y-auto p-6">
-                <div className="space-y-6">
+              <div className="p-5 sm:p-6">
+                <div className="grid gap-4">
                   {/* User Management */}
-                  <div>
+                  <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                     <div className="flex items-center gap-2 mb-3">
-                      <i className="fa-solid fa-users text-blue-600"></i>
-                      <h3 className="font-semibold text-gray-900 uppercase text-xs tracking-wider">
+                      <i className="fa-solid fa-users text-indigo-600"></i>
+                      <h3 className="font-semibold text-slate-900 uppercase text-xs tracking-wider">
                         User Management
                       </h3>
                     </div>
@@ -2050,13 +2083,13 @@ const Admin = () => {
                         </button>
                       </div>
                     </div>
-                  </div>
+                  </section>
 
                   {/* Billing & Finance */}
-                  <div>
+                  <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                     <div className="flex items-center gap-2 mb-3">
-                      <i className="fa-solid fa-credit-card text-blue-600"></i>
-                      <h3 className="font-semibold text-gray-900 uppercase text-xs tracking-wider">
+                      <i className="fa-solid fa-credit-card text-indigo-600"></i>
+                      <h3 className="font-semibold text-slate-900 uppercase text-xs tracking-wider">
                         Billing & Finance
                       </h3>
                     </div>
@@ -2131,13 +2164,13 @@ const Admin = () => {
                         </button>
                       </div>
                     </div>
-                  </div>
+                  </section>
 
                   {/* System Settings */}
-                  <div>
+                  <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2">
                     <div className="flex items-center gap-2 mb-3">
-                      <i className="fa-solid fa-gear text-blue-600"></i>
-                      <h3 className="font-semibold text-gray-900 uppercase text-xs tracking-wider">
+                      <i className="fa-solid fa-gear text-indigo-600"></i>
+                      <h3 className="font-semibold text-slate-900 uppercase text-xs tracking-wider">
                         System Settings
                       </h3>
                     </div>
@@ -2177,25 +2210,28 @@ const Admin = () => {
                         </button>
                       </div>
                     </div>
-                  </div>
+                  </section>
                 </div>
               </div>
+              </div>
 
-              <div className="flex items-center justify-end gap-3 p-6 border-t border-gray-200">
+              <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-200 bg-white p-5 sm:p-6">
                 <button
+                  type="button"
                   onClick={() => setShowConfigureRolesModal(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg font-medium transition-colors"
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={handleSaveRolePermissions}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors"
+                  className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-200"
                 >
-                  Save Changes
+                  Save permissions
                 </button>
               </div>
-            </div>
+            </aside>
           </div>
         )}
       </div>

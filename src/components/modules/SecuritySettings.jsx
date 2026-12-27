@@ -3173,7 +3173,39 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
   const [verificationCode, setVerificationCode] = useState("");
   const [backupCodes, setBackupCodes] = useState([]);
   const [error, setError] = useState("");
+  const [warning, setWarning] = useState("");
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState("");
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [confirmationUncertain, setConfirmationUncertain] = useState(false);
+  const [codesSaved, setCodesSaved] = useState(false);
   const codeInputRef = useRef(null);
+
+  const loadStatus = useCallback(async () => {
+    setStatusLoading(true);
+    setStatusError("");
+    try {
+      const response = await apiService.get("/api/auth/mfa-status");
+      if (typeof response?.data?.mfaEnabled !== "boolean") {
+        throw new Error("The server returned an invalid 2FA status.");
+      }
+      setMfaEnabled(response.data.mfaEnabled);
+      setConfirmationUncertain(false);
+      setError("");
+    } catch (err) {
+      setStatusError(err.serverData?.error || err.message || "Unable to load 2FA status.");
+    } finally {
+      setStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStatus();
+  }, [loadStatus]);
+
+  useEffect(() => {
+    if (step === 2) codeInputRef.current?.focus();
+  }, [step]);
 
   if (!isOpen) return null;
 
@@ -3182,20 +3214,23 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
     setError("");
     try {
       const response = await apiService.post("/api/auth/mfa-setup");
-      const payload = response?.data ?? response;
-      const mfaData = payload?.data || payload;
+      const mfaData = response?.data;
+      if (!mfaData?.qrCode || !mfaData?.secret) {
+        throw new Error("The server returned incomplete setup details. Try again.");
+      }
       setQrCode(mfaData.qrCode);
       setSecret(mfaData.secret);
       setStep(2);
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to initialize MFA setup");
+      setError(err.serverData?.error || err.serverData?.message || err.message || "Failed to initialize 2FA setup.");
+      if (err.response?.status === 409) setConfirmationUncertain(true);
     } finally {
       setLoading(false);
     }
   };
 
   const handleVerify = async () => {
-    if (verificationCode.length !== 6) {
+    if (!/^\d{6}$/.test(verificationCode)) {
       setError("Please enter a 6-digit code");
       return;
     }
@@ -3205,70 +3240,137 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
       const response = await apiService.post("/api/auth/mfa-confirm", {
         code: verificationCode,
       });
-      const payload = response?.data ?? response;
-      const mfaData = payload?.data || payload;
-      setBackupCodes(mfaData.backupCodes || []);
+      const codes = response?.data?.backupCodes;
+      setBackupCodes(Array.isArray(codes) ? codes : []);
+      setWarning([
+        response?.auditWarning,
+        !Array.isArray(codes) || codes.length === 0
+          ? "2FA was enabled, but recovery codes were not received. Contact your administrator before signing out."
+          : "",
+      ].filter(Boolean).join(" "));
+      setMfaEnabled(true);
+      setSecret("");
+      setQrCode("");
       setStep(3);
     } catch (err) {
-      setError(err.response?.data?.message || "Invalid verification code");
-      setVerificationCode("");
+      if (!err.response || err.response.status >= 500) {
+        setConfirmationUncertain(true);
+        setError("We could not confirm whether 2FA was enabled. Check your status before trying again.");
+      } else {
+        setError(err.serverData?.error || err.serverData?.message || "Unable to verify the code.");
+        if (err.response.status === 409) {
+          setConfirmationUncertain(true);
+          setStep(1);
+          setSecret("");
+          setQrCode("");
+        }
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleComplete = () => {
-    onComplete?.();
-    onClose();
+  const handleClose = () => {
+    if (loading) return;
+    if (step === 3 && backupCodes.length > 0 && !codesSaved &&
+      !window.confirm("Your recovery codes will not be shown again. Close without confirming that you saved them?")) return;
+    if (step === 3) onComplete?.();
+    else onClose();
+  };
+
+  const copyText = async (value, label) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success(`${label} copied.`);
+    } catch {
+      toast.error(`Could not copy ${label.toLowerCase()}. Please copy it manually.`);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-      <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col">
-        <div className="p-6 bg-gradient-to-r from-blue-600 to-indigo-600 text-white">
-          <div className="flex justify-between items-center mb-4">
-            <h2 className="text-2xl font-bold">2FA Setup Wizard</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+      <div role="dialog" aria-modal="true" aria-labelledby="two-fa-title" className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="shrink-0 border-b border-slate-200 bg-white px-5 py-5 sm:px-7">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                <i className="fa-solid fa-shield-halved" aria-hidden="true"></i>
+              </span>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-600">Account security</p>
+                <h2 id="two-fa-title" className="mt-1 text-xl font-bold text-slate-950">Two-factor authentication</h2>
+                <p className="mt-1 text-sm text-slate-500">Protect your account with an authenticator app.</p>
+              </div>
+            </div>
             <button
-              onClick={onClose}
-              className="text-white hover:text-gray-200 transition-colors"
+              type="button"
+              onClick={handleClose}
+              disabled={loading}
+              aria-label="Close 2FA setup"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
             >
-              <i className="fa-solid fa-times text-2xl"></i>
+              <i className="fa-solid fa-xmark text-lg" aria-hidden="true"></i>
             </button>
           </div>
 
           {/* Progress Steps */}
-          <div className="flex items-center justify-between">
-            {[1, 2, 3].map((s) => (
-              <div key={s} className="flex items-center flex-1">
+          {(!mfaEnabled || step === 3) && (
+          <ol className="mt-6 flex items-start" aria-label="Setup progress">
+            {["Prepare", "Verify", "Recovery"].map((label, index) => {
+              const s = index + 1;
+              return (
+              <li key={s} className="flex flex-1 items-center last:flex-none" aria-current={step === s ? "step" : undefined}>
                 <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${
-                    step >= s
-                      ? "bg-white text-blue-600"
-                      : "bg-blue-500 text-white"
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                    step >= s ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-500"
                   }`}
                 >
-                  {step > s ? <i className="fa-solid fa-check text-sm"></i> : s}
+                  {step > s ? <i className="fa-solid fa-check text-xs" aria-hidden="true"></i> : s}
                 </div>
+                <span className="ml-2 hidden text-xs font-semibold text-slate-600 sm:inline">{label}</span>
                 {s < 3 && (
                   <div
-                    className={`flex-1 h-1 mx-2 ${
-                      step > s ? "bg-white" : "bg-blue-500"
+                    className={`mx-3 h-0.5 flex-1 ${
+                      step > s ? "bg-indigo-500" : "bg-slate-200"
                     }`}
                   ></div>
                 )}
-              </div>
-            ))}
-          </div>
+              </li>
+            );})}
+          </ol>
+          )}
         </div>
 
-        <div className="p-6 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-5 sm:p-7">
           {error && (
-            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
+            <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
               <i className="fa-solid fa-exclamation-circle mr-2"></i>
               {error}
             </div>
           )}
 
+          {statusLoading ? (
+            <p className="py-8 text-center text-sm text-slate-500">Checking your 2FA status...</p>
+          ) : statusError ? (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              {statusError}{" "}
+              <button type="button" onClick={loadStatus} className="font-semibold underline">Try again</button>
+            </div>
+          ) : mfaEnabled && step !== 3 ? (
+            <div className="rounded-2xl border border-emerald-200 bg-white p-6">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                  <i className="fa-solid fa-circle-check" aria-hidden="true"></i>
+                </span>
+                <div>
+                  <h3 className="font-semibold text-slate-900">Two-factor authentication is active</h3>
+                  <p className="mt-1 text-sm text-slate-600">Your authenticator is already set up. Manage it in your profile security settings.</p>
+                </div>
+              </div>
+              {step === 2 && <p className="mt-4 text-sm text-amber-700">If setup just completed, recovery codes could not be retrieved. Contact your administrator before signing out.</p>}
+            </div>
+          ) : (
+          <>
           {/* Step 1: Introduction */}
           {step === 1 && (
             <div>
@@ -3348,12 +3450,11 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
                     {secret}
                   </code>
                   <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(secret);
-                      toast.success("Key copied to clipboard");
-                    }}
+                    type="button"
+                    onClick={() => copyText(secret, "Setup key")}
                     className="text-blue-600 hover:text-blue-800"
                     title="Copy key"
+                    aria-label="Copy setup key"
                   >
                     <i className="fa-solid fa-copy"></i>
                   </button>
@@ -3361,12 +3462,15 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
               </div>
 
               <div className="mt-6">
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                <label htmlFor="two-fa-code" className="block text-sm font-semibold text-gray-700 mb-2">
                   Enter Verification Code
                 </label>
                 <input
                   ref={codeInputRef}
+                  id="two-fa-code"
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   value={verificationCode}
                   onChange={(e) => {
                     const val = e.target.value.replace(/\D/g, "").slice(0, 6);
@@ -3374,6 +3478,9 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
                   }}
                   placeholder="000000"
                   maxLength="6"
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && verificationCode.length === 6 && !loading && !confirmationUncertain) handleVerify();
+                  }}
                   className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-center text-2xl font-mono tracking-widest"
                 />
                 <p className="text-sm text-gray-500 mt-2 text-center">
@@ -3386,14 +3493,19 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
           {/* Step 3: Backup Codes */}
           {step === 3 && (
             <div>
+              {warning && (
+                <div role="alert" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{warning}</div>
+              )}
               <h3 className="text-lg font-bold text-gray-900 mb-2">
-                Save Your Backup Codes
+                {backupCodes.length ? "Save Your Recovery Codes" : "Recovery Codes Unavailable"}
               </h3>
               <p className="text-gray-600 mb-4">
-                Store these codes in a safe place. Each code can be used once if
-                you lose access to your authenticator app.
+                {backupCodes.length
+                  ? "Store these codes in a safe place. Each code can be used once if you lose access to your authenticator app."
+                  : "Your account is protected, but no recovery codes were received."}
               </p>
 
+              {backupCodes.length > 0 && <>
               <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-4">
                 <div className="grid grid-cols-2 gap-2">
                   {backupCodes.map((code, i) => (
@@ -3408,14 +3520,17 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
               </div>
 
               <button
-                onClick={() => {
-                  navigator.clipboard.writeText(backupCodes.join("\n"));
-                  toast.success("Backup codes copied to clipboard");
-                }}
+                type="button"
+                onClick={() => copyText(backupCodes.join("\n"), "Recovery codes")}
                 className="w-full px-4 py-2 text-blue-600 hover:bg-blue-50 rounded-lg font-medium transition-colors text-sm border border-blue-200"
               >
                 <i className="fa-solid fa-copy mr-2"></i>Copy All Codes
               </button>
+              <label className="mt-4 flex items-start gap-3 text-sm text-slate-700">
+                <input type="checkbox" checked={codesSaved} onChange={(event) => setCodesSaved(event.target.checked)} className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                <span>I have saved my recovery codes in a safe place.</span>
+              </label>
+              </>}
 
               <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-4">
                 <div className="flex gap-3">
@@ -3434,26 +3549,30 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
               </div>
             </div>
           )}
+          </>
+          )}
         </div>
 
-        <div className="p-6 bg-gray-50 border-t border-gray-200 flex justify-between">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-4 sm:px-7">
           <button
-            onClick={() => {
-              if (step === 3) {
-                handleComplete();
-              } else {
-                onClose();
-              }
-            }}
-            className="px-6 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium"
+            type="button"
+            onClick={handleClose}
+            disabled={loading}
+            className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
           >
-            {step === 3 ? "Done" : "Cancel"}
+            {mfaEnabled && step !== 3 ? "Close" : "Cancel"}
           </button>
-          {step === 1 && (
+          {confirmationUncertain && !statusLoading && !statusError && (
+            <button type="button" onClick={loadStatus} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700">
+              Check 2FA status
+            </button>
+          )}
+          {step === 1 && !mfaEnabled && !statusLoading && !statusError && !confirmationUncertain && (
             <button
+              type="button"
               onClick={handleSetup}
               disabled={loading}
-              className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? (
                 <>
@@ -3465,11 +3584,12 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
               )}
             </button>
           )}
-          {step === 2 && (
+          {step === 2 && !mfaEnabled && !statusLoading && !statusError && !confirmationUncertain && (
             <button
+              type="button"
               onClick={handleVerify}
               disabled={loading || verificationCode.length !== 6}
-              className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? (
                 <>
@@ -3483,8 +3603,10 @@ const TwoFAWizardModal = ({ isOpen, onClose, onComplete }) => {
           )}
           {step === 3 && (
             <button
-              onClick={handleComplete}
-              className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 font-medium"
+              type="button"
+              onClick={handleClose}
+              disabled={backupCodes.length > 0 && !codesSaved}
+              className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <i className="fa-solid fa-check mr-2"></i>Complete Setup
             </button>
