@@ -11,7 +11,7 @@ const {
 } = require('../middleware/tenantScope');
 const { uploadSingleFile, validateUploadedFile } = require('../middleware/fileUpload');
 const { mongoIdParam, validateRequest } = require('../middleware/tasksValidation');
-const { getStorageAdapter } = require('../services/storage');
+const { getStorageAdapter, getStorageAdapterForFile } = require('../services/storage');
 const { AppError, asyncHandler, errorHandler } = require('../middleware/errorHandler');
 
 const router = express.Router();
@@ -54,6 +54,13 @@ router.post(
     const uniqueId = crypto.randomBytes(12).toString('hex');
     const storageKey = `${req.organizationIdStr}/${fileType}/${Date.now()}-${uniqueId}-${sanitizedName}`;
 
+    let relatedTaskId = null;
+    if (req.body?.taskId && /^[0-9a-fA-F]{24}$/.test(String(req.body.taskId))) {
+      const task = await Task.findById(req.body.taskId).select('_id organizationId').lean();
+      assertSameOrganization(req, task, 'Task');
+      relatedTaskId = task._id;
+    }
+
     const adapter = getStorageAdapter();
     const stored = await adapter.putObject({
       key: storageKey,
@@ -64,13 +71,6 @@ router.post(
         uploadedBy: toIdString(req.user._id),
       },
     });
-
-    let relatedTaskId = null;
-    if (req.body?.taskId && /^[0-9a-fA-F]{24}$/.test(String(req.body.taskId))) {
-      const task = await Task.findById(req.body.taskId).select('_id organizationId').lean();
-      assertSameOrganization(req, task, 'Task');
-      relatedTaskId = task._id;
-    }
 
     let fileDoc;
     try {
@@ -88,7 +88,11 @@ router.post(
         relatedTaskId,
       });
     } catch (err) {
-      await adapter.deleteObject(storageKey).catch(() => {});
+      try {
+        await adapter.deleteObject(stored.key || storageKey);
+      } catch (cleanupError) {
+        console.error('Failed to clean up uploaded file after metadata creation failed:', cleanupError);
+      }
       throw err;
     }
 
@@ -137,12 +141,15 @@ router.get(
     const file = await FileModel.findById(req.params.id).lean();
     assertSameOrganization(req, file, 'File');
 
-    const adapter = getStorageAdapter();
+    const adapter = getStorageAdapterForFile(file);
     let buffer;
     try {
       buffer = await adapter.getObject(file.storageKey);
-    } catch (_err) {
-      throw new AppError('Stored file object could not be retrieved', 404, 'FILE_MISSING');
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.message?.startsWith('FileNotFound:')) {
+        throw new AppError('Stored file object could not be retrieved', 404, 'FILE_MISSING');
+      }
+      throw err;
     }
 
     const isSafeInline = String(file.mimeType).startsWith('image/') || file.mimeType === 'application/pdf';
@@ -173,8 +180,8 @@ router.delete(
       throw new AppError('Not authorized to delete this file', 403, 'FORBIDDEN');
     }
 
-    const adapter = getStorageAdapter();
-    await adapter.deleteObject(file.storageKey).catch(() => {});
+    const adapter = getStorageAdapterForFile(file);
+    await adapter.deleteObject(file.storageKey);
 
     await Task.updateMany(
       scopeQuery(req, { 'attachments.fileId': file._id }),

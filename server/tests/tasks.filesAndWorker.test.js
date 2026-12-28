@@ -4,10 +4,13 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const mongoose = require('mongoose');
+const { Readable, Writable } = require('node:stream');
 
 const { validateUploadedFile } = require('../middleware/fileUpload');
 const { LocalStorageAdapter } = require('../services/storage/localStorageAdapter');
-const { createStorageAdapter } = require('../services/storage');
+const { GridFsStorageAdapter } = require('../services/storage/gridFsStorageAdapter');
+const { createStorageAdapter, getStorageAdapterForFile } = require('../services/storage');
+const { migrateFile } = require('../scripts/migrate-files-to-gridfs');
 const Organization = require('../models/Organization');
 const Task = require('../models/Task');
 const Notification = require('../models/Notification');
@@ -73,26 +76,101 @@ test('local storage adapter stores objects safely and blocks path traversal', as
   assert.equal(await adapter.exists('org1/attachment/sample.txt'), false);
 });
 
-test('production storage rejects missing persistent directories and unknown providers', (t) => {
-  const previous = {
-    NODE_ENV: process.env.NODE_ENV,
-    STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
-    UPLOAD_STORAGE_DIR: process.env.UPLOAD_STORAGE_DIR,
-  };
+test('new uploads use GridFS while legacy local files remain readable', (t) => {
+  const previous = process.env.STORAGE_PROVIDER;
   t.after(() => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
+    if (previous === undefined) delete process.env.STORAGE_PROVIDER;
+    else process.env.STORAGE_PROVIDER = previous;
   });
-  process.env.NODE_ENV = 'production';
   delete process.env.STORAGE_PROVIDER;
-  delete process.env.UPLOAD_STORAGE_DIR;
-  assert.throws(() => createStorageAdapter(), /UPLOAD_STORAGE_DIR/);
-  process.env.UPLOAD_STORAGE_DIR = path.join(os.tmpdir(), 'persistent-storage');
-  assert.equal(createStorageAdapter().provider, 'local');
-  process.env.STORAGE_PROVIDER = 'unknown';
-  assert.throws(() => createStorageAdapter(), /Unsupported STORAGE_PROVIDER/);
+  assert.equal(createStorageAdapter().provider, 'gridfs');
+  assert.equal(getStorageAdapterForFile({ storageProvider: 'local' }).provider, 'local');
+  assert.equal(getStorageAdapterForFile({}).provider, 'local');
+  process.env.STORAGE_PROVIDER = 'local';
+  assert.throws(() => createStorageAdapter(), /must be gridfs or unset/);
+});
+
+test('GridFS adapter uploads, retrieves, and deletes by stored id', async (t) => {
+  const adapter = new GridFsStorageAdapter();
+  const id = new mongoose.Types.ObjectId();
+  const payload = Buffer.from('file contents');
+  let uploaded = Buffer.alloc(0);
+  let deleted;
+  t.mock.method(adapter, 'getBucket', () => ({
+    openUploadStream(name, options) {
+      assert.equal(name, 'org/file.txt');
+      assert.equal(options.metadata.contentType, 'text/plain');
+      const stream = new Writable({
+        write(chunk, _encoding, callback) {
+          uploaded = Buffer.concat([uploaded, chunk]);
+          callback();
+        },
+      });
+      stream.id = id;
+      return stream;
+    },
+    openDownloadStream(objectId) {
+      assert.equal(String(objectId), String(id));
+      return Readable.from([payload]);
+    },
+    async delete(objectId) { deleted = String(objectId); },
+  }));
+  const stored = await adapter.putObject({ key: 'org/file.txt', buffer: payload, contentType: 'text/plain' });
+  assert.equal(stored.key, String(id));
+  assert.deepEqual(uploaded, payload);
+  assert.deepEqual(await adapter.getObject(stored.key), payload);
+  await adapter.deleteObject(stored.key);
+  assert.equal(deleted, String(id));
+  await assert.rejects(() => adapter.getObject('invalid'), /Invalid GridFS/);
+});
+
+test('migration verifies the source and GridFS copy before updating metadata', async () => {
+  const data = Buffer.from('existing file');
+  const file = {
+    storageKey: 'org/file.txt',
+    size: data.length,
+    mimeType: 'text/plain',
+    organizationId: 'org',
+    uploadedBy: 'user',
+  };
+  const source = { async getObject() { return data; } };
+  let updates = 0;
+  const deleted = [];
+  const target = {
+    async putObject() { return { key: 'copy-id' }; },
+    async getObject() { return data; },
+    async deleteObject(key) { deleted.push(key); },
+  };
+  const update = async (key, checksum) => {
+    assert.equal(key, 'copy-id');
+    assert.equal(checksum.length, 64);
+    updates += 1;
+    return { modifiedCount: 1 };
+  };
+  await migrateFile(file, { apply: false, source, target, update });
+  assert.equal(updates, 0);
+  await migrateFile(file, { apply: true, source, target, update });
+  assert.equal(updates, 1);
+  await assert.rejects(
+    () => migrateFile({ ...file, checksumSha256: 'wrong' }, { apply: true, source, target, update }),
+    /does not match/,
+  );
+  await assert.rejects(
+    () => migrateFile(file, {
+      apply: true, source, target: { ...target, async getObject() { return Buffer.from('wrong'); } }, update,
+    }),
+    /failed verification/,
+  );
+  await assert.rejects(
+    () => migrateFile(file, { apply: true, source, target, update: async () => ({ modifiedCount: 0 }) }),
+    /changed during migration/,
+  );
+  await assert.rejects(
+    () => migrateFile(file, { apply: true, source, target, update: async () => { throw new Error('update uncertain'); } }),
+    /update uncertain/,
+  );
+  assert.deepEqual(deleted, ['copy-id', 'copy-id']);
+  assert.equal(updates, 1);
 });
 
 test('task reminder worker is idempotent across repeated runs and skips completed tasks', async (t) => {

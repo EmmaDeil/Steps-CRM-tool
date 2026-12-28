@@ -10,8 +10,7 @@ const fileSchema = new mongoose.Schema(
     },
     storageProvider: {
       type: String,
-      enum: ['local', 's3'],
-      default: 'local',
+      enum: ['local', 's3', 'gridfs'],
     },
     storageKey: {
       type: String,

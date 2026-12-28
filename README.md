@@ -703,7 +703,7 @@ Backend:
 - Node.js and Express
 - MongoDB with Mongoose
 - JWT auth middleware
-- Base64 encoded file storage in MongoDB
+- MongoDB-backed file storage (including GridFS for task attachments)
 
 ## Project Structure
 
@@ -830,7 +830,7 @@ On sign-in, the browser may ask permission to share device location for the audi
 
 Connectivity handling (frontend):
 
-- A shared banner appears throughout the app when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry now".
+- A non-blocking navy banner appears at the top of the app when the browser is offline or the API is unreachable. The app pings `/api/health`, recovers automatically, and offers "Retry now".
 - Failed GET requests retry twice (0.8s, 2s) on network errors and 502/503/504, except attendance loading, which times out after 12 seconds and offers a manual retry. POST/PUT/DELETE are never retried automatically.
 - When the connection returns, session verification, organization settings, Login, Signup, Attendance and visitor pass verification retry their requests.
 - If the connection is available but Login or Signup cannot load required form data, the affected form offers a separate retry.
@@ -1426,11 +1426,10 @@ does not run the in-process scheduled jobs and is not a complete deployment.
    `JWT_SECRET`, `JWT_REFRESH_SECRET`, `FRONTEND_URL`, `EMAIL_HOST`, `EMAIL_PORT`,
    `EMAIL_USER`, `EMAIL_PASSWORD`, and `EMAIL_FROM` in the service's secret
    environment. `FRONTEND_URL` is the exact frontend origin.
-4. Configure durable uploads: attach a persistent disk and set
-   `UPLOAD_STORAGE_DIR` to its mount path, or use `STORAGE_PROVIDER=s3` with
-   `S3_BUCKET`, `S3_REGION`, optional `S3_ENDPOINT`, and standard AWS SDK
-   credentials. Production local storage without an explicit directory fails
-   readiness. Verify persistence across deployments and back up the objects.
+4. New task uploads use MongoDB GridFS. Leave `STORAGE_PROVIDER` unset or set it
+   to `gridfs`, and include the `uploadedFiles.files` and `uploadedFiles.chunks`
+   collections in database backups and restore tests. Migrate existing uploads
+   using the procedure below before removing legacy storage.
 5. For Resend SMTP, verify a sender domain and set `EMAIL_HOST=smtp.resend.com`,
    `EMAIL_PORT=587`, `EMAIL_USER=resend`, `EMAIL_PASSWORD` to the Resend API key,
    and `EMAIL_FROM` to a verified sender address. Configure SPF and DKIM.
@@ -1446,6 +1445,29 @@ does not run the in-process scheduled jobs and is not a complete deployment.
    guaranteed delivery, move them to a durable, single-execution scheduler.
    Test login, email, uploads, downloads, realtime, scheduled jobs, and all
    business workflows in staging before production.
+
+### Migrating existing task uploads to MongoDB
+
+Back up MongoDB and the existing file storage first. Stop every API instance
+and other processes that can change files for the duration of the migration.
+Use the database and legacy storage for the environment being migrated; repeat
+separately for each environment. For local files, retain `UPLOAD_STORAGE_DIR`
+if used previously. For S3 files, retain the previous S3 endpoint, region and
+credentials. Unset `STORAGE_PROVIDER` or set it to `gridfs` for the new API.
+
+From `server`, run `npm run migrate:files` to check legacy files without
+changing them. Resolve every reported failure, then run
+`npm run migrate:files -- --apply`. The script verifies source size and checksum,
+copies each file to GridFS, verifies the copy and only then updates its record.
+It preserves the original files and can be rerun for remaining records.
+Investigate any failures before restarting the API, and verify representative
+downloads and database backups. Do not remove legacy files or their settings
+until all records are migrated and restores have been tested. If an update
+fails ambiguously, a verified but unreferenced GridFS copy may remain.
+
+After migrating, deploy only the new API version: older versions cannot read
+GridFS records. Migrating file records does not migrate unrelated files without
+a database record, or complete the separate multi-company migration.
 
 ## Contributing
 
